@@ -1,0 +1,35 @@
+{
+  "name": "dsh-all-events-logger",
+  "version": "0.1.0",
+  "private": true,
+  "description": "DSH plugin: logs all 56 declared extension-point events to a file for learning the plugin system",
+  "type": "module",
+  "main": "./src/index.ts",
+  "files": [
+    "src",
+    "cordis.patch.yml"
+  ],
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "^4.0.1",
+    "@deepseek-ai/dsh-agent": "*",
+    "@deepseek-ai/dsh-fs": "*",
+    "@deepseek-ai/dsh-llm": "*",
+    "@deepseek-ai/dsh-session": "*",
+    "@deepseek-ai/dsh-system-prompt": "*",
+    "@deepseek-ai/dsh-tools": "*",
+    "@deepseek-ai/dsh-user-questions": "*",
+    "@types/node": "^26.4.0",
+    "typescript": "^7.0.2"
+  }
+}

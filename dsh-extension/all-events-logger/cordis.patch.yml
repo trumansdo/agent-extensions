@@ -1,0 +1,12 @@
+# all-events-logger · bundle 层
+#
+# 本文件由 package.json 的 dsh.bundle.patch 声明，当 profile 的
+# dsh.profile.bundles 列表包含 dsh-all-events-logger 时，
+# 该层按加载顺序叠入配置树（publish.md：bundle 层 → profile patch → home patch → --patch）。
+#
+# 与开发期 --patch overlay（cordis.yml）的区别：
+#   bundle 内插件按【包名】引用，Node 从 profile 目录解析到安装位置；
+#   overlay 按绝对路径引用本地源码。
+- insert:
+    - id: all-events-logger
+      name: dsh-all-events-logger

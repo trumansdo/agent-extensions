@@ -1,0 +1,11 @@
+# all-events-logger · 开发期 overlay（--patch 临时加载，免安装）
+#
+# 用法：
+#   dsh web --patch D:/code_space/vscode/agent-extensions/dsh-extension/all-events-logger/cordis.yml
+#
+# 与 bundle 形态（cordis.patch.yml + dsh plugin add）的区别：
+#   overlay 的 insert 行按【绝对路径】引用插件源码，不进 profile 依赖树；
+#   bundle 按包名解析、随 profile 永久生效。
+- insert:
+    - id: all-events-logger
+      name: 'D:/code_space/vscode/agent-extensions/dsh-extension/all-events-logger/src/index.ts'
