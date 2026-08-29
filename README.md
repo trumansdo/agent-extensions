@@ -8,6 +8,11 @@
 | `dsh-extension/` | DeepSeek Harness (DSH) | `all-events-logger` 插件 |
 | `qoder-extension/` | Qoder | 预留 |
 
+## 扩展开发 TS 工程规范
+
+各客户端扩展的 TypeScript 项目结构差异与选型原因（pi 用 NodeNext / DSH 用 esnext+bundler 的要点）：
+[ts-project-structure.md](ts-project-structure.md)
+
 ## dsh-extension/all-events-logger
 
 DSH 插件事件全量观察器：监听 DSH 全部 56 个已声明扩展点事件，
