@@ -31,7 +31,9 @@
 
 ```powershell
 # 安装到 web profile（首次使用某 profile 会自动初始化）
-dsh plugin --profile web add D:/code_space/vscode/agent-extensions/dsh-extension/all-events-logger
+# 路径参数是安装时的一次性参数，link 记录在 profile 的 package.json 里；
+# 换机器时重新执行一次即可（路径按新机器实际位置）
+dsh plugin --profile web add <本插件目录>
 
 # 验证层已挂上（不启动，只打印组合配置树，应看到 "# == dsh-all-events-logger" 层）
 dsh --profile web --dump-config
@@ -53,16 +55,20 @@ dsh plugin --profile web remove dsh-all-events-logger
 ## 开发期临时加载（--patch overlay，免安装）
 
 ```powershell
-dsh web --patch D:/code_space/vscode/agent-extensions/dsh-extension/all-events-logger/cordis.yml
+# 在插件目录内运行，相对路径跨机器可移植
+cd <本插件目录>
+dsh web --patch cordis.yml
 ```
 
-`cordis.yml` 是 overlay 形态（insert 按绝对路径引用源码）；
+`cordis.yml` 是 overlay 形态（insert 按 `./index.ts` 相对路径引用源码，
+DSH 相对 patch 文件所在目录解析）；
 `cordis.patch.yml` 是 bundle 形态（insert 按包名引用）。两者二选一。
 
 ## 观察日志
 
 ```powershell
-Get-Content D:/code_space/vscode/agent-extensions/dsh-extension/all-events-logger/logs/dsh-events.log -Wait
+# 在插件目录内运行（<插件目录> 按实际位置）
+Get-Content <插件目录>/logs/dsh-events.log -Wait
 ```
 
 日志文件为**追加模式**，多次启动靠分隔线区分 session：
@@ -86,7 +92,7 @@ all-events-logger/
 ├── package.json        # bundle 清单：dsh.bundle.patch 声明（方案④核心）
 ├── index.ts            # 插件入口：apply(ctx) + 全部监听器注册（与 package.json 同级）
 ├── cordis.patch.yml    # bundle 层：insert by 包名
-├── cordis.yml          # 开发期 overlay：insert by 绝对路径
+├── cordis.yml          # 开发期 overlay：insert by 相对路径（./index.ts）
 ├── tsconfig.json       # 类型检查配置（tsc --noEmit）
 ├── logs/               # 日志输出目录（运行时自动创建，git 忽略）
 └── src/
@@ -147,7 +153,7 @@ all-events-logger/
   可能先于监听器注册发出。
 - **类型检查**：`npm run typecheck`（tsc --noEmit）需要本目录先装 devDependencies：
   ```powershell
-  cd D:/code_space/vscode/agent-extensions/dsh-extension/all-events-logger
+  cd <本插件目录>
   npm install --ignore-scripts
   ```
   （运行时零依赖——cordis 与各域包由 harness 自身提供，这里仅作类型来源。）
