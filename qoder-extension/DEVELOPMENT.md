@@ -19,5 +19,6 @@
 - [ ] 官方/社区示例插件的 tsconfig
 - [ ] 扩展 API 形态（事件/hook/命令注册方式）
 - [ ] 加载器类型（jiti / esbuild / 原生 require）
+- [ ] 分发通道：是否有官方 install 命令？支持 npm registry / tarball / git 源吗？
 
 调研完成后按 `../dsh-extension/DEVELOPMENT.md` 与 `../pi-agent-extension/DEVELOPMENT.md` 的格式补全：因果链 → 规则速查 → tsconfig 模板 → 扩展写法 → 参考来源。

@@ -47,6 +47,19 @@ dsh --profile <名字>
 
 > 学习观察期用 overlay（`--patch`），稳定后再 `dsh plugin add` 进常用 profile。
 
+### 1.6 分发通道：本地 npm 仓库 → `dsh plugin add`
+
+`dsh plugin` 本质是 **pnpm 转发器**（`apps/cli/src/plugin.ts` `runPlugin()`：`spawnSync('pnpm', args...)` 在 profile 目录执行，任意 pnpm 参数原样透传，仅相对路径做锚定改写）。因此 pnpm 能装的源它都能装：
+
+| 安装源 | 命令 | 说明 |
+|---|---|---|
+| 本地 tarball | `npm pack` 产出 `.tgz` → `dsh plugin --profile web add ./dsh-all-events-logger-0.1.0.tgz` | 零基础设施，publish.md 明文支持 |
+| 私有 registry | 本地起 Verdaccio（`npm i -g verdaccio && verdaccio`，默认 localhost:4873）→ `npm publish --registry http://localhost:4873` → `dsh plugin --profile web add dsh-all-events-logger` | pnpm 遵循 `.npmrc` 的 registry 配置链 |
+| GitHub | `dsh plugin --profile web add github:you/pkg` | git 装的是源码：作者需 `prepare` 脚本自包含构建，用户需在 profile 的 `pnpm-workspace.yaml` 加 `allowBuilds: {<pkg>: true}`（pnpm ≥10 拦截构建脚本） |
+| link（开发热更） | `dsh plugin --profile web add <本地目录>` | 即当前用法，link 语义改码即生效 |
+
+> 注意：tarball/registry 安装的是**发布时快照**，改码后需重新 pack/publish + `dsh plugin update`；开发期仍用 link 或 overlay。
+
 ---
 
 ## 二、TypeScript 工程选型：esnext + bundler

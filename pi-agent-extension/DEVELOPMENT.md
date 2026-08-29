@@ -70,6 +70,30 @@ pi -e ./xxx.ts
 
 ---
 
+## 二点五、分发通道：本地 npm 仓库 → `npm:` 源
+
+pi 内置包管理器（`packages/coding-agent/src/core/package-manager.ts`）：`npm:` 前缀源 → `installNpm()`（:1797）→ `getNpmInstallArgs()`（:1774）调 npm/pnpm/bun，**无硬编码 registry** → 遵循 `.npmrc` 配置链。安装根：`~/.pi/agent/npm/`（本机实证：`pi-extensions` 项目，已装 billion-context-pi、pi-subagents）。
+
+扩展包 manifest 约定（billion-context-pi 实证）：
+
+```jsonc
+{
+  "name": "my-pi-extension",
+  "main": "dist/index.js",
+  "pi": { "extensions": ["./dist/index.js"] }  // 声明扩展入口
+}
+```
+
+| 安装源 | 命令 | 说明 |
+|---|---|---|
+| 本地 tarball | `npm pack` → pi 内 `/install ./my-pi-extension-0.1.0.tgz`（或 settings.json `packages` 数组写 tarball 路径） | 零基础设施 |
+| 私有 registry | Verdaccio publish → pi 内 `/install npm:my-pi-extension` | 遵循 `.npmrc` |
+| settings.json | `"packages": ["npm:billion-context-pi"]` | 本机现状即此形态 |
+
+> 注意：pi 扩展包发布的是**构建产物**（`dist/`），与 DSH 的“TS 源码即入口”不同——pi 选 NodeNext 的可移植性优先策略延伸到了分发形态。
+
+---
+
 ## 三、参考来源
 
 - pi 源码：`packages/coding-agent/src/core/extensions/loader.ts`（jiti 加载链）
