@@ -8,10 +8,15 @@
 | `dsh-extension/` | DeepSeek Harness (DSH) | `all-events-logger` 插件 |
 | `qoder-extension/` | Qoder | 预留 |
 
-## 扩展开发 TS 工程规范
+## 扩展开发规范（各客户端目录内）
 
-各客户端扩展的 TypeScript 项目结构差异与选型原因（pi 用 NodeNext / DSH 用 esnext+bundler 的要点）：
-[ts-project-structure.md](ts-project-structure.md)
+每个客户端目录内有独立的 `DEVELOPMENT.md`，记录该客户端的扩展机制与 TS 工程选型因果链：
+
+| 目录 | 规范文档 | 要点 |
+|---|---|---|
+| `pi-agent-extension/` | [DEVELOPMENT.md](pi-agent-extension/DEVELOPMENT.md) | NodeNext + erasableSyntaxOnly，可移植性优先 |
+| `dsh-extension/` | [DEVELOPMENT.md](dsh-extension/DEVELOPMENT.md) | esnext+bundler（源码即入口，jiti 转译）；含 profile 机制 |
+| `qoder-extension/` | [DEVELOPMENT.md](qoder-extension/DEVELOPMENT.md) | 占位，待调研 |
 
 ## dsh-extension/all-events-logger
 

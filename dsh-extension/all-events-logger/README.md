@@ -52,51 +52,7 @@ dsh plugin --profile web remove dsh-all-events-logger
 > Node ≥22.19 亦原生支持 type stripping，因此**无需构建步骤**，
 > git 安装也不会触发 pnpm 的 build-script allowlist。
 
-## profile 机制与启动命令的关系（源码实证）
-
-> **profile = 一套独立的"配置+依赖"快照；启动时点名要哪套，插件就只在哪套里生效。**
-
-### 启动命令只有一种形态：`dsh --profile <名字>`
-
-- `dsh web` 只是 `--profile web` 的**硬编码别名**（`apps/cli/src/args.ts:156`：
-  *"web is a hardcoded alias for --profile web"*）。
-- 裸 `dsh` 不带 `--profile` 直接报错 `--profile <name> is required` —— **没有默认 profile**。
-- `dsh --profile tui --resume abc` = 启动名为 tui 的 profile，`--resume abc` 原样传给里面的 app。
-
-### profile 名与 app 形态的绑定是官方模板表
-
-`packages/boot/app-boot/src/profile.ts:142` `PROFILE_TEMPLATES`：
-
-| profile 名 | bundles | patchReload |
-|---|---|---|
-| `acp` | dsh-base + dsh-acp-app | startup |
-| `web` | dsh-base + dsh-web-app | live |
-| `headless` | dsh-base + dsh-headless | startup |
-| `sdk` | dsh-base + dsh-sdk-app | startup |
-| `sdk-minimal` | dsh-sdk-minimal | startup |
-| **任意自造名**（如 `tui`） | 仅 dsh-base（`DEFAULT_PROFILE_BUNDLES`） | live |
-
-社区若做了 TUI app（如 `dsh-tui` 包），不会自动出现——需新建 profile 装入：
-
-```powershell
-dsh plugin --profile tui add dsh-tui   # 自造名 profile 首次使用自动初始化（只有 dsh-base）
-dsh --profile tui                       # 启动
-```
-
-profile 名完全自定（叫 `tui` 只是人为约定便于辨识）；无模板的名字走默认 bundles。
-
-### 本插件（事件观察器）应该进哪个 profile？
-
-事件监听与 app 形态无关，与 profile 绑定：
-
-| 场景 | 做法 |
-|---|---|
-| 只观察 web 界面 | 留在 `web`（现状），`dsh web` 即生效 |
-| 换 tui profile 观察 | `dsh plugin --profile tui add <本插件目录>`，之后 `dsh --profile tui` 生效 |
-| 所有 profile 都要 | 每个 profile 各 add 一次（bundles 列表是 per-profile 的） |
-| 临时跨所有 profile | 不进任何 profile：`dsh --profile <名字> --patch cordis.yml`（overlay 谁用谁带） |
-
-> 策略：学习观察期用 overlay（改代码即生效）；稳定后 add 进常用 profile。
+> profile 机制与启动命令的完整说明（源码实证）属 dsh 扩展级规范，已移至：[../DEVELOPMENT.md](../DEVELOPMENT.md)。
 
 ## 开发期临时加载（--patch overlay，免安装）
 
