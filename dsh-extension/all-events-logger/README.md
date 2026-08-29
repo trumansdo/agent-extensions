@@ -46,7 +46,7 @@ dsh web
 dsh plugin --profile web remove dsh-all-events-logger
 ```
 
-> 入口是 TypeScript 源码（`main: ./src/index.ts`）：DSH loader 内置 TS 转译，
+> 入口是 TypeScript 源码（`main: ./index.ts`，与 package.json 同级）：DSH loader 内置 TS 转译，
 > Node ≥22.19 亦原生支持 type stripping，因此**无需构建步骤**，
 > git 安装也不会触发 pnpm 的 build-script allowlist。
 
@@ -84,12 +84,12 @@ Get-Content D:/code_space/vscode/agent-extensions/dsh-extension/all-events-logge
 ```
 all-events-logger/
 ├── package.json        # bundle 清单：dsh.bundle.patch 声明（方案④核心）
+├── index.ts            # 插件入口：apply(ctx) + 全部监听器注册（与 package.json 同级）
 ├── cordis.patch.yml    # bundle 层：insert by 包名
 ├── cordis.yml          # 开发期 overlay：insert by 绝对路径
 ├── tsconfig.json       # 类型检查配置（tsc --noEmit）
 ├── logs/               # 日志输出目录（运行时自动创建，git 忽略）
 └── src/
-    ├── index.ts        # 插件入口：apply(ctx) + 全部监听器注册
     ├── events.ts       # 56 事件注册表（按 dispatch 模式分组，含语义注释）
     └── logger.ts       # 日志器：Console + fs 流 + util.inspect
 ```

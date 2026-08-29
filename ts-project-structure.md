@@ -53,6 +53,8 @@
 2. **插件约定"TS 源码即入口"**：`package.json` 直接 `main: "./src/index.ts"`，由 Cordis loader（jiti）现场转译，**tsc 永不产出可执行物**（`noEmit: true`）。
 3. **免扩展名导入**是 bundler 模式的默认便利。
 
+> **本仓库约定（覆盖官方模板）**：入口 `index.ts` 放在插件根目录与 `package.json` 同级（`main: ./index.ts`），业务模块留在 `src/`。适用于本仓库所有 agent 客户端扩展。
+
 **因果**：插件的 tsc 产物不存在（noEmit），"产物被裸 Node 执行"的前提不成立 → bundler 是对 jiti 解析行为的诚实模拟。用 NodeNext 反而强迫所有相对导入写 `.js` 后缀，纯属自找麻烦。
 
 ## 官方背书：TS 团队 PR #51669（bundler 模式的实现 PR）
@@ -102,7 +104,7 @@
 // package.json 关键项
 {
   "type": "module",
-  "main": "./src/index.ts",             // TS 源码即入口，零构建
+  "main": "./index.ts",                 // 入口与 package.json 同级（本仓库约定），零构建
   "dsh.bundle.patch": "./cordis.patch.yml" // DSH bundle 发现声明
 }
 ```

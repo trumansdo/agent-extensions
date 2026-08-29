@@ -4,8 +4,9 @@
   "private": true,
   "description": "DSH plugin: logs all 56 declared extension-point events to a file for learning the plugin system",
   "type": "module",
-  "main": "./src/index.ts",
+  "main": "./index.ts",
   "files": [
+    "index.ts",
     "src",
     "cordis.patch.yml"
   ],

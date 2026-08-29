@@ -8,4 +8,4 @@
 #   bundle 按包名解析、随 profile 永久生效。
 - insert:
     - id: all-events-logger
-      name: 'D:/code_space/vscode/agent-extensions/dsh-extension/all-events-logger/src/index.ts'
+      name: 'D:/code_space/vscode/agent-extensions/dsh-extension/all-events-logger/index.ts'

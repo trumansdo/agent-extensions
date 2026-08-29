@@ -11,7 +11,7 @@
  *   - ctx.on() 注册的监听器随插件卸载自动清理（effect 语义）
  *   - ctx.effect(() => disposer) 处理需要显式释放的资源（此处：日志文件流）
  *
- * 加载方式（cordis.yml patch，见同目录 cordis.yml）：
+ * 加载方式（cordis.yml patch，见同目录 cordis.yml；入口为本文件，与 package.json 同级）：
  *   dsh web --patch <本插件目录>/cordis.yml
  */
 import { dirname, join } from 'node:path'
@@ -29,14 +29,14 @@ import type {} from '@deepseek-ai/dsh-fs'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-user-questions'
 
-import { EventLogger } from './logger.ts'
+import { EventLogger } from './src/logger.ts'
 import {
   EMIT_EVENTS,
   PARALLEL_EVENTS,
   SERIAL_EVENTS,
   TOTAL_DECLARED_EVENTS,
   WATERFALL_EVENTS,
-} from './events.ts'
+} from './src/events.ts'
 
 export const name = 'all-events-logger'
 
@@ -57,8 +57,8 @@ function observe(ctx: Context, event: string, listener: LooseListener): void {
 }
 
 export function apply(ctx: Context): void {
-  // 日志目录固定在插件根目录（src 的上级）下的 logs/
-  const pluginRoot = dirname(dirname(fileURLToPath(import.meta.url)))
+  // 日志目录固定在插件根目录（本文件所在目录）下的 logs/
+  const pluginRoot = dirname(fileURLToPath(import.meta.url))
   const logger = new EventLogger({ logDir: join(pluginRoot, 'logs') })
   logger.logSessionStart({
     plugin: name,
