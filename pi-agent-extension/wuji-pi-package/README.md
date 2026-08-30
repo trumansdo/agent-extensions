@@ -7,6 +7,9 @@
 | 扩展 | 事件 | 功能 |
 |---|---|---|
 | add-timestamp | `input` | 用户消息前加时间戳（`/` 命令跳过） |
+| all-events-logger | 全量 12+ 事件 | 记录所有 pi 事件到日志（学习观察用） |
+| deepseek_add_userid | `before_provider_request` | session id 作 user_id 隔离不同会话的 kv cache |
+| general-tools | `session_start` `tool_result` | skill 技能调度工具 + ls/find/grep 激活 + 读取预警 |
 
 ## 安装
 
