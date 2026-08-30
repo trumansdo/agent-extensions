@@ -92,6 +92,20 @@ pi 内置包管理器（`packages/coding-agent/src/core/package-manager.ts`）�
 
 > 注意：pi 扩展包发布的是**构建产物**（`dist/`），与 DSH 的“TS 源码即入口”不同——pi 选 NodeNext 的可移植性优先策略延伸到了分发形态。
 
+### 二点五·一、实战：本地路径直装（wuji-pi-package，2026-08-30）
+
+npm 无 Maven `~/.m2` 式本地仓库（`npm install <名字>` 只查 registry，全局 node_global 不参与解析，404 实证），故采用**本地路径直装**：
+
+```bash
+pi install ./pi-agent-extension/wuji-pi-package   # 相对 cwd，settings 存绝对路径
+```
+
+- 本地路径**不复制、不跑 npm install**，仅写入 settings.json `packages` 数组；`pi list` 可见
+- 包结构遵循官方约定目录：`extensions/`（manifest `"pi": {"extensions": ["./extensions"]}`）
+- 类型检查零安装：node_modules junction 链到全局 pi 包（`fs.symlinkSync(..., 'junction')`），tsc 按标准 node_modules 解析
+- 端到端验证：`pi --session-dir <dir> -p "..."` 后 grep session 文件中 `[消息时间: ...]` 前缀 → 扩展从 packages 通道加载并生效
+- 仓库根 `install.sh` / `install.ps1`：按 package.json 字段（`pi` / `dsh.bundle.patch`）自动路由到对应客户端，幂等
+
 ---
 
 ## 三、参考来源

@@ -1,0 +1,39 @@
+# wuji-pi-package
+
+无极 pi 扩展包（pi package）：集合个人 pi 扩展，经 `pi install <本地路径>` 安装。
+
+## 扩展列表
+
+| 扩展 | 事件 | 功能 |
+|---|---|---|
+| add-timestamp | `input` | 用户消息前加时间戳（`/` 命令跳过） |
+
+## 安装
+
+```bash
+# 本地路径直装（写入 ~/.pi/agent/settings.json 的 packages）
+pi install D:/code_space/vscode/agent-extensions/pi-agent-extension/wuji-pi-package
+
+# 或用仓库根一键脚本
+../install.ps1   # / ../install.sh
+```
+
+## 结构
+
+```
+wuji-pi-package/
+├── package.json            # pi manifest：extensions 指向约定目录
+├── extensions/             # 约定目录：扩展源码（jiti 运行时转译，零构建）
+│   └── add-timestamp.ts
+├── tsconfig.json           # pi 规范：NodeNext + erasableSyntaxOnly + noEmit
+└── README.md
+```
+
+未来 skills/ prompts/ themes/ 与 extensions/ 同层并列，manifest 同步声明即可。
+
+## 规范要点（官方 docs/packages）
+
+- `keywords: ["pi-package"]`：包画廊收录标记
+- `pi.extensions`：扩展入口数组（约定目录 `./extensions`，支持 glob）
+- 核心包（`@earendil-works/pi-*`、typebox）必须列 `peerDependencies` 且 range 为 `"*"`，pi 以虚拟模块提供，**不要打包**
+- 运行时依赖放 `dependencies`（pi 安装包时自动 `npm install`）

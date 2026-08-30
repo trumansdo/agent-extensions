@@ -4,9 +4,18 @@
 
 | 目录 | 客户端 | 状态 |
 |---|---|---|
-| `pi-agent-extension/` | pi agent | 预留 |
+| `pi-agent-extension/` | pi agent | [`wuji-pi-package`](pi-agent-extension/wuji-pi-package/README.md)（add-timestamp） |
 | `dsh-extension/` | DeepSeek Harness (DSH) | [`all-events-logger`](dsh-extension/all-events-logger/README.md) 插件 |
 | `qoder-extension/` | Qoder | 预留 |
+
+## 一键安装
+
+```bash
+./install.sh              # bash（默认 dsh profile: web）
+./install.ps1             # PowerShell（-DshProfile web）
+```
+
+自动扫描各 extension 目录，按 package.json 声明字段路由：`pi` 字段 → `pi install`；`dsh.bundle.patch` 字段 → `dsh plugin add`。幂等，可重复执行。
 
 ## 扩展开发规范（各客户端目录内）
 

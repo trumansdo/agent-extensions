@@ -1,0 +1,17 @@
+{
+  "name": "wuji-pi-package",
+  "version": "1.0.0",
+  "description": "无极 pi 扩展包：add-timestamp 等扩展集合",
+  "keywords": ["pi-package"],
+  "license": "MIT",
+  "files": [
+    "extensions",
+    "README.md"
+  ],
+  "pi": {
+    "extensions": ["./extensions"]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  }
+}
