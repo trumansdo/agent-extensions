@@ -23,13 +23,15 @@ pi install D:/code_space/vscode/agent-extensions/pi-agent-extension/wuji-pi-pack
 ```
 wuji-pi-package/
 ├── package.json            # pi manifest：extensions 指向约定目录
-├── extensions/             # 约定目录：扩展源码（jiti 运行时转译，零构建）
-│   └── add-timestamp.ts
+├── extensions/             # 约定目录：每个扩展一个子目录（loader 一层递归发现）
+│   └── add-timestamp/
+│       ├── package.json    # 扩展级 manifest：pi.extensions → ./src/index.ts
+│       └── src/index.ts
 ├── tsconfig.json           # pi 规范：NodeNext + erasableSyntaxOnly + noEmit
 └── README.md
 ```
 
-未来 skills/ prompts/ themes/ 与 extensions/ 同层并列，manifest 同步声明即可。
+发现规则（loader.ts:626-634）：extensions/ 下直接 .ts/.js 文件、带 index.ts 的子目录、带 pi manifest 的子目录，三者皆可；未来 skills/ prompts/ themes/ 与 extensions/ 同层并列。
 
 ## 规范要点（官方 docs/packages）
 
