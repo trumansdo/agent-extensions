@@ -1,0 +1,190 @@
+---
+type: index
+role: global-index
+scope: root
+contains: tags, keywords (附30字内摘要)
+description: 全局极简索引，仅记录子级 INDEX.md 路径与标签/关键词，OUTLINE.md 归 domains/ 或 projects/ 的 INDEX.md 管理
+---
+
+# 经验记忆索引（HOT，始终加载）
+
+> 笔记新增/更新/提升/归档时，必须同步更新本文件及对应目录的 INDEX.md/OUTLINE.md。
+
+## scratch/INDEX.md
+- 标签:
+  - 规则
+  - 会话激活
+  - 纠正
+  - 自我改进
+  - Windows
+  - 环境变量
+  - HOME
+  - Listary
+  - PowerShell
+  - 工作流
+  - mempal
+  - 同步
+  - taxonomy
+  - 经验
+  - 公共库
+  - index-db-common
+  - index-common
+  - 模块结构
+  - INDEX格式
+  - 标签规范
+  - Rust
+  - tokio
+  - 网络代理
+  - CONNECT隧道
+  - EOF
+  - relay
+  - copy_bidirectional
+  - select!
+  - 融合架构
+  - 外挂变速箱
+  - 门控拦截
+  - 摩擦力检测
+  - OpenCode
+  - 插件开发
+  - Hook体系
+  - Event总线
+  - PluginInput
+  - ToolContext
+  - 源码分析
+  - 学习笔记
+  - 开发参考
+  - code-read-hint-plugin
+  - 标记消费模式/stage-consume-pattern
+  - 代码文件后缀白名单
+  - ast-grep
+  - codebase-memory-mcp
+  - 异步式思考/asymptotic-thinking
+  - 状态机/state-machine
+  - synthetic消息/synthetic-message
+  - 头脑风暴/brainstorm
+  - 子代理融合/subagent-fusion
+  - 架构决策/architecture-decision
+  - 消息注入/message-injection
+  - 标记检测/marker-detection
+  - 超时兜底/timeout-fallback
+  - 运行时日志/runtime-log
+  - 交叉验证/cross-validation
+  - 验证方法/verification-method
+  - 渐进式修复/incremental-fix
+  - DSH/DeepSeek-Harness
+  - Cordis/Cordis框架
+  - waterfall事件
+  - bundle机制
+  - profile机制
+- 关键词:
+  - 规则纠正(AI未遵守规则被纠正的记录)
+  - Listary(后台进程导致环境变量异常)
+  - HOME环境变量(SYSTEM路径错误覆盖用户路径)
+  - PowerShell诊断(排查父进程与HOME来源)
+  - mempal同步(笔记增/改后须同步mempal并丰富taxonomy关键词)
+  - CONNECT relay陷阱(copy_bidirectional死锁/select!一侧退出EOF，用into_split+read/write+select!手动relay，importance=4)
+  - totalRatioSum累加(按planNo分组累加totalRatio，billing为空全量/非空1月/Q1到max，月度+季度接口通用，importance=4)
+  - T_IPF_BQPending建表(Oracle待补券表，9列复合主键，tablespace TRADE32)
+  - 外挂变速箱模式(OpenCode插件融合架构:极简直通+摩擦力降级，方案C推荐，importance=5)
+  - OpenCode Hook/Event体系(21个Hook+32个V1事件+86个V2事件，PluginInput 7字段+ToolContext 8字段，importance=5)
+  - code-read-hint-plugin(标记+消费两阶段模式+XML标签化buildHint+callID去重，tool.execute.after+experimental.chat.messages.transform，仿rule-reject-plugin工程模式，importance=4)
+  - SKILL.md XML标签化改造(Markdown→XML正文迁移，camelCase+≤3层嵌套+无emoji，速查表拆分为references/*.md，"注入最少"原则，importance=4)
+  - 状态机+synthetic消息注入(5态IDLE→UNDERSTAND→BRAINSTORM→EXECUTE→VERIFY，每态注入XML引导消息，marker检测驱动转移+30s超时兜底，importance=5)
+  - brainstorm-tf子代理融合(searcher+designer合并，一次调用完成查资料→设计对比→选最优，XML标签化输出，importance=5)
+  - 框架层级变更四层同步(纲领→规则→提示词→配置四层同步修改，子代理移除需清理提示词+注册+所有引用+grep验证，importance=5)
+  - 运行时日志验证插件行为(源码分析+运行时日志交叉验证，发现3个源码无法发现的问题，渐进式修复P0→P1→P2，importance=4)
+  - DSH插件开发全流程(Cordis Service模式+56事件矩阵+waterfall必须return next()+dsh plugin add正式安装+事件版本漂移须以本地仓库矩阵为准，importance=4)
+
+## domains/INDEX.md
+- 标签:
+  - markitdown
+  - PDF
+  - OCR
+  - MCP
+  - 工具限制
+  - 故障排查
+  - 编码
+  - PowerShell
+  - Windows
+  - bash
+  - 开发环境
+  - KSB
+  - Java
+  - SpringBoot
+  - MyBatis
+  - ZeroFlow/零流式编程
+  - 框架设计
+  - 代码审查
+  - 代码风格
+  - 工具类
+  - 策略指令
+  - 业务逻辑
+  - 指令
+  - 基金金融
+  - 表清单
+  - Rust
+  - Iced
+  - wgpu/WebGPU
+  - 3D渲染
+  - shader/着色器
+  - WGSL
+  - 实例化渲染
+  - 图形管线
+  - glam
+  - bytemuck
+  - custom_shader
+- 关键词:
+  - markitdown-mcp返回空(扫描件PDF无文本层不报错，需pdfplumber检查images数量)
+  - MCP工具硬编码路径(禁止使用get_working_dir，importance=4)
+  - bash中文乱码(Windows上heredoc写中文乱码，用write/edit替代)
+  - PowerShell UTF8(解决中文乱码唯一有效方案，importance=5)
+  - 开发环境清单(D:\program下所有软件)
+  - KSB平台(公司ESB总线，HTTP调用SQL/存储过程)
+  - ZeroFlow流式(第一选择，90+文件使用，importance=4)
+  - 过早抽象拒绝(5次重复才提取，优先盲写扩展，importance=4)
+  - 业务代码习惯(强内聚+ZeroFlow流式表达，importance=4)
+  - MyBatis规范(16条避坑+Oracle 1000条IN分段，importance=5)
+  - SpringBoot目录(MVC分层+PO-DTO-BO-Query细分，importance=4)
+  - 工具类选型(StringUtils/CollectionUtils强制使用，importance=4)
+  - 代码审查清单(7大类+SpringBoot专项+5级评论，importance=4)
+  - 策略指令对比(国债券置换vs回购续作空间/时间维度)
+  - 指令业务流程(16张核心表+生成-保存-下达-修改-撤销)
+  - Iced 3D渲染(五层架构+三个Trait实现流程+实例化渲染+Thin Wrapper over wgpu，importance=4)
+
+## projects/INDEX.md
+- 标签:
+  - 策略指令
+  - Handler
+  - 模板方法
+  - 架构
+  - index-service
+  - SpringBoot
+  - 推送
+  - 撤销
+  - 修改
+  - 保存
+  - 计算
+  - IPM风险
+  - Redis锁
+  - 公共库
+  - index-db-common
+  - index-common
+  - Service
+  - DAO
+  - API参考
+  - 字典枚举
+  - TDICTIONARY
+  - 每月提醒
+  - 交易日提醒
+  - 8592
+  - 8517
+  - 下拉框
+- 关键词:
+  - AbstractStrategyModeInstrHandler(策略指令抽象Handler，模板方法架构，5阶段+4流程+3并发保障，importance=5)
+  - 公共库API参考(index-db-common 11Service+33DAO，index-common 4Service，编程必备参考，importance=5)
+  - DCP与DeepSeek-V4上下文(1M窗口/CSA稀疏注意力/衰减曲线/推荐配置minLimit=200K maxLimit=400K，importance=4)
+  - DAO参数类型不一致(Integer→Short编译失败，需.shortValue()显式转换，importance=4)
+  - Windows curl代理TLS吊销(Whistle代理导致schannel检查失败，--ssl-no-revoke解决，importance=4)
+  - CONNECT relay陷阱(copy_bidirectional死锁/select!一侧退出EOF，用into_split+read/write+select!手动relay，importance=4)
+  - 8592字典枚举(每月提醒T(start)+1~+10/T(end)-1~-10共23条，基于8517模式扩展)
+  - Y0000179非成份券检测(一次全量SQL+按基金分组+富文本，参考174/176/178模式，importance=4)

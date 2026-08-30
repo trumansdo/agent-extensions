@@ -1,0 +1,74 @@
+# binconfig.toml —— 工具配置文件
+
+[web_fetch]
+#http_proxy = "http://10.89.122.10:13873"
+
+[db_tool]
+output_format = "json"
+
+[[db_tool.databases]]
+name = ""
+desc = ""
+type = "oracle"
+env = "dev"
+user = ""
+password = ""
+host = ""
+port = 1521
+service_name = ""
+lib_dir = "D:/program/instantclient/instantclient-basic-windows.x64-19.22.0.0.0dbru/instantclient_19_22"
+
+# --- LSP 语言服务器配置 ---
+[lsp]
+open_delay_ms = 200
+
+[lsp.jdtls]
+disabled = true
+data_dir = "D:/code_space/jdtls-ws"
+command = [
+    "${java}",
+    "-Xmx2G",
+    "-XX:+UseG1GC",
+    "-XX:+UseStringDeduplication",
+    "-Declipse.application=org.eclipse.jdt.ls.core.id1",
+    "-Dosgi.bundles.defaultStartLevel=4",
+    "-Declipse.product=org.eclipse.jdt.ls.core.product",
+    "-Dosgi.checkConfiguration=true",
+    "-Dosgi.sharedConfiguration.area=${configuration}",
+    "-Dosgi.sharedConfiguration.area.readOnly=true",
+    "-Dosgi.configuration.cascaded=true",
+    "-Dlog.level=ALL",
+    "-Djava.configuration.maven.userSettings=${maven_settings}",
+    "--add-modules=ALL-SYSTEM",
+    "--add-opens", "java.base/java.util=ALL-UNNAMED",
+    "--add-opens", "java.base/java.lang=ALL-UNNAMED",
+    "-jar",
+    "${launcher}",
+]
+
+[lsp.jdtls.vars]
+java = "D:\\dev_program\\Java\\jdk-21.0.1\\bin\\java.exe"
+launcher = "D:\\dev_program\\jdtls\\jdt-language-server-1.61.0-202608051627\\plugins\\org.eclipse.equinox.launcher_1.8.0.v20260804-1928.jar"
+configuration = "D:\\dev_program\\jdtls\\jdt-language-server-1.61.0-202608051627\\config_win"
+maven_settings = "D:\\program\\apache-maven\\conf\\settings.xml"
+
+[lsp.javac-lsp]
+disabled = false
+command = [
+    "${java}",
+    "--add-exports", "jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED",
+    "--add-exports", "jdk.compiler/com.sun.tools.javac.code=ALL-UNNAMED",
+    "--add-exports", "jdk.compiler/com.sun.tools.javac.comp=ALL-UNNAMED",
+    "--add-exports", "jdk.compiler/com.sun.tools.javac.main=ALL-UNNAMED",
+    "--add-exports", "jdk.compiler/com.sun.tools.javac.tree=ALL-UNNAMED",
+    "--add-exports", "jdk.compiler/com.sun.tools.javac.model=ALL-UNNAMED",
+    "--add-exports", "jdk.compiler/com.sun.tools.javac.util=ALL-UNNAMED",
+    "--add-opens", "jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED",
+    "-classpath", "${classpath}",
+    "org.javacs.Main",
+]
+
+[lsp.javac-lsp.vars]
+java = "D:\\dev_program\\Java\\jdk-25.0.4\\bin\\java.exe"
+classpath = "D:\\code_space\\idea\\java-language-server\\dist\\classpath\\gson-2.8.9.jar;D:\\code_space\\idea\\java-language-server\\dist\\classpath\\protobuf-java-3.25.5.jar;D:\\code_space\\idea\\java-language-server\\dist\\classpath\\java-language-server.jar"
+project_classpath = ""
