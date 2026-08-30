@@ -1,0 +1,12 @@
+Package Catalog · Pi
+====================
+
+来源: https://pi.dev/packages
+模式: headless_browser
+字符数: 306
+
+ [pi-web-access](https://pi.dev/packages/pi-web-access)
+
+Web search, URL fetching, GitHub repo cloning, PDF extraction, YouTube video understanding, and local video analysis for Pi coding agent. Supports OpenAI, Brave, Parallel, Tavily, Exa, Perplexity, and Gemini.
+
+$ pi install npm:pi-web-accessCopy

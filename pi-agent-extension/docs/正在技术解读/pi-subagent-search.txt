@@ -1,0 +1,14 @@
+Package Catalog · Pi
+====================
+
+来源: https://pi.dev/packages?q=subagent
+最终 URL: https://pi.dev/packages
+HTTP 状态: 200
+模式: static_http
+字符数: 306
+
+ [pi-web-access](https://pi.dev/packages/pi-web-access)
+
+Web search, URL fetching, GitHub repo cloning, PDF extraction, YouTube video understanding, and local video analysis for Pi coding agent. Supports OpenAI, Brave, Parallel, Tavily, Exa, Perplexity, and Gemini.
+
+$ pi install npm:pi-web-accessCopy
