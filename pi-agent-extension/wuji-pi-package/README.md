@@ -10,6 +10,7 @@
 | all-events-logger | 全量 12+ 事件 | 记录所有 pi 事件到日志（学习观察用） |
 | deepseek_add_userid | `before_provider_request` | session id 作 user_id 隔离不同会话的 kv cache |
 | general-tools | `session_start` `tool_result` | skill 技能调度工具 + ls/find/grep 激活 + 读取预警 |
+| asymptotic-thinking | `session_start` `before_agent_start` `before_provider_request` `turn_end` `session_shutdown` | 渐近式思考状态机：任务画像/状态流转/轮次管控 |
 
 ## 安装
 
