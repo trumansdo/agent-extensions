@@ -19,10 +19,10 @@
 
 ## 扩展开发规范（各客户端目录内）
 
-每个客户端目录内有独立的 `DEVELOPMENT.md`，记录该客户端的扩展机制与 TS 工程选型因果链：
+每个客户端目录内有独立的 `docs/DEVELOPMENT.md`，记录该客户端的扩展机制与 TS 工程选型因果链：
 
 | 目录 | 规范文档 | 要点 |
 |---|---|---|
-| `pi-agent-extension/` | [DEVELOPMENT.md](pi-agent-extension/DEVELOPMENT.md) | NodeNext + erasableSyntaxOnly，可移植性优先 |
-| `dsh-extension/` | [DEVELOPMENT.md](dsh-extension/DEVELOPMENT.md) | esnext+bundler（源码即入口，jiti 转译）；含 profile 机制 |
-| `qoder-extension/` | [DEVELOPMENT.md](qoder-extension/DEVELOPMENT.md) | 占位，待调研 |
+| `pi-agent-extension/` | [DEVELOPMENT.md](pi-agent-extension/docs/DEVELOPMENT.md) | NodeNext + erasableSyntaxOnly，可移植性优先 |
+| `dsh-extension/` | [DEVELOPMENT.md](dsh-extension/docs/DEVELOPMENT.md) | esnext+bundler（源码即入口，jiti 转译）；含 profile 机制 |
+| `qoder-extension/` | [DEVELOPMENT.md](qoder-extension/docs/DEVELOPMENT.md) | 占位，待调研；含 Qoder CN API 逆向文档 |

@@ -52,7 +52,7 @@ dsh plugin --profile web remove dsh-all-events-logger
 > Node ≥22.19 亦原生支持 type stripping，因此**无需构建步骤**，
 > git 安装也不会触发 pnpm 的 build-script allowlist。
 
-> profile 机制与启动命令的完整说明（源码实证）属 dsh 扩展级规范，已移至：[../DEVELOPMENT.md](../DEVELOPMENT.md)。
+> profile 机制与启动命令的完整说明（源码实证）属 dsh 扩展级规范，已移至：[../../docs/DEVELOPMENT.md](../../docs/DEVELOPMENT.md)。
 
 ## 开发期临时加载（--patch overlay，免安装）
 

@@ -25,8 +25,8 @@ wuji-pi-package/
 ├── package.json            # pi manifest：extensions 指向约定目录
 ├── extensions/             # 约定目录：每个扩展一个子目录（loader 一层递归发现）
 │   └── add-timestamp/
-│       ├── package.json    # 扩展级 manifest：pi.extensions → ./src/index.ts
-│       └── src/index.ts
+│       ├── package.json    # 扩展级 manifest：pi.extensions → ./index.ts
+│       └── index.ts        # 入口与 package.json 同级（仓库约定），src/ 留辅助模块
 ├── tsconfig.json           # pi 规范：NodeNext + erasableSyntaxOnly + noEmit
 └── README.md
 ```

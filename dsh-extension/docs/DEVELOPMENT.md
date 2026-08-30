@@ -111,7 +111,7 @@ DSH 插件的 TS 源码**本身就是入口**（`package.json` 的 `main` 直接
    - 隔打包器 / loader（jiti、esbuild、webpack）→ `moduleResolution: bundler`
    - tsc 产物被裸 Node 执行 → `moduleResolution: nodenext`
 2. 查该客户端官方插件的 tsconfig / 源码入口形态，验证判断。
-3. 在本目录新建/追加 `DEVELOPMENT.md` 记录因果链与模板。
+3. 在本目录 `docs/` 下新建/追加 `DEVELOPMENT.md` 记录因果链与模板。
 
 ---
 
