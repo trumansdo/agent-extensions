@@ -11,6 +11,7 @@ import {
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import fs from "fs";
+import os from "os";
 import path from "path";
 
 // ════════════════════════════════════════════════════════════════
@@ -23,6 +24,8 @@ function getSkillSearchPaths(): string[] {
   return [
     path.join(process.cwd(), ".pi", "skills"),
     path.join(getAgentDir(), "skills"),
+    // 用户级技能目录：getAgentDir() 仅返回 ~/.pi/agent/，不含 ~/.agents/
+    path.join(os.homedir(), ".agents", "skills"),
   ];
 }
 
@@ -164,6 +167,22 @@ export function registerSkillTool(pi: ExtensionAPI) {
           return hint ? [hint, ...visualLines] : visualLines;
         },
       };
+    },
+  });
+
+  pi.registerCommand("skill_list", {
+    description: "查看所有已发现可用的 skill 技能列表（名称 + 描述）",
+    async handler(_args: string, ctx: any) {
+      try {
+        const lines = availableSkills.map((skill) => skill.name);
+        const text = [
+          `可用技能列表（共 ${availableSkills.length} 个）：`,
+          ...lines,
+        ].join("\n");
+        ctx.ui.notify(text);
+      } catch (e) {
+        console.error("[general-tools] skill_list 命令异常", e);
+      }
     },
   });
 }

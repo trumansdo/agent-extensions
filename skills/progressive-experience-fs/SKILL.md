@@ -20,8 +20,8 @@ emoji: 🧠
 
 <instruction spec="markdown">
 此技能使用文件系统层级记忆，本体与数据分离：
-- 技能本体（`decay.py`）位于：`~/.agents/skills/progressive-experience-fs/`
-- 笔记数据根目录（`INDEX.md`、`template.md`、`scratch/`、`domains/`、`projects/`、`archive/`）位于：`~/.agents/data/progressive-experience-fs/`
+- 技能本体（`decay.py/template.md`）位于：`~/.agents/skills/progressive-experience-fs/`
+- 笔记数据根目录（`INDEX.md`、`scratch/`、`domains/`、`projects/`、`archive/`）位于：`~/.agents/data/progressive-experience-fs/`
 
 核心入口：读取数据根目录下的 `INDEX.md` 加载根索引信息。衰减计算使用技能本体目录下的 `decay.py` 脚本。所有笔记读写均指向数据根目录。
 </instruction>

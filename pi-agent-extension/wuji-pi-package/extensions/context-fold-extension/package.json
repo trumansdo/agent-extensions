@@ -1,0 +1,10 @@
+{
+  "name": "context-fold-extension",
+  "version": "0.1.0",
+  "description": "压缩折叠上下文扩展 — 从 billion-context-pi 提取的 pi-agent + acp-kernel 核心逻辑",
+  "private": true,
+  
+  "pi": {
+    "extensions": ["./src/index.js"]
+  }
+}

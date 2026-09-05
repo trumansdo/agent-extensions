@@ -2,6 +2,7 @@
 node_modules/
 dist/
 lib/
+data/
 
 # 运行时日志（all-events-logger 输出）
 logs/
@@ -13,3 +14,6 @@ logs/
 Thumbs.db
 .DS_Store
 *.exe
+nul
+qoder-extension/
+__pycache__/
