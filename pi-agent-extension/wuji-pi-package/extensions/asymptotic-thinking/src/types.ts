@@ -62,7 +62,7 @@ export const MASTER_TO_SUB: Record<MasterTaskType, SubTaskType[]> = {
 
 /* 大任务类型提示 */
 export const MASTER_TASK_HINTS: Record<MasterTaskType, string> = {
-  CODING: "编程类任务——注意代码结构、测试覆盖和错误处理",
+  CODING: "编程类任务——注意代码结构、测试覆盖和错误处理。请严格遵守《Clean Code》《Clean Architecture》《The Pragmatic Programmer》中的高质量代码守则进行开发。优先使用现代语言特性与编程范式（如函数式、流式/链式调用），善用标准库与工具方法，减少样板代码。",
   RETRIEVAL: "检索类任务——多渠道并行搜索、信息去重和来源标注",
   ANALYTICS: "分析类任务——数据来源可靠、分析逻辑严谨、结论有据",
   DEVOPS: "运维类任务——环境配置验证、操作影响评估、回滚方案",

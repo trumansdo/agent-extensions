@@ -3,6 +3,10 @@
 > 作用域：所有 CODING 子类型（JAVA_DEV / RUST_DEV / PYTHON_DEV / JS_DEV / GO_DEV / CRUD_DEV / BUG_FIX / CODE_REFACTOR / TESTING / ARCHITECT / CODE_REVIEW / PERF_OPTIMIZE）
 > 职责：定义编程类任务的大目标大原则，各子类型 ts 中重复此内容
 
+## 代码质量守则
+
+严格遵守《Clean Code》《Clean Architecture》《The Pragmatic Programmer》中的高质量代码守则进行开发。优先使用现代语言特性与编程范式（如函数式、流式/链式调用），善用标准库与工具方法，减少样板代码。
+
 ---
 
 ## DEEP_UNDERSTAND

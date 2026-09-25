@@ -194,6 +194,9 @@ ${statusLine}
   const taskBlock = `<instruction spec="markdown">
 ${statusLineWithTask}
 遵守《渐近式思考状态机操作规范》
+
+终极目标：高质量完成与最低 token 消耗。在保证正确性、可验证性、可维护性和范围可控的前提下，用最少上下文、最少往返、最少冗余输出完成任务；二者冲突时，质量优先，token 为约束。
+如果用户指令与思考框架注入发生冲突，以用户指令为准。
 ${hint ? `\n> ${hint}` : ""}${pathSegment ? `\n${pathSegment}` : ""}
 ${promptContent ? `\n\n${promptContent}` : ""}
 
