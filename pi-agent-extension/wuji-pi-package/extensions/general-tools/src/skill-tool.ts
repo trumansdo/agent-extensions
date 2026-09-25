@@ -34,12 +34,16 @@ function discoverSkills(): Skill[] {
   const seen = new Set<string>();
 
   for (const dirPath of getSkillSearchPaths()) {
+    try {
     const result = loadSkillsFromDir({ dir: dirPath, source: "general-tools" });
     for (const skillEntry of result.skills) {
       if (!seen.has(skillEntry.name)) {
         seen.add(skillEntry.name);
         all.push(skillEntry);
       }
+      }
+    } catch {
+      // 单个路径扫描失败不阻塞其他路径
     }
   }
 
