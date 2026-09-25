@@ -45,9 +45,6 @@ if (Get-Command dsh -ErrorAction SilentlyContinue) {
     }
 } else { $skip += "dsh 命令不存在，跳过 dsh-extension" }
 
-# ---------- qoder 占位 ----------
-if (Test-Path "$Root/qoder-extension") { $skip += "qoder: 安装机制待调研" }
-
 # ---------- 汇总 ----------
 Write-Host "`n===== 安装汇总 ====="
 $ok   | ForEach-Object { Write-Host "  OK   $_" }
