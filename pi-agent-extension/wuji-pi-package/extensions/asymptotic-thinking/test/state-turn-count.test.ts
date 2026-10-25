@@ -18,6 +18,7 @@ import {
   stateMachine,
 } from "../src/state-machine.ts";
 import { sessionStore } from "../src/session-store.ts";
+import { getMaxStateTurns } from "../src/types.ts";
 import type { SessionState, ThinkingState } from "../src/types.ts";
 
 // ── mock ctx（独立测试 session，防污染真实库）──
@@ -90,8 +91,9 @@ test("C1: setTaskInfo START 设定画像 → stateTurnCount 归零（前置非 0
 });
 
 test("C2: setTaskInfo 超限重估 → stateTurnCount 归零（前置非 0）", () => {
-  // EXECUTE MODERATE maxTurns=12，已 13 轮（超限）→ 允许重估
-  stateMachine.set(ctx, mkState("EXECUTE", 13, "MODERATE"));
+  // 超过当前状态上限 1 轮 → 允许重估
+  const over = getMaxStateTurns("EXECUTE", "MODERATE") + 1;
+  stateMachine.set(ctx, mkState("EXECUTE", over, "MODERATE"));
   const r = stateMachine.setTaskInfo(ctx, "SIMPLE", "CODING", "BUG_FIX");
   assert.ok(r.ok, "超限允许重估");
   assert.equal(stateMachine.getStateTurnCount(TEST_SESSION), 0, "重估后归零");
@@ -148,11 +150,11 @@ test("E1: bumpAndWarn 连续调用 → 0→1→2 逐次 +1", () => {
 });
 
 test("E2: bumpAndWarn 返回警告时计数同样 +1（软提醒）", () => {
-  // MODERATE EXECUTE maxTurns=12：第 11 轮（>=11）软提醒
-  stateMachine.set(ctx, mkState("EXECUTE", 10, "MODERATE"));
+  const max = getMaxStateTurns("EXECUTE", "MODERATE");
+  stateMachine.set(ctx, mkState("EXECUTE", max - 2, "MODERATE"));
   const w = stateMachine.bumpAndWarn(ctx);
-  assert.ok(w && w.includes("接近上限"), "第 11 轮软提醒");
-  assert.equal(stateMachine.getStateTurnCount(TEST_SESSION), 11, "警告不影响计数+1");
+  assert.ok(w && w.includes("接近上限"), `第 ${max - 1} 轮软提醒`);
+  assert.equal(stateMachine.getStateTurnCount(TEST_SESSION), max - 1, "警告不影响计数+1");
 });
 
 test("E3: bumpAndWarn END 不计数 → 保持 0", () => {
@@ -185,40 +187,43 @@ test("F2: sessionStore save→load 保留 stateTurnCount（0 值）", () => {
 
 // ═══════════ G. 三级阈值边界矩阵 ═══════════
 
-test("G1: MODERATE EXECUTE（maxTurns=12）三级阈值精确计数", () => {
-  // soft：nextTurn >= maxTurns-1=11 → 前置 10，bump 后 11
-  stateMachine.set(ctx, mkState("EXECUTE", 10, "MODERATE"));
-  assert.ok(stateMachine.bumpAndWarn(ctx)?.includes("接近上限"), "@11 soft");
-  assert.equal(stateMachine.getStateTurnCount(TEST_SESSION), 11);
+test("G1: MODERATE EXECUTE 三级阈值精确计数（由 STATE_MAX_TURNS 推导）", () => {
+  const max = getMaxStateTurns("EXECUTE", "MODERATE");
+  const excess = max + Math.max(1, Math.ceil(max / 3));
 
-  // over：nextTurn > 12 → 前置 12，bump 后 13
-  stateMachine.set(ctx, mkState("EXECUTE", 12, "MODERATE"));
-  assert.ok(stateMachine.bumpAndWarn(ctx)?.includes("已超过上限"), "@13 over");
-  assert.equal(stateMachine.getStateTurnCount(TEST_SESSION), 13);
+  // soft：bump 后 = max-1
+  stateMachine.set(ctx, mkState("EXECUTE", max - 2, "MODERATE"));
+  assert.ok(stateMachine.bumpAndWarn(ctx)?.includes("接近上限"), `@${max - 1} soft`);
+  assert.equal(stateMachine.getStateTurnCount(TEST_SESSION), max - 1);
 
-  // hard：excessThreshold = 12+max(1,ceil(12/3))=16，nextTurn > 16 → 前置 16，bump 后 17
-  stateMachine.set(ctx, mkState("EXECUTE", 16, "MODERATE"));
+  // over：bump 后 = max+1
+  stateMachine.set(ctx, mkState("EXECUTE", max, "MODERATE"));
+  assert.ok(stateMachine.bumpAndWarn(ctx)?.includes("已超过上限"), `@${max + 1} over`);
+  assert.equal(stateMachine.getStateTurnCount(TEST_SESSION), max + 1);
+
+  // hard：bump 后 = excess+1
+  stateMachine.set(ctx, mkState("EXECUTE", excess, "MODERATE"));
   const h = stateMachine.bumpAndWarn(ctx);
-  assert.ok(h && h.includes("hardStop") && h.includes("强制停止"), "@17 hardStop");
-  assert.equal(stateMachine.getStateTurnCount(TEST_SESSION), 17);
+  assert.ok(h && h.includes("hardStop") && h.includes("强制停止"), `@${excess + 1} hardStop`);
+  assert.equal(stateMachine.getStateTurnCount(TEST_SESSION), excess + 1);
 });
 
-test("G2: TRIVIAL EXECUTE（maxTurns=3）三级阈值精确计数", () => {
-  // soft：>= maxTurns-1=2 → 前置 1，bump 后 2
-  stateMachine.set(ctx, mkState("EXECUTE", 1, "TRIVIAL"));
-  assert.ok(stateMachine.bumpAndWarn(ctx)?.includes("接近上限"), "@2 soft");
-  assert.equal(stateMachine.getStateTurnCount(TEST_SESSION), 2);
+test("G2: TRIVIAL EXECUTE 三级阈值精确计数（由 STATE_MAX_TURNS 推导）", () => {
+  const max = getMaxStateTurns("EXECUTE", "TRIVIAL");
+  const excess = max + Math.max(1, Math.ceil(max / 3));
 
-  // over：> 3 → 前置 3，bump 后 4
-  stateMachine.set(ctx, mkState("EXECUTE", 3, "TRIVIAL"));
-  assert.ok(stateMachine.bumpAndWarn(ctx)?.includes("已超过上限"), "@4 over");
-  assert.equal(stateMachine.getStateTurnCount(TEST_SESSION), 4);
+  stateMachine.set(ctx, mkState("EXECUTE", max - 2, "TRIVIAL"));
+  assert.ok(stateMachine.bumpAndWarn(ctx)?.includes("接近上限"), `@${max - 1} soft`);
+  assert.equal(stateMachine.getStateTurnCount(TEST_SESSION), max - 1);
 
-  // hard：excessThreshold = 3+max(1,ceil(3/3))=4，>4 → 前置 4，bump 后 5
-  stateMachine.set(ctx, mkState("EXECUTE", 4, "TRIVIAL"));
+  stateMachine.set(ctx, mkState("EXECUTE", max, "TRIVIAL"));
+  assert.ok(stateMachine.bumpAndWarn(ctx)?.includes("已超过上限"), `@${max + 1} over`);
+  assert.equal(stateMachine.getStateTurnCount(TEST_SESSION), max + 1);
+
+  stateMachine.set(ctx, mkState("EXECUTE", excess, "TRIVIAL"));
   const h = stateMachine.bumpAndWarn(ctx);
-  assert.ok(h && h.includes("hardStop") && h.includes("强制停止"), "@5 hardStop");
-  assert.equal(stateMachine.getStateTurnCount(TEST_SESSION), 5);
+  assert.ok(h && h.includes("hardStop") && h.includes("强制停止"), `@${excess + 1} hardStop`);
+  assert.equal(stateMachine.getStateTurnCount(TEST_SESSION), excess + 1);
 });
 
 test("G3: START（difficulty=null，maxTurns=1）阈值精确计数", () => {
@@ -238,12 +243,14 @@ test("G3: START（difficulty=null，maxTurns=1）阈值精确计数", () => {
 });
 
 test("G4: hardStop 之后继续 bump 仍返回 hardStop，计数持续增长", () => {
-  stateMachine.set(ctx, mkState("EXECUTE", 16, "MODERATE"));
-  assert.ok(stateMachine.bumpAndWarn(ctx)?.includes("hardStop"), "@17 hardStop");
-  assert.equal(stateMachine.getStateTurnCount(TEST_SESSION), 17);
+  const max = getMaxStateTurns("EXECUTE", "MODERATE");
+  const excess = max + Math.max(1, Math.ceil(max / 3));
+  stateMachine.set(ctx, mkState("EXECUTE", excess, "MODERATE"));
+  assert.ok(stateMachine.bumpAndWarn(ctx)?.includes("hardStop"), `@${excess + 1} hardStop`);
+  assert.equal(stateMachine.getStateTurnCount(TEST_SESSION), excess + 1);
   const w2 = stateMachine.bumpAndWarn(ctx);
-  assert.ok(w2 && w2.includes("hardStop"), "@18 仍 hardStop");
-  assert.equal(stateMachine.getStateTurnCount(TEST_SESSION), 18, "计数继续增长");
+  assert.ok(w2 && w2.includes("hardStop"), `@${excess + 2} 仍 hardStop`);
+  assert.equal(stateMachine.getStateTurnCount(TEST_SESSION), excess + 2, "计数继续增长");
 });
 
 // ═══════════ H. 只读查询 ═══════════

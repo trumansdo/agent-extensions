@@ -85,10 +85,27 @@ test("buildTemplate 集成: 回退变体适配段嵌入", () => {
 });
 
 test("buildTemplate 状态行: START/END 轮次格式", () => {
-  const s = buildTemplate("START", 1, null, null, null);
-  assert.ok(s.includes("第1/1轮"), "START 第1/1轮");
-  const e = buildTemplate("END", 2, null, null, null);
-  assert.ok(e.includes("第2/0轮"), "END 难度未设定时第2/0轮");
+  const s = buildTemplate("START", 1, null, null, null, [], 0);
+  assert.ok(s.includes("第1/1轮"), "START 首轮 第1/1轮");
+  const e = buildTemplate("END", 2, null, null, null, [], 0);
+  assert.ok(e.includes("第1/1轮"), "END 难度未设定时分母为 1（非 0）");
+});
+
+test("buildTemplate 状态行: 分子取 stateTurn+1，与任务序号解耦", () => {
+  // 第 9 个任务、状态内已完成 2 轮 → 状态行第 3 轮，<taskN> 仍为 9
+  const t = buildTemplate("EXECUTE", 9, "CODING", "BUG_FIX", "MODERATE", V(["DEEP_UNDERSTAND", "DESIGN"]), 2);
+  assert.ok(t.includes("第3/4000轮"), "分子=stateTurn+1，分母=MODERATE/EXECUTE 上限");
+  assert.ok(t.startsWith("<task9>") && t.endsWith("</task9>"), "taskN 标签仍用任务序号");
+});
+
+test("buildTemplate 状态行: stateTurn 缺省时沿用 turn 作为 1-based 轮次", () => {
+  const t = buildTemplate("EXECUTE", 5, "CODING", "BUG_FIX", "MODERATE", V(["DEEP_UNDERSTAND", "DESIGN"]));
+  assert.ok(t.includes("第5/4000轮"), "缺省 stateTurn 时分子为 turn");
+});
+
+test("buildTemplate 状态行: stateTurn=0 时分子最小为 1", () => {
+  const t = buildTemplate("DEEP_UNDERSTAND", 1, "CODING", "BUG_FIX", "SIMPLE", V(["DEEP_UNDERSTAND"]), 0);
+  assert.ok(t.includes("第1/500轮"), "stateTurn=0 → 第1轮，不出现第0轮");
 });
 
 // ═══════════ getPromptContent ═══════════

@@ -1,0 +1,202 @@
+[
+  {
+    "org": "中国政府网",
+    "url": "https://www.gov.cn",
+    "type": "cms"
+  },
+  {
+    "org": "国家发展改革委",
+    "url": "https://www.ndrc.gov.cn",
+    "type": "cms"
+  },
+  {
+    "org": "财政部",
+    "url": "https://www.mof.gov.cn",
+    "type": "cms"
+  },
+  {
+    "org": "中国人民银行",
+    "url": "https://www.pbc.gov.cn",
+    "type": "cms"
+  },
+  {
+    "org": "商务部",
+    "url": "https://www.mofcom.gov.cn",
+    "type": "cms"
+  },
+  {
+    "org": "工业和信息化部",
+    "url": "https://www.miit.gov.cn",
+    "type": "cms"
+  },
+  {
+    "org": "国家统计局",
+    "url": "https://www.stats.gov.cn",
+    "type": "cms"
+  },
+  {
+    "org": "国家数据发布库",
+    "url": "https://data.stats.gov.cn",
+    "type": "spa"
+  },
+  {
+    "org": "国家法律法规数据库",
+    "url": "https://flk.npc.gov.cn",
+    "type": "spa"
+  },
+  {
+    "org": "司法部·国家行政法规库",
+    "url": "https://xzfg.moj.gov.cn",
+    "type": "cms"
+  },
+  {
+    "org": "中国裁判文书网",
+    "url": "https://wenshu.court.gov.cn",
+    "type": "cms"
+  },
+  {
+    "org": "国防部",
+    "url": "https://www.mod.gov.cn",
+    "type": "cms"
+  },
+  {
+    "org": "中国军网",
+    "url": "https://www.81.cn",
+    "type": "cms"
+  },
+  {
+    "org": "文化和旅游部",
+    "url": "https://www.mct.gov.cn",
+    "type": "cms"
+  },
+  {
+    "org": "国家广播电视总局",
+    "url": "https://www.nrta.gov.cn",
+    "type": "cms"
+  },
+  {
+    "org": "教育部",
+    "url": "https://www.moe.gov.cn",
+    "type": "cms"
+  },
+  {
+    "org": "教育部政务服务平台",
+    "url": "https://zwfw.moe.gov.cn",
+    "type": "spa"
+  },
+  {
+    "org": "中国教育考试网",
+    "url": "https://www.neea.edu.cn",
+    "type": "spa"
+  },
+  {
+    "org": "学信网",
+    "url": "https://www.chsi.com.cn",
+    "type": "spa"
+  },
+  {
+    "org": "教育涉外监管信息网",
+    "url": "https://jsj.moe.gov.cn",
+    "type": "spa"
+  },
+  {
+    "org": "中央纪委国家监委网站",
+    "url": "https://www.ccdi.gov.cn",
+    "type": "cms"
+  },
+  {
+    "org": "中国政协网",
+    "url": "https://www.cppcc.gov.cn",
+    "type": "cms"
+  },
+  {
+    "org": "广东省人民政府",
+    "url": "https://www.gd.gov.cn",
+    "type": "cms"
+  },
+  {
+    "org": "广东人大网",
+    "url": "https://www.gdpc.gov.cn",
+    "type": "cms"
+  },
+  {
+    "org": "广东政协网",
+    "url": "https://www.gdszx.gov.cn",
+    "type": "cms"
+  },
+  {
+    "org": "广州市人民政府",
+    "url": "https://www.gz.gov.cn",
+    "type": "cms"
+  },
+  {
+    "org": "广州人大网",
+    "url": "https://www.rd.gz.cn",
+    "type": "cms"
+  },
+  {
+    "org": "广州市政协",
+    "url": "https://www.gzzx.gov.cn",
+    "type": "cms"
+  },
+  {
+    "org": "深圳市人民政府",
+    "url": "https://www.sz.gov.cn",
+    "type": "cms"
+  },
+  {
+    "org": "深圳人大网",
+    "url": "https://www.szrd.gov.cn",
+    "type": "cms"
+  },
+  {
+    "org": "深圳市政协",
+    "url": "https://www.szzx.gov.cn",
+    "type": "cms"
+  },
+  {
+    "org": "江西省人民政府",
+    "url": "https://www.jiangxi.gov.cn",
+    "type": "cms"
+  },
+  {
+    "org": "江西人大新闻网",
+    "url": "https://www.jxrd.gov.cn",
+    "type": "cms"
+  },
+  {
+    "org": "宜春市人民政府",
+    "url": "https://www.yichun.gov.cn",
+    "type": "cms"
+  },
+  {
+    "org": "宜春市人大网",
+    "url": "https://www.ycrd.gov.cn",
+    "type": "cms"
+  },
+  {
+    "org": "宜春市政协",
+    "url": "https://www.zxyc.gov.cn",
+    "type": "cms"
+  },
+  {
+    "org": "南昌市人民政府",
+    "url": "https://www.nc.gov.cn",
+    "type": "cms"
+  },
+  {
+    "org": "南昌人大新闻网",
+    "url": "https://ncsrd.gov.cn",
+    "type": "cms"
+  },
+  {
+    "org": "南昌市政协",
+    "url": "https://nczx.nc.gov.cn",
+    "type": "cms"
+  },
+  {
+    "org": "樟树市人民政府",
+    "url": "https://www.zhangshu.gov.cn",
+    "type": "cms"
+  }
+]

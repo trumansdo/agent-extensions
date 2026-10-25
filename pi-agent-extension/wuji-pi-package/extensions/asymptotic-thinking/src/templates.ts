@@ -122,6 +122,14 @@ export function pathAdapter(state: ThinkingState, visited: ThinkingState[]): str
 }
 
 // ── 核心函数：buildTemplate ──
+/**
+ * 组装当前状态的完整引导提示词。
+ *
+ * 两个轮次概念必须区分：
+ * - turn：任务序号（taskTurnCount），仅用于 `<task{N}>` 标签与 START 的“第taskN轮任务启动”
+ * - stateTurn：状态内已完成轮次（stateTurnCount），状态行分子取其 1-based 值（当前第几轮）
+ *   省略时按 turn 视为 1-based 轮次（旧调用兼容）
+ */
 export function buildTemplate(
   state: ThinkingState,
   turn: number,
@@ -129,11 +137,14 @@ export function buildTemplate(
   sub: SubTaskType | null,
   diff: Difficulty | null,
   visited: ThinkingState[] = [],
+  stateTurn: number = turn - 1,
 ): string {
   const maxTurns = getMaxStateTurns(state, diff);
   const stateLabel = STATE_META[state]?.label ?? state;
-  const statusLine = `第${turn}/${maxTurns}轮 ${stateLabel}阶段`;
-  const statusLineWithTask = `第${turn}/${maxTurns}轮 ${stateLabel}阶段 · ${taskDesc(master, sub, diff)}`;
+  // 状态行分子 = 当前轮次（1-based），与 turn_end 守卫的 stateTurnCount 口径一致
+  const currentTurn = Math.max(1, stateTurn + 1);
+  const statusLine = `第${currentTurn}/${maxTurns}轮 ${stateLabel}阶段`;
+  const statusLineWithTask = `第${currentTurn}/${maxTurns}轮 ${stateLabel}阶段 · ${taskDesc(master, sub, diff)}`;
 
   // ── START（启动：评估 + 设定画像）──
   if (state === "START") {
@@ -197,6 +208,7 @@ ${statusLineWithTask}
 
 终极目标：高质量完成与最低 token 消耗。在保证正确性、可验证性、可维护性和范围可控的前提下，用最少上下文、最少往返、最少冗余输出完成任务；二者冲突时，质量优先，token 为约束。
 如果用户指令与思考框架注入发生冲突，以用户指令为准。
+每次工具调用独立评估，以结果质量最优为选择基准，禁止惯性沿用。
 ${hint ? `\n> ${hint}` : ""}${pathSegment ? `\n${pathSegment}` : ""}
 ${promptContent ? `\n\n${promptContent}` : ""}
 

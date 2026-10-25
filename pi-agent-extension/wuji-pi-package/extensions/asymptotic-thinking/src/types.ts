@@ -106,8 +106,8 @@ export const STATE_MAX_TURNS: Record<Difficulty, Record<ThinkingState, number>> 
 /** 根据状态和难度查表获取 maxTurns */
 export function getMaxStateTurns(state: ThinkingState, difficulty: Difficulty | null): number {
   if (!difficulty) {
-    // 难度未设定（START 阶段）：START 最低 1 轮，其余状态防御性 0
-    return state === "START" ? 1 : 0;
+    // 难度未设定：START/END 均按最低 1 轮（END 不计数，仅用于状态行展示）；其余状态防御性 0
+    return state === "START" || state === "END" ? 1 : 0;
   }
   return STATE_MAX_TURNS[difficulty][state];
 }

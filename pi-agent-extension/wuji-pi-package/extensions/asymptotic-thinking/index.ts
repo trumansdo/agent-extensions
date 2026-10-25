@@ -596,6 +596,7 @@ ${flowDiagram}
         subTaskType,
         difficulty,
         visited,
+        stateMachine.getStateTurnCount(sessionId),
       );
 
       // 非 START 时追加续作提醒，防止模型被新消息打断
@@ -681,6 +682,7 @@ ${rules}
             null,
             null,
             [],
+            stateMachine.getStateTurnCount(sessionId),
           );
           pi.sendMessage(
             {

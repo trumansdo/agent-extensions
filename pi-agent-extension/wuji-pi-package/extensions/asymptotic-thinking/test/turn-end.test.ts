@@ -1,14 +1,14 @@
 // turn-end.test.ts — turn_end 事件钩子行为级单测（node:test + jiti loader）
-// 覆盖 2026-08-08 新增逻辑：
-//   1. END + 用户消息等待 → START（任务延续提示词，taskTurnCount 不变）
-//   2. hardStop 严重超限 → 强制提升难度 + 强制回退 DEEP_UNDERSTAND
-//   3. 非 hardStop + 用户消息等待 → 追加 pendingHint（不提升难度/不强制流转）
+// 覆盖当前实现：
+//   1. END + 用户消息等待 → START（复用 START 模板，taskTurnCount 不变）
+//   2. hardStop 严重超限 → 仅注入 <hardStop>，不改状态/难度/visited
+//   3. 非 hardStop → 提醒间隔控制 + stateGuard + 违规检测（无 pendingHint）
 // 运行：node --import <jiti-register.mjs> --test test/turn-end.test.ts
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import registerMod from "../index.ts";
 import { stateMachine } from "../src/state-machine.ts";
-import { TOOL_TASK_INFO, TOOL_TRANSITION } from "../src/types.ts";
+import { TOOL_TASK_INFO, TOOL_TRANSITION, getMaxStateTurns, getReminderInterval } from "../src/types.ts";
 import type { ThinkingState } from "../src/types.ts";
 
 // jiti CJS 转译后 default 嵌套一层（default.default 才是注册函数）
@@ -87,13 +87,12 @@ test("turn_end: END + hasPending → 转 START，taskTurnCount 不变（同任�
   assert.equal(stateMachine.getState(TEST_SESSION), "START", "应重置为 START");
   assert.equal(stateMachine.getTaskTurnCount(TEST_SESSION), 42, "taskTurnCount 必须保留（同任务延续语义）");
 
-  assert.equal(msgs.length, 1, "应发送一条延续引导");
+  assert.equal(msgs.length, 1, "应发送一条 START 引导");
   const content = msgs[0].content as string;
-  assert.match(content, /任务延续/, "应含'任务延续'语义");
-  assert.match(content, /重新审视用户指令/, "应要求重新审视用户指令");
+  assert.match(content, /<task42>/, "外层以 taskTurnCount 作为标签编号");
+  assert.match(content, /启动阶段/, "注入 START 阶段引导");
+  assert.match(content, /深度评估调用所有tool工具/, "复用 buildTemplate 的 START 模板");
   assert.ok(content.includes(TOOL_TASK_INFO), "应引用 set-task-info 工具");
-  assert.ok(content.includes(TOOL_TRANSITION), "应引用 transition 工具");
-  assert.doesNotMatch(content, /深度评估调用所有tool工具/, "不应复用 buildTemplate 的'全新任务'模板");
   assert.equal(msgs[0].customType, "asymptotic-thinking-reminder", "customType 不变");
   assert.equal(msgs[0].display, false, "display 保持 false");
 });
@@ -105,82 +104,97 @@ test("turn_end: END + 无等待消息 → 不发消息，维持 END", async () =
   assert.equal(stateMachine.getState(TEST_SESSION), "END", "维持 END");
 });
 
-// ═══════════ 2. hardStop 严重超限 → 强制提升难度 + 回退 DEEP_UNDERSTAND ═══════════
+// ═══════════ 2. hardStop 严重超限 → 仅注入强制停止指令，不改状态/难度 ═══════════
 
-test("turn_end: hardStop(HARD/EXECUTE) → 难度提升至 EXTREME + 强制回 DEEP_UNDERSTAND", async () => {
-  // EXECUTE/HARD: maxTurns=20，hardStop 阈值 = 20+ceil(20/3)=27；stateTurnCount=27 → bump 后 28 > 27
-  seed("EXECUTE", "HARD", 27, ["DEEP_UNDERSTAND", "EXECUTE"], 5);
+/** hardStop 触发前置轮次：bump 后 > maxTurns + max(1, ceil(maxTurns/3)) */
+function hardStopPrev(state: ThinkingState, diff: any): number {
+  const max = getMaxStateTurns(state, diff);
+  return max + Math.max(1, Math.ceil(max / 3));
+}
+
+test("turn_end: hardStop → 只发 <hardStop>，状态与难度均不变", async () => {
+  seed("EXECUTE", "HARD", hardStopPrev("EXECUTE", "HARD"), ["DEEP_UNDERSTAND", "EXECUTE"], 5);
   const msgs = await fireTurnEnd(false);
 
-  assert.equal(stateMachine.getState(TEST_SESSION), "DEEP_UNDERSTAND", "强制回 DEEP_UNDERSTAND");
-  assert.equal(stateMachine.getDifficulty(TEST_SESSION), "EXTREME", "难度应提升一级 HARD→EXTREME");
-  assert.equal(stateMachine.getStateTurnCount(TEST_SESSION), 0, "轮次归零（新状态起点）");
-  assert.deepEqual(stateMachine.getVisited(TEST_SESSION), ["DEEP_UNDERSTAND", "EXECUTE"], "visited 已有 DEEP_UNDERSTAND 则去重不变");
-
-  assert.equal(msgs.length, 1, "应发送强制回退引导");
+  assert.equal(msgs.length, 1, "hardStop 始终发送（不受间隔限制）");
   const content = msgs[0].content as string;
-  assert.match(content, /严重超限/, "应说明严重超限");
-  assert.match(content, /强制回退/, "应提示强制回退");
-  assert.match(content, /重新深度理解/, "应要求重新深度理解");
-  assert.match(content, /从【困难】提升至【极难】/, "应明示难度提升");
-  assert.match(content, /避免进入错误方案路线/, "应提示避免错误路线");
+  assert.match(content, /<hardStop>/, "含 hardStop 标签");
+  assert.match(content, /强制停止/, "含强制停止措辞");
+  assert.doesNotMatch(content, /<stateGuard>/, "hardStop 整条替换，不拼接 stateGuard");
+  assert.equal(stateMachine.getState(TEST_SESSION), "EXECUTE", "不强制流转");
+  assert.equal(stateMachine.getDifficulty(TEST_SESSION), "HARD", "不提升难度");
 });
 
-test("turn_end: hardStop(EXTREME/EXECUTE) → 难度不再提升，明示已达极难", async () => {
-  seed("EXECUTE", "EXTREME", 999, [], 6);
+test("turn_end: hardStop(EXTREME) → 同样只警告，不改状态与难度", async () => {
+  seed("EXECUTE", "EXTREME", hardStopPrev("EXECUTE", "EXTREME"), [], 6);
   const msgs = await fireTurnEnd(false);
 
-  assert.equal(stateMachine.getDifficulty(TEST_SESSION), "EXTREME", "最高档不再提升");
-  assert.equal(stateMachine.getState(TEST_SESSION), "DEEP_UNDERSTAND", "仍强制回 DEEP_UNDERSTAND");
-  const content = msgs[0].content as string;
-  assert.match(content, /已达极难，不再提升/, "应明示不再提升");
-  assert.doesNotMatch(content, /提升至/, "不应出现提升描述");
+  assert.match(msgs[0].content as string, /<hardStop>/);
+  assert.equal(stateMachine.getState(TEST_SESSION), "EXECUTE", "状态不变");
+  assert.equal(stateMachine.getDifficulty(TEST_SESSION), "EXTREME", "最高档保持");
 });
 
-test("turn_end: hardStop(难度 null) → 防御性置为 TRIVIAL", async () => {
-  seed("EXECUTE", null, 999, [], 7);
+test("turn_end: hardStop(难度 null) → 防御性计数仍生效，不改难度", async () => {
+  // difficulty=null 时 maxTurns=0 → excess=1，3 轮后 bump 到 4 > 1
+  seed("EXECUTE", null, 3, [], 7);
   const msgs = await fireTurnEnd(false);
 
-  assert.equal(stateMachine.getDifficulty(TEST_SESSION), "TRIVIAL", "null → TRIVIAL 保证计数可用");
-  assert.equal(stateMachine.getState(TEST_SESSION), "DEEP_UNDERSTAND", "强制回 DEEP_UNDERSTAND");
+  assert.match(msgs[0].content as string, /<hardStop>/);
+  assert.equal(stateMachine.getDifficulty(TEST_SESSION), null, "难度保持 null");
+  assert.equal(stateMachine.getState(TEST_SESSION), "EXECUTE", "状态不变");
 });
 
-test("turn_end: hardStop 未含 DEEP_UNDERSTAND 的 visited → 追加", async () => {
-  seed("VERIFY", "SIMPLE", 999, ["EXECUTE"], 8);
-  const msgs = await fireTurnEnd(false);
+test("turn_end: hardStop 不改变 visited", async () => {
+  seed("VERIFY", "SIMPLE", hardStopPrev("VERIFY", "SIMPLE"), ["EXECUTE"], 8);
+  await fireTurnEnd(false);
 
-  assert.equal(stateMachine.getState(TEST_SESSION), "DEEP_UNDERSTAND");
-  assert.equal(stateMachine.getDifficulty(TEST_SESSION), "MODERATE", "SIMPLE → MODERATE");
-  assert.deepEqual(
-    stateMachine.getVisited(TEST_SESSION),
-    ["EXECUTE", "DEEP_UNDERSTAND"],
-    "visited 应追加 DEEP_UNDERSTAND",
-  );
+  assert.deepEqual(stateMachine.getVisited(TEST_SESSION), ["EXECUTE"], "visited 不因警告变化");
 });
 
-// ═══════════ 3. 非 hardStop：正常路径 + pendingHint ═══════════
+// ═══════════ 3. 非 hardStop：间隔控制 + stateGuard + 违规检测 ═══════════
 
-test("turn_end: 非 hardStop + hasPending → 追加 pendingHint，不提升难度不强制流转", async () => {
-  seed("EXECUTE", "SIMPLE", 1, ["EXECUTE"], 9);
+/** 命中间隔的前置轮次：bump 后为 interval 的整数倍 */
+function intervalPrev(state: ThinkingState, diff: any): number {
+  return getReminderInterval(state, diff) - 1;
+}
+
+test("turn_end: 非 hardStop 且命中间隔 → 发 stateGuard（无 pendingHint）", async () => {
+  seed("EXECUTE", "SIMPLE", intervalPrev("EXECUTE", "SIMPLE"), ["EXECUTE"], 9);
   const msgs = await fireTurnEnd(true);
 
-  assert.equal(msgs.length, 1, "应发送正常 reminder");
+  assert.equal(msgs.length, 1, "命中间隔应发送");
   const content = msgs[0].content as string;
   assert.match(content, /<stateGuard>/, "保留 stateGuard");
-  assert.match(content, /<pendingHint>/, "应追加 pendingHint");
-  assert.match(content, /无需调整难度与状态/, "pendingHint 明示不调整难度/状态");
-  // 状态与难度必须原样
+  assert.doesNotMatch(content, /<pendingHint>/, "pendingHint 已移除");
+  assert.match(content, /<task9>/, "外层以任务轮次包裹");
   assert.equal(stateMachine.getState(TEST_SESSION), "EXECUTE", "不强制流转");
   assert.equal(stateMachine.getDifficulty(TEST_SESSION), "SIMPLE", "不提升难度");
 });
 
-test("turn_end: 非 hardStop + 无等待 → 正常路径无 pendingHint", async () => {
+test("turn_end: 非 hardStop 且未命中间隔 → 不发送，计数仍 +1", async () => {
   seed("DEEP_UNDERSTAND", "MODERATE", 2, ["DEEP_UNDERSTAND"], 10);
   const msgs = await fireTurnEnd(false);
 
-  assert.equal(msgs.length, 1, "应发送正常 reminder");
-  const content = msgs[0].content as string;
-  assert.match(content, /<stateGuard>/, "保留 stateGuard");
-  assert.doesNotMatch(content, /<pendingHint>/, "无等待消息时不应追加 pendingHint");
-  assert.equal(stateMachine.getState(TEST_SESSION), "DEEP_UNDERSTAND", "正常任务路径状态不变");
+  assert.equal(msgs.length, 0, "未命中间隔不发送");
+  assert.equal(stateMachine.getStateTurnCount(TEST_SESSION), 3, "计数仍递增");
+});
+
+test("turn_end: 本轮未调用 transition → 追加 violationWarning", async () => {
+  seed("EXECUTE", "SIMPLE", intervalPrev("EXECUTE", "SIMPLE"), ["EXECUTE"], 11);
+  const msgs = await fireTurnEnd(false);
+
+  assert.match(msgs[0].content as string, /<violationWarning>/, "未流转时提示");
+});
+
+test("turn_end: 本轮已调用 transition → 不发 violationWarning", async () => {
+  seed("EXECUTE", "SIMPLE", intervalPrev("EXECUTE", "SIMPLE"), ["EXECUTE"], 12);
+  const before = sent.length;
+  await turnEnd[turnEnd.length - 1](
+    { toolResults: [{ toolName: TOOL_TRANSITION }] },
+    makeCtx(false),
+  );
+  const msgs = sent.slice(before).map((s) => s.msg);
+
+  assert.equal(msgs.length, 1, "命中间隔仍发送 stateGuard");
+  assert.doesNotMatch(msgs[0].content as string, /<violationWarning>/, "已流转不提示");
 });

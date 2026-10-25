@@ -11,6 +11,7 @@ import {
   stateMachine,
 } from "../src/state-machine.ts";
 import { sessionStore } from "../src/session-store.ts";
+import { getMaxStateTurns } from "../src/types.ts";
 import type { ThinkingState } from "../src/types.ts";
 
 // ── mock ctx ──
@@ -62,9 +63,11 @@ test("classifyTargets: 向前/回退区分（含 END 特判）", () => {
 
 test("formatNextStateHint: 格式与内容", () => {
   const hint = formatNextStateHint("EXECUTE", null);
-  assert.ok(hint.includes("只能向前流转至"), "向前提示存在");
-  assert.ok(hint.includes("或者回退流转至"), "回退提示存在");
-  assert.ok(hint.includes("VERIFY"), "含目标状态");
+  assert.ok(hint.includes("完成可前移至"), "向前提示存在");
+  assert.ok(hint.includes("不足可回退至"), "回退提示存在");
+  assert.ok(hint.includes("自检验证(VERIFY)"), "含目标状态（标签+枚举）");
+  const only = formatNextStateHint("START", "MODERATE");
+  assert.ok(!only.includes("回退至"), "START 无回退出口");
 });
 
 test("STATE_ORDER: 六态顺序", () => {
@@ -109,8 +112,9 @@ test("setTaskInfo: 非 START 拒绝", () => {
 });
 
 test("setTaskInfo: 超限时允许重估（非 START）", () => {
-  // EXECUTE MODERATE maxTurns=12，已 13 轮（超限）→ 允许重估
-  stateMachine.set(ctx, { ...DEFAULT_STATE, state: "EXECUTE", difficulty: "MODERATE", stateTurnCount: 13, visited: ["EXECUTE"] });
+  // 超过当前状态上限 1 轮 → 允许重估
+  const over = getMaxStateTurns("EXECUTE", "MODERATE") + 1;
+  stateMachine.set(ctx, { ...DEFAULT_STATE, state: "EXECUTE", difficulty: "MODERATE", stateTurnCount: over, visited: ["EXECUTE"] });
   const r = stateMachine.setTaskInfo(ctx, "TRIVIAL", "CODING", "BUG_FIX");
   assert.ok(r.ok, "超限允许重估");
   assert.equal(stateMachine.getDifficulty(TEST_SESSION), "TRIVIAL", "难度已重估");
@@ -203,23 +207,22 @@ test("get/set: 存取往返", () => {
 });
 
 test("bumpAndWarn 方向D: 软提醒三档（接近上限）", () => {
-  // TRIVIAL EXECUTE maxTurns=3 → 第 2 轮（>=maxTurns-1）软提醒（简单档）
-  stateMachine.set(ctx, mkState("EXECUTE", 1, "TRIVIAL"));
-  const w1 = stateMachine.bumpAndWarn(ctx);
-  assert.ok(w1 && w1.includes("接近上限"), "简单档软提醒");
-
-  // MODERATE EXECUTE maxTurns=12 → 第 11 轮（>=11）软提醒（标准档）
-  stateMachine.set(ctx, mkState("EXECUTE", 10, "MODERATE"));
-  const w2 = stateMachine.bumpAndWarn(ctx);
-  assert.ok(w2 && w2.includes("接近上限"), "标准档软提醒");
-  assert.ok(w2.includes("重新评估难度"), "标准档软提醒含重估提示");
-  assert.ok(!w2.includes("流程纪律"), "标准档无纪律措辞");
-
-  // EXTREME EXECUTE maxTurns=28 → 第 27 轮（>=27）软提醒（复杂档）
-  stateMachine.set(ctx, mkState("EXECUTE", 26, "EXTREME"));
-  const w3 = stateMachine.bumpAndWarn(ctx);
-  assert.ok(w3 && w3.includes("流程纪律"), "复杂档软提醒");
-  assert.ok(w3.includes("重新评估难度"), "复杂档软提醒含重估提示");
+  // 软提醒条件：bump 后 nextTurn >= maxTurns-1 且 maxTurns > 2
+  for (const [diff, expectDiscipline] of [
+    ["TRIVIAL", false],
+    ["MODERATE", false],
+    ["EXTREME", true],
+  ] as const) {
+    const max = getMaxStateTurns("EXECUTE", diff);
+    stateMachine.set(ctx, mkState("EXECUTE", max - 2, diff));
+    const w = stateMachine.bumpAndWarn(ctx);
+    assert.ok(w && w.includes("接近上限"), `${diff} 软提醒`);
+    assert.ok(
+      w.includes("重新评估难度") || w.includes("重估难度"),
+      `${diff} 软提醒含重估提示`,
+    );
+    assert.equal(w.includes("流程纪律"), expectDiscipline, `${diff} 纪律措辞档位`);
+  }
 });
 
 // ═══════════ bumpAndWarn（三级阈值） ═══════════
@@ -237,17 +240,21 @@ test("bumpAndWarn: 上限内不警告", () => {
 });
 
 test("bumpAndWarn: 超过 maxTurns 第一级警告（> 才警告）", () => {
-  stateMachine.set(ctx, mkState("EXECUTE", 12)); // maxTurns=12
+  const max = getMaxStateTurns("EXECUTE", "MODERATE");
+  stateMachine.set(ctx, mkState("EXECUTE", max));
   const w = stateMachine.bumpAndWarn(ctx);
-  assert.ok(w && w.includes("已超过上限"), "第 13 轮（>12）警告");
+  assert.ok(w && w.includes("已超过上限"), `第 ${max + 1} 轮（>${max}）警告`);
 });
 
 test("bumpAndWarn: 超 1/3 缓冲 hardStop 强制停止", () => {
-  // EXECUTE MODERATE maxTurns=12 → excessThreshold = 12 + max(1,ceil(12/3)) = 12+4 = 16
-  // 第 17 轮（>16）触发 hardStop
-  stateMachine.set(ctx, mkState("EXECUTE", 16));
+  const max = getMaxStateTurns("EXECUTE", "MODERATE");
+  const excess = max + Math.max(1, Math.ceil(max / 3));
+  stateMachine.set(ctx, mkState("EXECUTE", excess));
   const w = stateMachine.bumpAndWarn(ctx);
-  assert.ok(w && w.includes("hardStop") && w.includes("强制停止"), "第 15 轮 hardStop");
+  assert.ok(
+    w && w.includes("hardStop") && w.includes("强制停止"),
+    `第 ${excess + 1} 轮（>${excess}）hardStop`,
+  );
 });
 
 test("bumpAndWarn: START 参与计数（maxTurns=1，超过才警告）", () => {
@@ -269,24 +276,24 @@ test("bumpAndWarn: END 不计数", () => {
 // ═══════════ bumpAndWarn 三档文案（方向 D） ═══════════
 
 test("bumpAndWarn 方向D: 简单任务超限引导重估难度", () => {
-  // TRIVIAL EXECUTE maxTurns=3，第 4 轮（>3）超限
-  stateMachine.set(ctx, mkState("EXECUTE", 3, "TRIVIAL"));
+  const max = getMaxStateTurns("EXECUTE", "TRIVIAL");
+  stateMachine.set(ctx, mkState("EXECUTE", max, "TRIVIAL"));
   const w = stateMachine.bumpAndWarn(ctx);
   assert.ok(w && w.includes("重估"), "简单任务提示重估难度");
   assert.ok(w && w.includes("误评高难度"), "提示可能难度虚高");
 });
 
 test("bumpAndWarn 方向D: 复杂任务超限强调流程纪律（含重估提示）", () => {
-  // EXTREME EXECUTE maxTurns=28，第 29 轮（>28）超限
-  stateMachine.set(ctx, mkState("EXECUTE", 28, "EXTREME"));
+  const max = getMaxStateTurns("EXECUTE", "EXTREME");
+  stateMachine.set(ctx, mkState("EXECUTE", max, "EXTREME"));
   const w = stateMachine.bumpAndWarn(ctx);
   assert.ok(w && w.includes("流程纪律"), "复杂任务强调纪律");
   assert.ok(w.includes("重新评估难度"), "复杂档超限含重估提示");
 });
 
 test("bumpAndWarn 方向D: 中等任务超限标准文案", () => {
-  // MODERATE EXECUTE maxTurns=12，第 13 轮（>12）超限
-  stateMachine.set(ctx, mkState("EXECUTE", 12, "MODERATE"));
+  const max = getMaxStateTurns("EXECUTE", "MODERATE");
+  stateMachine.set(ctx, mkState("EXECUTE", max, "MODERATE"));
   const w = stateMachine.bumpAndWarn(ctx);
   assert.ok(w && w.includes("已超过上限"), "标准文案");
   assert.ok(w.includes("重新评估难度"), "标准档超限含重估提示");
@@ -294,35 +301,31 @@ test("bumpAndWarn 方向D: 中等任务超限标准文案", () => {
 });
 
 test("bumpAndWarn 方向D: 复杂任务 hardStop 强调纪律", () => {
-  // EXTREME EXECUTE maxTurns=28 → excessThreshold = 28 + max(1,ceil(28/3)) = 28+10 = 38，第 39 轮触发
-  stateMachine.set(ctx, mkState("EXECUTE", 38, "EXTREME"));
+  const max = getMaxStateTurns("EXECUTE", "EXTREME");
+  const excess = max + Math.max(1, Math.ceil(max / 3));
+  stateMachine.set(ctx, mkState("EXECUTE", excess, "EXTREME"));
   const w = stateMachine.bumpAndWarn(ctx);
   assert.ok(w && w.includes("hardStop") && w.includes("流程纪律"), "复杂 hardStop");
   assert.ok(w.includes("重新评估难度"), "复杂档 hardStop 含重估提示");
 });
 
 test("detailText: 9 档文案均正向（含重估提示、无否定式措辞）", () => {
-  // [level, difficulty, 前置 turn, maxTurns]——EXECUTE 状态触发各层级
-  const cases: Array<[string, string, number, number]> = [
-    ["soft", "TRIVIAL", 1, 3],
-    ["soft", "MODERATE", 10, 12],
-    ["soft", "EXTREME", 26, 28],
-    ["over", "TRIVIAL", 3, 3],
-    ["over", "MODERATE", 12, 12],
-    ["over", "EXTREME", 28, 28],
-    ["hardStop", "TRIVIAL", 4, 3],
-    ["hardStop", "MODERATE", 16, 12],
-    ["hardStop", "EXTREME", 38, 28],
-  ];
-  for (const [level, difficulty, prevTurn] of cases) {
-    stateMachine.set(ctx, mkState("EXECUTE", prevTurn, difficulty));
-    const w = stateMachine.bumpAndWarn(ctx);
-    const label = `${level}/${difficulty}`;
-    assert.ok(w, `${label} 有警告`);
-    assert.ok(
-      w.includes("重估难度") || w.includes("重新评估难度") || w.includes("重估为更低难度"),
-      `${label} 含重估提示`,
-    );
-    assert.ok(!w.includes("禁止"), `${label} 无否定式措辞`);
+  // 三级阈值由 STATE_MAX_TURNS 推导：soft = max-2、over = max、hardStop = excess
+  const cases = ["soft", "over", "hardStop"] as const;
+  for (const difficulty of ["TRIVIAL", "MODERATE", "EXTREME"] as const) {
+    const max = getMaxStateTurns("EXECUTE", difficulty);
+    const excess = max + Math.max(1, Math.ceil(max / 3));
+    for (const level of cases) {
+      const prevTurn = level === "soft" ? max - 2 : level === "over" ? max : excess;
+      stateMachine.set(ctx, mkState("EXECUTE", prevTurn, difficulty));
+      const w = stateMachine.bumpAndWarn(ctx);
+      const label = `${level}/${difficulty}`;
+      assert.ok(w, `${label} 有警告`);
+      assert.ok(
+        w.includes("重估难度") || w.includes("重新评估难度") || w.includes("重估为更低难度"),
+        `${label} 含重估提示`,
+      );
+      assert.ok(!w.includes("禁止"), `${label} 无否定式措辞`);
+    }
   }
 });

@@ -101,6 +101,14 @@ if (!fs.existsSync(DOCS_DIR)) {
 
 const allLines = [];
 
+// ── 文档头部：轮次口径说明（避免读者误把样本当成实际进度）──
+allLines.push('# 全量提示词组合参考', '');
+allLines.push('> 由 `scripts/generate-docs.js` 自动生成，请勿手改。');
+allLines.push('>');
+allLines.push('> 轮次口径：状态行 `第N/M轮` 中，N 为**状态内当前轮次**（1-based = `stateTurnCount + 1`），M 为该状态在对应难度下的轮次上限（见 `STATE_MAX_TURNS`）。');
+allLines.push('> 样本默认 `stateTurn = 0`（即第 1 轮）；EXECUTE 额外提供 `stateTurn = 4`（第 5 轮）样本以体现分子递增。');
+allLines.push('');
+
 // 遍历所有大任务类型
 for (const [masterEnum, subList] of Object.entries(MASTER_TO_SUB)) {
   const masterLabel = MASTER_TASK_TYPE_LABELS[masterEnum];
@@ -148,6 +156,23 @@ for (const [masterEnum, subList] of Object.entries(MASTER_TO_SUB)) {
           allLines.push('');
         }
 
+        // 多轮样本：仅 EXECUTE（体现状态行分子随 stateTurn 递增）
+        if (state === 'EXECUTE') {
+          allLines.push('### 轮次样本（stateTurn = 4 → 第 5 轮）');
+          allLines.push('');
+          try {
+            const multiPrompt = buildTemplate(
+              state, 1, masterEnum, subEnum, diff, typicalVisited(state), 4,
+            );
+            allLines.push('```xml');
+            allLines.push(multiPrompt);
+            allLines.push('```');
+          } catch (err) {
+            allLines.push(`> ❌ 多轮样本生成失败: ${err.message}`);
+          }
+          allLines.push('');
+        }
+
         allLines.push('');
       }
 
@@ -158,7 +183,8 @@ for (const [masterEnum, subList] of Object.entries(MASTER_TO_SUB)) {
 
 // 写入文件
 const outputPath = path.resolve(DOCS_DIR, 'all-prompt-combinations.md');
-fs.writeFileSync(outputPath, allLines.join('\n'), 'utf-8');
+const output = allLines.join('\n');
+fs.writeFileSync(outputPath, output, 'utf-8');
 console.log(`✅ 已生成: ${outputPath}`);
-console.log(`   共 ${allLines.length} 行`);
+console.log(`   共 ${output.split('\n').length} 行（${allLines.length} 个数组元素）`);
 console.log(`   jiti 来源: ${jitiPath}`);
