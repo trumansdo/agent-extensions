@@ -1,9 +1,9 @@
 // src/compactor.rs —— 抽取式兜底压缩器（路径 B）
 
-use serde::{Deserialize, Serialize};
 use crate::config::EngineConfig;
 #[allow(unused_imports)]
 use crate::text_utils::truncate_user_message;
+use serde::{Deserialize, Serialize};
 
 /// 压缩器——路径 B 抽取式兜底，不依赖模型，永远可用。
 pub struct Compactor {
@@ -37,6 +37,24 @@ impl Compactor {
 
         serde_json::to_string(&result)
             .map_err(|e| format!("Failed to serialize ExtractiveResult: {}", e))
+    }
+
+    /// 抽取式接续摘要（unmarked-summary / 强制收桌路径）。
+    ///
+    /// 从选区对话里抽取关键请求、决定、工具结果与待办，使用真实分词器按
+    /// `max_tokens` 预算筛选；原文始终留在会话日志中，可调阅，绝不在原文上裁剪。
+    pub fn extractive_summarize(
+        &self,
+        tokenizer: &crate::tokenizer::Tokenizer,
+        model_id: &str,
+        messages_json: &str,
+        max_tokens: u32,
+    ) -> Result<String, String> {
+        let messages: Vec<serde_json::Value> = serde_json::from_str(messages_json)
+            .map_err(|e| format!("Failed to parse messages_json: {}", e))?;
+        let result = summarize_messages(tokenizer, model_id, &messages, max_tokens)?;
+        serde_json::to_string(&result)
+            .map_err(|e| format!("Failed to serialize ExtractiveSummaryResult: {}", e))
     }
 }
 
@@ -73,7 +91,10 @@ fn compress_messages(
     }
 
     let role_of = |m: &serde_json::Value| {
-        m.get("role").and_then(|v| v.as_str()).unwrap_or("").to_string()
+        m.get("role")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string()
     };
 
     let mut head: Vec<serde_json::Value> = Vec::new();
@@ -85,10 +106,21 @@ fn compress_messages(
         match role_of(m).as_str() {
             // system 永远原样保留
             "system" => head.push(m.clone()),
-            "user" => { user_n += 1; folded += 1; }
-            "assistant" => { assistant_n += 1; folded += 1; }
-            "tool" => { tool_n += 1; folded += 1; }
-            _ => { folded += 1; }
+            "user" => {
+                user_n += 1;
+                folded += 1;
+            }
+            "assistant" => {
+                assistant_n += 1;
+                folded += 1;
+            }
+            "tool" => {
+                tool_n += 1;
+                folded += 1;
+            }
+            _ => {
+                folded += 1;
+            }
         }
     }
 
@@ -159,7 +191,355 @@ fn compress_messages(
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtractiveSummaryResult {
+    pub summary: String,
+    pub original_tokens: u64,
+    pub summary_tokens: u64,
+    pub method: String,
+}
 
+const SECTION_REQUESTS: usize = 0;
+const SECTION_PROGRESS: usize = 1;
+const SECTION_TOOLS: usize = 2;
+const SECTION_TODO: usize = 3;
+
+#[derive(Debug, Clone)]
+struct FactCandidate {
+    section: usize,
+    score: u32,
+    text: String,
+}
+
+fn message_text(message: &serde_json::Value) -> String {
+    match message.get("content") {
+        Some(serde_json::Value::String(text)) => text.clone(),
+        Some(serde_json::Value::Array(blocks)) => blocks
+            .iter()
+            .filter_map(|block| block.get("text").and_then(|t| t.as_str()))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => String::new(),
+    }
+}
+
+fn clean_fragment(raw: &str, max_chars: usize) -> String {
+    let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let trimmed = collapsed.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    if trimmed.chars().count() <= max_chars {
+        return trimmed.to_string();
+    }
+    let mut out: String = trimmed.chars().take(max_chars.saturating_sub(1)).collect();
+    out.push('…');
+    out
+}
+
+fn contains_any(text: &str, needles: &[&str]) -> bool {
+    let lower = text.to_lowercase();
+    needles.iter().any(|needle| {
+        if needle.is_ascii() {
+            lower.contains(&needle.to_lowercase())
+        } else {
+            text.contains(needle)
+        }
+    })
+}
+
+fn collect_lines(text: &str, limit: usize, max_chars: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with("```") {
+            continue;
+        }
+        let cleaned = clean_fragment(trimmed, max_chars);
+        if cleaned.is_empty() {
+            continue;
+        }
+        out.push(cleaned);
+        if out.len() >= limit {
+            break;
+        }
+    }
+    out
+}
+
+fn summarize_messages(
+    tokenizer: &crate::tokenizer::Tokenizer,
+    model_id: &str,
+    messages: &[serde_json::Value],
+    max_tokens: u32,
+) -> Result<ExtractiveSummaryResult, String> {
+    let fragment_chars = ((max_tokens as usize) / 3).clamp(48, 260);
+    let mut original_tokens: u64 = 0;
+    let mut user_count = 0usize;
+    let mut assistant_count = 0usize;
+    let mut tool_count = 0usize;
+    let mut candidates: Vec<FactCandidate> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut last_user_index: isize = -1;
+
+    for (index, message) in messages.iter().enumerate() {
+        if message.get("role").and_then(|v| v.as_str()) == Some("user") {
+            last_user_index = index as isize;
+        }
+    }
+
+    for (index, message) in messages.iter().enumerate() {
+        let role = message.get("role").and_then(|v| v.as_str()).unwrap_or("");
+        let text = message_text(message);
+        if text.trim().is_empty() {
+            continue;
+        }
+        original_tokens += tokenizer.count_tokens(model_id, &text)? as u64 + 4;
+
+        if role == "system" || role == "developer" {
+            continue;
+        }
+
+        let recency = ((index as u32) + 1).saturating_mul(3);
+        let is_last_user = last_user_index >= 0 && index as isize == last_user_index;
+
+        match role {
+            "user" => {
+                user_count += 1;
+                let lines = collect_lines(&text, 8, fragment_chars);
+                for line in lines {
+                    let mut score = 200u32 + recency;
+                    if is_last_user {
+                        score += 120;
+                    }
+                    if contains_any(
+                        &line,
+                        &[
+                            "必须",
+                            "要求",
+                            "不要",
+                            "约束",
+                            "注意",
+                            "记住",
+                            "目标",
+                            "决定",
+                            "must",
+                            "require",
+                            "do not",
+                            "never",
+                            "constraint",
+                            "goal",
+                        ],
+                    ) {
+                        score += 40;
+                    }
+                    if contains_any(
+                        &line,
+                        &[
+                            "未完成",
+                            "待办",
+                            "下一步",
+                            "待验证",
+                            "todo",
+                            "remaining",
+                            "next step",
+                        ],
+                    ) {
+                        push_candidate(&mut candidates, &mut seen, SECTION_TODO, score + 80, &line);
+                    }
+                    push_candidate(&mut candidates, &mut seen, SECTION_REQUESTS, score, &line);
+                }
+            }
+            "assistant" => {
+                assistant_count += 1;
+                let lines = collect_lines(&text, 12, fragment_chars.min(240));
+                let mut picked = 0usize;
+                for line in lines {
+                    let decision = contains_any(
+                        &line,
+                        &[
+                            "完成",
+                            "修复",
+                            "决定",
+                            "采用",
+                            "结论",
+                            "实现",
+                            "改为",
+                            "因此",
+                            "所以",
+                            "验证",
+                            "通过",
+                            "发现",
+                            "问题",
+                            "原因",
+                            "方案",
+                            "fixed",
+                            "done",
+                            "decided",
+                            "implemented",
+                            "verified",
+                            "root cause",
+                            "plan",
+                        ],
+                    );
+                    if picked == 0 || decision {
+                        let mut score = 120u32 + recency;
+                        if decision {
+                            score += 50;
+                        }
+                        if contains_any(
+                            &line,
+                            &[
+                                "未完成",
+                                "待办",
+                                "下一步",
+                                "待验证",
+                                "todo",
+                                "remaining",
+                                "next step",
+                            ],
+                        ) {
+                            push_candidate(
+                                &mut candidates,
+                                &mut seen,
+                                SECTION_TODO,
+                                score + 80,
+                                &line,
+                            );
+                        }
+                        push_candidate(&mut candidates, &mut seen, SECTION_PROGRESS, score, &line);
+                        picked += 1;
+                    }
+                    if picked >= 6 {
+                        break;
+                    }
+                }
+            }
+            "tool" => {
+                tool_count += 1;
+                let tool_name = message
+                    .get("toolName")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("工具");
+                let lines = collect_lines(&text, 2, fragment_chars.min(180));
+                for (line_idx, line) in lines.into_iter().enumerate() {
+                    let text = if line_idx == 0 {
+                        format!("[{}] {}", tool_name, line)
+                    } else {
+                        format!("[{}] {}", tool_name, line)
+                    };
+                    push_candidate(
+                        &mut candidates,
+                        &mut seen,
+                        SECTION_TOOLS,
+                        80u32 + recency,
+                        &text,
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let counted = user_count + assistant_count + tool_count;
+    let stats = format!(
+        "覆盖 {} 条旧内容（user {}、assistant {}、tool {}）。",
+        counted, user_count, assistant_count, tool_count
+    );
+
+    candidates.sort_by(|a, b| {
+        b.score
+            .cmp(&a.score)
+            .then_with(|| a.section.cmp(&b.section))
+            .then_with(|| a.text.len().cmp(&b.text.len()))
+    });
+
+    let mut selected: Vec<FactCandidate> = Vec::new();
+    for candidate in candidates {
+        selected.push(candidate);
+        let rendered = render_selected(&selected, &stats);
+        if tokenizer.count_tokens(model_id, &rendered)? > max_tokens {
+            selected.pop();
+        }
+    }
+
+    let mut summary = render_selected(&selected, &stats);
+    let mut summary_tokens = tokenizer.count_tokens(model_id, &summary)?;
+    if summary_tokens > max_tokens {
+        // 预算小到连统计行都放不下时的最后兜底：只留下最必要的计数，不截断任何原文。
+        summary = format!("剪走 {} 条旧内容。", counted);
+        summary_tokens = tokenizer.count_tokens(model_id, &summary)?;
+    }
+    if summary_tokens > max_tokens {
+        summary = format!("旧内容 {} 条。", counted);
+        summary_tokens = tokenizer.count_tokens(model_id, &summary)?;
+    }
+    if summary_tokens > max_tokens {
+        summary = "剪报".to_string();
+        summary_tokens = tokenizer.count_tokens(model_id, &summary)?;
+    }
+    if summary_tokens > max_tokens {
+        summary.clear();
+        summary_tokens = 0;
+    }
+
+    Ok(ExtractiveSummaryResult {
+        summary,
+        original_tokens,
+        summary_tokens: summary_tokens as u64,
+        method: "extractive_v1".to_string(),
+    })
+}
+
+fn push_candidate(
+    candidates: &mut Vec<FactCandidate>,
+    seen: &mut std::collections::HashSet<String>,
+    section: usize,
+    score: u32,
+    text: &str,
+) {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let key = trimmed.to_lowercase();
+    if !seen.insert(key) {
+        return;
+    }
+    candidates.push(FactCandidate {
+        section,
+        score,
+        text: trimmed.to_string(),
+    });
+}
+
+fn render_selected(selected: &[FactCandidate], stats: &str) -> String {
+    let mut out = String::new();
+    out.push_str(stats);
+    let headings = [
+        (SECTION_REQUESTS, "关键请求与约束："),
+        (SECTION_PROGRESS, "已做的决定与进展："),
+        (SECTION_TOOLS, "工具结果："),
+        (SECTION_TODO, "未完成与待办："),
+    ];
+    for (section, heading) in headings {
+        let lines: Vec<&FactCandidate> = selected.iter().filter(|c| c.section == section).collect();
+        if lines.is_empty() {
+            continue;
+        }
+        out.push_str("\n\n");
+        out.push_str(heading);
+        out.push('\n');
+        for item in lines {
+            out.push_str("- ");
+            out.push_str(&item.text);
+            out.push('\n');
+        }
+    }
+    out.trim_end().to_string()
+}
 
 fn truncate_assistant_message(content: &str, max_chars: usize) -> String {
     // 保留代码块签名（```language）但不保留实现
@@ -281,18 +661,30 @@ mod tests {
         ];
 
         let out = compress_messages(&msgs, 500, &config);
-        assert_eq!(out.method, "fold_page", "旧段应折成一页剪报，而不是逐条截断");
+        assert_eq!(
+            out.method, "fold_page",
+            "旧段应折成一页剪报，而不是逐条截断"
+        );
 
         // 1) 折叠页存在，且指回档案馆
-        let page = out.compressed_messages.iter().find(|m|
-            m["content"].as_str().unwrap_or("").contains("<ctx_fold"));
+        let page = out
+            .compressed_messages
+            .iter()
+            .find(|m| m["content"].as_str().unwrap_or("").contains("<ctx_fold"));
         assert!(page.is_some(), "必须有折叠页");
-        assert!(page.unwrap()["content"].as_str().unwrap().contains("ctx_recall"));
+        assert!(
+            page.unwrap()["content"]
+                .as_str()
+                .unwrap()
+                .contains("ctx_recall")
+        );
 
         // 2) 永不修改原内容：除折叠页外，每条输出都必须在输入里逐字节存在
         for m in &out.compressed_messages {
             let is_page = m["content"].as_str().unwrap_or("").contains("<ctx_fold");
-            if is_page { continue; }
+            if is_page {
+                continue;
+            }
             assert!(msgs.contains(m), "输出里出现了被修改过的消息：{:?}", m);
         }
 
@@ -301,6 +693,35 @@ mod tests {
         assert_eq!(last["content"], "protected message");
     }
 
+    #[test]
+    fn test_extractive_summarize_extracts_key_facts() {
+        let config = EngineConfig::default();
+        let tokenizer = crate::tokenizer::Tokenizer::new(&config);
+        let messages = vec![
+            serde_json::json!({"role": "system", "content": "system secret should be skipped"}),
+            serde_json::json!({"role": "user", "content": "必须保持原文，不许截断。\n请把模块改成可重放投影。"}),
+            serde_json::json!({"role": "assistant", "content": "我决定采用分页方案，并修复了重复 seq 问题。\n接下来补充验证。"}),
+            serde_json::json!({"role": "tool", "toolName": "npm_test", "content": "all tests passed"}),
+            serde_json::json!({"role": "assistant", "content": "下一步：还需要验证真机 headless 流程。"}),
+        ];
+        let result = summarize_messages(&tokenizer, "deepseek-chat", &messages, 200).unwrap();
+        assert_eq!(result.method, "extractive_v1");
+        assert!(!result.summary.contains("system secret"));
+        assert!(result.summary.contains("必须保持原文"));
+        assert!(result.summary.contains("npm_test"));
+        assert!(result.summary_tokens <= 200);
+    }
 
-
+    #[test]
+    fn test_extractive_summarize_stays_within_tight_budget() {
+        let config = EngineConfig::default();
+        let tokenizer = crate::tokenizer::Tokenizer::new(&config);
+        let messages = vec![
+            serde_json::json!({"role": "user", "content": "长内容 ".repeat(200)}),
+            serde_json::json!({"role": "assistant", "content": "决定 ".repeat(200)}),
+        ];
+        let result = summarize_messages(&tokenizer, "deepseek-chat", &messages, 64).unwrap();
+        assert!(result.summary_tokens <= 64);
+        assert!(result.original_tokens > result.summary_tokens);
+    }
 }

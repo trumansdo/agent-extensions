@@ -295,3 +295,16 @@ assert output.reasoningReserve < effectiveWindow
 - **技术文档**：gate 伪代码按本文 §3.2；ctx_compact 压 `[frontier, Total − T]`；ctx_clip 可产多个 `c`；rebase 由 Floor 触发。
 - **PROGRESS**：过程记录，不是规格。
 - **仿真脚本**：机制的可执行形式；其 DEFAULT 只是一组配置。
+
+---
+
+## 11. 实现对齐（2026-12-14 · DSH 0.3.0-rc.1）
+
+- 权威：append-only session log + `sessionData` 状态 `clip-ledger`（stateVersion 1）；SQLite 已从实现删除。
+- 闸门顺序：I4 硬不变量（`totalTokens + reservedOutput > contextWindow`）→ `rejectAt` / `forceAt` → `floorTokens >= ceiling` 重编 → `total > compactAt` 且本 epoch 未 compact → 增长门 clip → pass。
+- `reservedOutput = header.config.maxTokens ?? resolvedModelInfo.defaultMaxTokens + reasoningReserve`；DSH `llm-deepseek` 默认 `maxTokens=256000`。
+- 默认参数：`compactAt 40%`、`ceiling 70%`、`force 85%`、`reject 95%`、`baseMark 20%`、`minGrowth 30_000`、`recentRounds 3`、`reasoningReserve 4_096`、`recallDefaultTokens 2_000`、`minSegmentTokens 256`、`maxClipRounds 13`。
+- clip 版面：每格至少 `minSegmentTokens`；尾格不足并入前格；整段过薄不出面；单次最多 `maxClipRounds` 轮。
+- 工具：`ctx_clip`、`ctx_compact`、`ctx_rebase`、`ctx_status`、`ctx_index`、`ctx_recall`；均未声明并发安全，按 DSH 规则串行调度。
+- 落页四事件紧邻：`compaction/start`、`compaction/summary`（unmarked）、`user/message` replace（`sourceEventSeqs` 含 start/summary/全部影子节点）、`compaction/end`；失败恰补一次 end。
+- 启动时执行 `assertConfigInvariants()`，配置自相矛盾直接拒绝启动。

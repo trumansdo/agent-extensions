@@ -1,10 +1,10 @@
 // src/capacity/compute.rs —— 联合计算：分词 + 窗口解析 + 密度校准 + 幻影计算
 
-use serde::{Deserialize, Serialize};
-use crate::config::EngineConfig;
-use crate::tokenizer::Tokenizer;
 use super::density::DensityCalibrator;
 use super::window;
+use crate::config::EngineConfig;
+use crate::tokenizer::Tokenizer;
+use serde::{Deserialize, Serialize};
 
 /// 容量计算结果——所有消费者读同一个结构。
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -71,7 +71,6 @@ pub struct DensitySnapshot {
     pub code: f64,
     pub mixed: f64,
 }
-
 
 /// 每条消息的结构开销（role、分隔符、JSON 包装）近似值。
 const PER_MESSAGE_OVERHEAD: u64 = 4;
@@ -161,21 +160,17 @@ pub fn compute(
     );
 
     // 6. 剩余预算
-    let remaining_budget = window_config.effective_window
+    let remaining_budget = window_config
+        .effective_window
         .saturating_sub(budget_input)
         .saturating_sub(phantom_tokens);
 
-    let utilization_pct = (budget_input + phantom_tokens) as f64
-        / window_config.effective_window as f64
-        * 100.0;
+    let utilization_pct =
+        (budget_input + phantom_tokens) as f64 / window_config.effective_window as f64 * 100.0;
 
     // 7. 闸门判定
-    let (needs_compaction, needs_force, gate_action) = determine_gate(
-        config,
-        utilization_pct,
-        remaining_budget,
-        max_tokens,
-    );
+    let (needs_compaction, needs_force, gate_action) =
+        determine_gate(config, utilization_pct, remaining_budget, max_tokens);
 
     let result = CapacityResult {
         session_id: session_id.to_string(),
@@ -210,8 +205,7 @@ pub fn compute(
         ..Default::default()
     };
 
-    serde_json::to_string(&result)
-        .map_err(|e| format!("Failed to serialize CapacityResult: {}", e))
+    serde_json::to_string(&result).map_err(|e| format!("Failed to serialize CapacityResult: {}", e))
 }
 
 /// 幻影计算：tools schema + system prompt 固定开销。
@@ -360,7 +354,10 @@ mod tests {
             tokenized,
             estimated
         );
-        assert!(cap["estimateErrorPct"].as_f64().unwrap() < 0.0, "误差应为负（估算偏低）");
+        assert!(
+            cap["estimateErrorPct"].as_f64().unwrap() < 0.0,
+            "误差应为负（估算偏低）"
+        );
     }
 
     #[test]
@@ -378,10 +375,16 @@ mod tests {
     fn 剩余预算等于窗口减输入减幻影() {
         let (cap, _) = run("s-remain", &msgs("hello"), None);
         let window = cap["effectiveWindow"].as_u64().unwrap();
-        let input = cap["tokenizedInput"].as_u64().unwrap().max(cap["estimatedInput"].as_u64().unwrap());
+        let input = cap["tokenizedInput"]
+            .as_u64()
+            .unwrap()
+            .max(cap["estimatedInput"].as_u64().unwrap());
         let phantom = cap["phantomTokens"].as_u64().unwrap();
         let remaining = cap["remainingBudget"].as_u64().unwrap();
-        assert_eq!(remaining, window.saturating_sub(input).saturating_sub(phantom));
+        assert_eq!(
+            remaining,
+            window.saturating_sub(input).saturating_sub(phantom)
+        );
     }
 
     #[test]
@@ -393,11 +396,31 @@ mod tests {
         let text = "prefix cache probe ".repeat(40);
         let body = msgs(&text);
         let one: serde_json::Value = serde_json::from_str(
-            &compute(&config, &mut tokenizer, &density, "s-cache", "deepseek-chat", &body, None, None).unwrap(),
+            &compute(
+                &config,
+                &mut tokenizer,
+                &density,
+                "s-cache",
+                "deepseek-chat",
+                &body,
+                None,
+                None,
+            )
+            .unwrap(),
         )
         .unwrap();
         let two: serde_json::Value = serde_json::from_str(
-            &compute(&config, &mut tokenizer, &density, "s-cache", "deepseek-chat", &body, None, None).unwrap(),
+            &compute(
+                &config,
+                &mut tokenizer,
+                &density,
+                "s-cache",
+                "deepseek-chat",
+                &body,
+                None,
+                None,
+            )
+            .unwrap(),
         )
         .unwrap();
         assert_eq!(two["tokenizedInput"], one["tokenizedInput"]);

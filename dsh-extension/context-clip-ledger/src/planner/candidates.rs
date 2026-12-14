@@ -1,7 +1,7 @@
 // src/planner/candidates.rs —— 压缩候选评估
 
-use serde::{Deserialize, Serialize};
 use crate::config::EngineConfig;
+use serde::{Deserialize, Serialize};
 
 /// 候选评估结果
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -131,7 +131,6 @@ fn estimate_range_tokens(messages: &[serde_json::Value]) -> u64 {
 
 fn range_has_tool_calls(messages: &[serde_json::Value]) -> bool {
     messages.iter().any(|m| {
-        m.get("role").and_then(|v| v.as_str()) == Some("tool")
-            || m.get("tool_calls").is_some()
+        m.get("role").and_then(|v| v.as_str()) == Some("tool") || m.get("tool_calls").is_some()
     })
 }

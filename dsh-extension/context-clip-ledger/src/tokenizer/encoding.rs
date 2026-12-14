@@ -17,8 +17,8 @@ pub fn get_encoding(model_id: &str) -> Result<Box<dyn Encoding>, String> {
         // DeepSeek 系列与 GPT-4 同族，用 cl100k_base
         "cl100k_base"
     };
-    let bpe = tiktoken::get_encoding(name)
-        .ok_or_else(|| format!("tiktoken 不支持编码: {}", name))?;
+    let bpe =
+        tiktoken::get_encoding(name).ok_or_else(|| format!("tiktoken 不支持编码: {}", name))?;
     Ok(Box::new(TiktokenEncoding { bpe }))
 }
 
@@ -31,5 +31,4 @@ impl Encoding for TiktokenEncoding {
     fn encode(&self, text: &str) -> Vec<u32> {
         self.bpe.encode(text)
     }
-
 }

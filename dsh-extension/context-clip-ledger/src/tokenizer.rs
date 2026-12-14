@@ -28,7 +28,8 @@ impl Tokenizer {
         model_id: &str,
     ) -> Result<cache::TokenizeResult, String> {
         let encoding = encoding::get_encoding(model_id)?;
-        self.cache.tokenize(session_id, prefix_hash, text, &*encoding)
+        self.cache
+            .tokenize(session_id, prefix_hash, text, &*encoding)
     }
 
     /// 直接对文本计数（不写前缀缓存；用于摘要/预算等短文本）。

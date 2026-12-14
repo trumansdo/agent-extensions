@@ -1,7 +1,7 @@
 // src/planner.rs —— 闸门判定 + 压缩候选评估
 
-pub mod gate;
 pub mod candidates;
+pub mod gate;
 
 use crate::config::EngineConfig;
 

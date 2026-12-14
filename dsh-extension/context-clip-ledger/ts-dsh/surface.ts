@@ -1,0 +1,255 @@
+// ts-dsh/surface.ts —— 把 DSH Session + tokenMeter 读成 Host 无关的 SurfaceSnapshot
+//
+// 这是唯一把 DSH 事件形状翻译成 ts-core 纯算法输入的地方。
+// token 值全部来自宿主 tokenMeter.measure()；我们不在 TS 里做 chars/系数估算。
+
+import type { Session, SessionEvent, SessionSeq } from "@deepseek-ai/dsh-session";
+import {
+  isCompactCheckpointSource,
+  toolPairingBalancedAfter,
+  toolPairingBalancedBefore,
+} from "@deepseek-ai/dsh-compaction";
+import type { TokenMeter } from "@deepseek-ai/dsh-token-meter";
+import type { Message } from "@deepseek-ai/dsh-llm";
+import {
+  classifyCheckpointRef,
+  parseCheckpointRefFromText,
+  type CheckpointInfo,
+  type SurfaceNodeInfo,
+  type SurfaceSnapshot,
+} from "../ts-core/surface-plan.ts";
+import type { ClipLedgerState } from "./state.ts";
+
+/** 插件注入给模型的剪报提示使用独立的 source.kind，后续轮次可识别并跳过它。 */
+export const NUDGE_SOURCE_KIND = "plugin:context-clip-ledger" as const;
+
+export interface SessionRouteInfo {
+  readonly modelId: string;
+  readonly contextWindow: number | null;
+  readonly reservedOutput: number;
+}
+
+export interface SnapshotRead {
+  readonly snapshot: SurfaceSnapshot;
+  readonly events: readonly SessionEvent[];
+  readonly measurement: ReturnType<TokenMeter["measure"]>;
+}
+
+export function textOfContent(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  const parts: string[] = [];
+  for (const block of content) {
+    if (!block || typeof block !== "object") continue;
+    const record = block as { type?: unknown; text?: unknown };
+    if (record.type === "text" && typeof record.text === "string") parts.push(record.text);
+  }
+  return parts.join("\n");
+}
+
+/** 取一条已提交事件给模型看的纯文本（不包含 reasoning）。 */
+export function textOfEvent(event: SessionEvent, message?: Message | null): string {
+  switch (event.type) {
+    case "user/message":
+      return textOfContent(event.data.content);
+    case "system/message":
+    case "developer/message":
+      return textOfContent(event.data.message.content);
+    case "assistant/message":
+      return textOfContent(event.data.message.content);
+    case "tool/result":
+      return textOfContent(event.data.message.content);
+    default:
+      return message ? textOfContent(message.content) : "";
+  }
+}
+
+function sourceKindOf(event: SessionEvent): string {
+  switch (event.type) {
+    case "user/message":
+      return event.data.source.kind;
+    case "assistant/message":
+      return event.data.message.source.kind;
+    case "tool/result":
+      return event.data.message.source.kind;
+    case "system/message":
+      return event.data.message.source.kind;
+    default:
+      return "";
+  }
+}
+
+function roleOf(event: SessionEvent): string {
+  switch (event.type) {
+    case "user/message":
+      return "user";
+    case "assistant/message":
+      return "assistant";
+    case "tool/result":
+      return "tool";
+    case "system/message":
+      return "system";
+    case "developer/message":
+      return "developer";
+    default:
+      return "";
+  }
+}
+
+function checkpointOfNode(
+  event: SessionEvent,
+  state: ClipLedgerState,
+  seq: number,
+): CheckpointInfo | null {
+  if (event.type !== "user/message" || !isCompactCheckpointSource(event.data.source)) return null;
+  const fromState = state.checkpoints.find((cp) => cp.nodeSeq === seq);
+  if (fromState) {
+    return {
+      ref: fromState.ref,
+      kind: fromState.kind,
+      rebaseEpoch: fromState.rebaseEpoch,
+      shadowedRange: { start: fromState.startSeq, end: fromState.endSeq },
+      shadowedSeqs: [...fromState.shadowedSeqs],
+      shadowedTokenCount: fromState.shadowedTokenCount,
+    };
+  }
+  // 缓存缺失/旧日志兜底：从替换正文的 `[剪报 ref]` 读回编号。
+  const text = textOfContent(event.data.content);
+  const ref = parseCheckpointRefFromText(text) ?? `fc${seq}`;
+  const { kind, epoch } = classifyCheckpointRef(ref);
+  return {
+    ref,
+    kind,
+    rebaseEpoch: kind === "rebase" ? epoch : null,
+    shadowedRange: { start: seq, end: seq },
+    shadowedSeqs: [seq],
+    shadowedTokenCount: 0,
+  };
+}
+
+function safeBalancedBefore(session: Session, seq: SessionSeq): boolean {
+  try {
+    return toolPairingBalancedBefore(session, seq);
+  } catch {
+    return false;
+  }
+}
+
+function safeBalancedAfter(session: Session, seq: SessionSeq): boolean {
+  try {
+    return toolPairingBalancedAfter(session, seq);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 读取当前日志与 surface 快照。readEvents() 是 async 公共 API；
+ * 这里只在一次模型步的边界调用，不在高频同步路径里扫整本日志。
+ */
+export async function readSurfaceSnapshot(
+  session: Session,
+  meter: TokenMeter,
+  state: ClipLedgerState,
+  route: SessionRouteInfo,
+): Promise<SnapshotRead> {
+  const events = await session.readEvents();
+  const eventBySeq = new Map<number, SessionEvent>();
+  for (const event of events) eventBySeq.set(event.seq, event);
+
+  const measurement = meter.measure(session);
+  const surfaceSeqs = session.surface.nodes;
+  if (measurement.nodes.length !== surfaceSeqs.length) {
+    throw new Error(
+      `token_meter_surface_mismatch: meter=${measurement.nodes.length} surface=${surfaceSeqs.length}`,
+    );
+  }
+
+  const nodes: SurfaceNodeInfo[] = [];
+  for (let position = 0; position < surfaceSeqs.length; position += 1) {
+    const seq = surfaceSeqs[position]!;
+    const priced = measurement.nodes[position]!;
+    if (priced.seq !== seq) {
+      throw new Error(
+        `token_meter_surface_mismatch: position ${position} meter=${priced.seq} surface=${seq}`,
+      );
+    }
+    const event = eventBySeq.get(seq);
+    if (!event) throw new Error(`surface_seq_missing_event: ${seq}`);
+    const role = roleOf(event);
+    const sourceKind = sourceKindOf(event);
+    const checkpoint = checkpointOfNode(event, state, seq);
+    nodes.push({
+      seq,
+      position,
+      role,
+      sourceKind,
+      isSystem: role === "system",
+      isCheckpoint: checkpoint !== null,
+      checkpoint,
+      isNudge: sourceKind === NUDGE_SOURCE_KIND,
+      tokens: priced.tokens,
+      heuristicTokens: priced.heuristicTokens,
+      balancedBefore: safeBalancedBefore(session, seq),
+      balancedAfter: safeBalancedAfter(session, seq),
+    });
+  }
+
+  const surfaceTokens = nodes.reduce((sum, node) => sum + Math.max(0, node.tokens), 0);
+  const totalTokens = Math.max(0, measurement.totalTokens);
+  const overheadTokens = Math.max(0, totalTokens - surfaceTokens);
+
+  return {
+    snapshot: {
+      nodes,
+      totalTokens,
+      surfaceTokens,
+      overheadTokens,
+      window: route.contextWindow,
+      reservedOutput: route.reservedOutput,
+    },
+    events,
+    measurement,
+  };
+}
+
+/** 从选区 surface 节点构造给 Rust 抽取式摘要的 {role, content, toolName?} 列表。 */
+export function extractiveMessagesForSeqs(
+  events: readonly SessionEvent[],
+  seqs: readonly number[],
+  session?: Session,
+): Array<{ role: string; content: string; toolName?: string }> {
+  const eventBySeq = new Map<number, SessionEvent>();
+  const toolNames = new Map<string, string>();
+  for (const event of events) {
+    eventBySeq.set(event.seq, event);
+    if (event.type === "tool/call") toolNames.set(event.data.callId, event.data.name);
+  }
+
+  const out: Array<{ role: string; content: string; toolName?: string }> = [];
+  for (const seq of seqs) {
+    const event = eventBySeq.get(seq);
+    if (!event) continue;
+    // 插件自己注入的版面提示不是报纸内容，不能进入兜底摘要。
+    if (event.type === "user/message" && event.data.source.kind === NUDGE_SOURCE_KIND) continue;
+    const role = roleOf(event);
+    if (!role) continue;
+    let content = "";
+    if (session) {
+      content = textOfEvent(event, session.deriveEventMessage(event));
+    } else {
+      content = textOfEvent(event);
+    }
+    if (!content.trim()) continue;
+    const item: { role: string; content: string; toolName?: string } = { role, content };
+    if (event.type === "tool/result") {
+      const callId = event.data.message.source.callId;
+      const name = toolNames.get(callId);
+      if (name) item.toolName = name;
+    }
+    out.push(item);
+  }
+  return out;
+}
+
+

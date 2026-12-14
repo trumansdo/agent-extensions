@@ -1,8 +1,8 @@
 // src/capacity.rs —— 容量引擎入口
 
-pub mod window;
-pub mod density;
 pub mod compute;
+pub mod density;
+pub mod window;
 
 use crate::config::EngineConfig;
 use crate::tokenizer::Tokenizer;
@@ -51,6 +51,11 @@ impl CapacityEngine {
         actual_prompt_tokens: u32,
         content_type: &str,
     ) -> Result<(), String> {
-        self.density.add_sample(session_id, estimated_input, actual_prompt_tokens, content_type)
+        self.density.add_sample(
+            session_id,
+            estimated_input,
+            actual_prompt_tokens,
+            content_type,
+        )
     }
 }

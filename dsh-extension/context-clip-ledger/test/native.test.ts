@@ -1,61 +1,44 @@
-// test/native.test.ts —— 引擎契约 smoke test
+// test/native.test.ts —— 原生 NAPI 引擎真实调用测试
 //
-// 原生 .node 在部分环境（Node ABI 不匹配 / 缺 VC runtime / 跨平台打包）会加载失败。
-// 契约：加载结果必须自带失败原因（reason）与尝试过的路径（tried），
-// 由调用方决定大声失败还是降级 —— 加载器本身不崩、也不掩盖原因。
-//   2) 真实 native 引擎产出完整账本字段、闸门分支可达、抽取式压缩真的变小
+// 直接加载编译出的 .node：容量计算、加载失败契约、抽取式折叠都走 Rust 实现。
+// 闸门分支由 test/closure/gate-oracle.test.ts 覆盖；DSH 生产闸门走 ts-core/gate.ts。
 import { describe, it, expect } from "vitest";
 import { loadNativeEngine } from "../ts-core/native.ts";
 import { testEngine } from "./helpers/engine.ts";
 
-const CAP = {
-  sessionId: "s1",
-  modelId: "deepseek-chat",
-  round: 1,
-  effectiveWindow: 1_000_000,
-  modelMaxOutput: 8192,
-  reasoningReserve: 4096,
-  windowSource: "L1",
-  estimatedInput: 450_000,
-  tokenizedInput: 450_000,
-  prefixCacheHit: false,
-  densityCoefficients: { zh: 1.9, en: 4, code: 3, mixed: 2.8 },
-  estimateErrorPct: 0,
-  phantomTokens: 2000,
-  maxTokens: 32_000,
-  visibleOutputFloor: 1000,
-  remainingBudget: 548_000,
-  utilizationPct: 45,
-  needsCompaction: false,
-  needsForce: false,
-  gateAction: "none",
-  totalTokens: 452_000,
-  sysTokens: 2000,
-  checkpointTokens: 0,
-  tailTokens: 10_000,
-  floorTokens: 12_000,
-  baseMark: 200_000,
-  compactAt: 400_000,
-  clipFloor: 400_000,
-  ceiling: 700_000,
-  minGrowth: 30_000,
-  lastClipTotal: 0,
-  rebaseEpoch: 1,
-  compactedAtEpoch: 0,
-  forceAttempted: false,
-  emergencyAttempted: false,
-};
+interface ExtractiveCompressResult {
+  compressedMessages: Array<{ role: string; content: string }>;
+  originalTokens: number;
+  compressedTokens: number;
+  savingsPct: number;
+  method: string;
+}
 
 describe("引擎契约", () => {
-  it("加载即抛错契约：成功返回引擎，失败抛 native_engine_unavailable", () => {
+  it("加载并实例化原生引擎：capacityCompute 产出有效容量", () => {
     const engine = loadNativeEngine(JSON.stringify({}));
     const cap = JSON.parse(
       engine.capacityCompute("s1", "deepseek-chat", JSON.stringify([{ role: "user", content: "hi" }])),
     );
     expect(cap.effectiveWindow).toBeGreaterThan(0);
+    expect(cap.tokenizedInput).toBeGreaterThan(0);
   });
 
-  it("native capacityCompute 产出完整账本字段", () => {
+  it("加载失败契约：带 native_engine_unavailable、失败原因、尝试路径与构建提示", () => {
+    let caught: unknown;
+    try {
+      loadNativeEngine("{not valid json");
+    } catch (error) {
+      caught = error;
+    }
+    const text = String(caught);
+    expect(text).toContain("native_engine_unavailable");
+    expect(text).toContain("Failed to parse config JSON");
+    expect(text).toMatch(/clip_ledger\.[^\\/]*\.node/);
+    expect(text).toContain("node scripts/build-native.mjs");
+  });
+
+  it("native capacityCompute 产出完整容量字段", () => {
     const engine = testEngine();
     const cap = JSON.parse(
       engine.capacityCompute(
@@ -70,40 +53,38 @@ describe("引擎契约", () => {
     expect(cap.effectiveWindow).toBe(1_000_000);
     expect(cap.estimatedInput).toBeGreaterThan(0);
     expect(cap.maxTokens).toBeGreaterThan(0);
+    expect(cap.tokenizedInput).toBeGreaterThan(0);
+    expect(cap.remainingBudget).toBeGreaterThan(0);
+    expect(typeof cap.windowSource).toBe("string");
   });
 
-  it("native gateCheck：compact / clip / rebase / force / reject 分支可达", () => {
-    const engine = testEngine();
-    const gate = (over: Record<string, unknown>) =>
-      JSON.parse(engine.gateCheck(JSON.stringify({ ...CAP, ...over }), "[]")).action as string;
-
-    expect(gate({ totalTokens: 450_000, compactedAtEpoch: 0 })).toBe("nudge_compact");
-    expect(gate({ totalTokens: 450_000, compactedAtEpoch: 1, lastClipTotal: 0 })).toBe("nudge_clip");
-    expect(gate({ floorTokens: 720_000 })).toBe("nudge_rebase");
-    expect(gate({ totalTokens: 990_000 })).toBe("force_soft");
-    expect(gate({ totalTokens: 990_000, forceAttempted: true })).toBe("emergency_clear");
-    expect(
-      gate({ totalTokens: 990_000, forceAttempted: true, emergencyAttempted: true }),
-    ).toBe("reject");
-  });
-
-  it("native extractiveCompress：保留 system 与保护区，且真的变小", () => {
+  it("native extractiveCompress：保护区原文逐字保留、旧轮折成一页且 token 真下降", () => {
     const engine = testEngine();
     const messages = [
-      { role: "system", content: "sys" },
-      ...Array.from({ length: 40 }, (_, i) => ({
-        role: i % 2 === 0 ? "user" : "assistant",
-        content: `turn ${i} ${"x".repeat(2000)}`,
-      })),
+      { role: "system", content: "sys prompt must stay" },
+      ...Array.from({ length: 20 }, (_, i) => [
+        { role: "user", content: `question ${i} ` + "x".repeat(500) },
+        { role: "assistant", content: `answer ${i} ` + "y".repeat(500) },
+      ]).flat(),
     ];
-    const r = JSON.parse(engine.extractiveCompress(JSON.stringify(messages), 3000));
-    expect(r.compressedMessages[0].role).toBe("system");
-    expect(r.compressedTokens).toBeLessThan(
-      messages.reduce((s, m) => s + m.content.length, 0),
-    );
-    expect(["fold_page", "none (all protected)", "capacity_exceeded"]).toContain(
-      r.method,
-    );
+    const inputJson = JSON.stringify(messages);
+    const result = JSON.parse(
+      engine.extractiveCompress(inputJson, 10_000),
+    ) as ExtractiveCompressResult;
+
+    expect(result.method).toBe("fold_page");
+    expect(result.originalTokens).toBeGreaterThan(result.compressedTokens);
+    expect(result.compressedTokens).toBeGreaterThan(0);
+    expect(result.savingsPct).toBeGreaterThan(50);
+    // 1 system + 1 折叠页 + 最后 3 轮（6 条保护区原文）
+    expect(result.compressedMessages).toHaveLength(8);
+    expect(result.compressedMessages[0]).toEqual(messages[0]);
+    const fold = result.compressedMessages[1]!;
+    expect(fold.role).toBe("assistant");
+    expect(fold.content).toContain("<ctx_fold");
+    expect(fold.content).toContain("ctx_recall");
+    expect(result.compressedMessages.slice(2)).toEqual(messages.slice(-6));
+    expect(inputJson).toBe(JSON.stringify(messages));
   });
 });
 

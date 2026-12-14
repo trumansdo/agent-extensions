@@ -27,6 +27,7 @@ describe("系统提示段：剪报行为模型（I1：字节稳定）", () => {
     expect(S).not.toMatch(/Floor\s*=/);
     expect(S).not.toMatch(/frontier/);
     expect(S).not.toMatch(/epoch/);
+    expect(S).not.toMatch(/compaction|checkpoint/i);
   });
 
   it("用字符画把「模型每轮看到什么」画出来", () => {
@@ -74,10 +75,9 @@ describe("系统提示段：剪报行为模型（I1：字节稳定）", () => {
     expect(S).toContain("不是兜底");
   });
 
-  it("篇幅够用（>1200 字符）且可重复生成", () => {
+  it("篇幅够用（>1200 字符）且不撑爆稳定头", () => {
     expect(S.length).toBeGreaterThan(1200);
     expect(S.length).toBeLessThan(4000); // 概念段别把稳定头撑太大
-    expect(S).toBe(CLIP_LEDGER_SYSTEM_SECTION);
   });
 
   it("appendSystemSection 幂等：重复注入不会膨胀", () => {
@@ -95,3 +95,4 @@ describe("系统提示段：剪报行为模型（I1：字节稳定）", () => {
     expect(out.sections[out.sections.length - 1]!.name).toBe(CLIP_LEDGER_SECTION_NAME);
   });
 });
+

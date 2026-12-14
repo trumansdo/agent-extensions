@@ -1,5 +1,5 @@
 import type { ClipLedgerEngine } from "../../ts-core/engine.ts";
-// test/closure/gate-oracle.test.ts —— 用仿真逻辑作为期望值，检查引擎 gate
+// test/closure/gate-oracle.test.ts —— native.gateCheck 端口契约（真实 Rust NAPI；DSH 生产闸门由 ts-core/gate.ts 覆盖）
 //
 // 目标契约（来自规格/仿真）：
 //   total = S+C+R+T, floor = S+C+T
@@ -9,7 +9,6 @@ import type { ClipLedgerEngine } from "../../ts-core/engine.ts";
 //   4) total >= clipFloor && floor < ceiling && growth → nudge_clip
 //   5) else → none
 //
-// 当前 Rust gate 还是旧模型，这些断言会失败——失败就是闭环缺口。
 
 import { describe, it, expect } from "vitest";
 import { testEngine } from "../helpers/engine.ts";
@@ -166,4 +165,5 @@ describe("gate oracle (simulation contract)", () => {
     ).toBe("none");
   });
 });
+
 

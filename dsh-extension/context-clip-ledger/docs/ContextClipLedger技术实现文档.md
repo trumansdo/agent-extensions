@@ -1,5 +1,81 @@
 # ContextClipLedger 技术实现文档
 
+> **实现状态更新（2026-12-14 · DSH 0.3.0-rc.1）**
+>
+> 以下章节保留历史推演。凡涉及 SQLite 权威、`PluginOrchestrator` / `CompactionDriver` /
+> `send-view` / monkey-patch adapter 的描述均已作废；当前实现以本节为准。
+
+## 0. 当前实现（DSH 0.3.0-rc.1）
+
+### 0.1 唯一 backend
+
+- 入口：`index.ts` → `ts-dsh/plugin.ts` → `ClipLedgerCompactionEngine`。
+- `ClipLedgerCompactionEngine extends CompactionEngine`，构造时 `super(ctx)` 注册为唯一 `ctx.compaction`。
+- `cordis.yml` / `cordis.patch.yml` 禁用 `@deepseek-ai/dsh-compaction-basic`；不 monkey-patch，不存在第二条 compaction 路径。
+- 实现抽象三方法：`compactIfNeeded`、`compactNow`、`compactRegion`。
+- `compactIfNeeded` 仅在 I4 硬不变量（`totalTokens + reservedOutput > contextWindow`）或 `forceAt` 时强制收桌；
+  `compactNow` 在 `agent.runMaintenance` 中写 `turn:null` 独立事务；`compactRegion` 在当前 open turn 内写显式区间。
+
+### 0.2 权威与恢复
+
+- 唯一权威是 DSH append-only session log。
+- `ts-dsh/state.ts` 注册 `sessionData` 状态 `clip-ledger`（stateVersion 1），纯 fold 重建：
+  `openTurn`、`busyCompactionId`、`pendingSummary`、活跃剪报页、`rebaseEpoch`、`compactedAtEpoch`。
+- 剪报页页首固定 `[剪报 ref]`，既是模型可读框定，也是重启后重建链尾的锚点。
+- `ts-dsh/archive.ts` 按需扫描完整日志重建历史页（含已作废旧页），支持 `ctx_index` 检索、
+  `ctx_recall` 按页 ref 或 `m{N}` 原文 ref 调阅；硬预算不切片。
+- 无 SQLite、无额外归档文件；被 replace 的原始事件从未删除。
+
+### 0.3 活模块地图
+
+| 模块 | 职责 |
+|---|---|
+| `ts-core/surface-plan.ts` | 快照、保护区/baseMark/链尾、`selectRawRange`/`selectRebaseRange`、`planClipLayout`、覆盖校验、claimed 消息投影 |
+| `ts-core/gate.ts` | I4 → reject/force → floor≥ceiling 重编 → 未 compact 成批装订 → 增长门 clip → pass |
+| `ts-core/checkpoint-frame.ts` | 模型可见剪报页框定（`<剪报页>` + `[剪报 ref]` + `<ctx ref>`） |
+| `ts-core/tool-definitions.ts` | 6 个工具的唯一 schema / 描述来源 |
+| `ts-core/system-prompt.ts` | 字节稳定的剪报概念模型提示段（order 4500） |
+| `ts-core/config.ts` | 阈值 / 保护区 / 力度 / 配置不变量 / Rust EngineConfig JSON |
+| `ts-dsh/compaction-engine.ts` | DSH backend、pre-step 闸门与 nudge、overflow 兜底、事务、工具执行 |
+| `ts-dsh/state.ts` / `surface.ts` / `archive.ts` / `tools.ts` | sessionData fold、真实 tokenMeter 快照、日志档案馆、剪报 prose 渲染 |
+| `src/*.rs` | tiktoken 分词、容量/闸门、抽取式摘要 `extractive_summarize` |
+
+已删除：`session-store.ts`、`schema.ts`、`compaction-driver.ts`、`plugin-orchestrator.ts`、`send-view.ts`、`content-ref.ts`、`message-normalizer.ts`、`prefix-guard.ts`、`ref-allocator.ts`、`surface-drift.ts`、`summary-text.ts`、`ts-dsh/adapter.ts` 及旧测试。
+
+### 0.4 事务与事件契约
+
+成功落页为紧邻四事件：
+
+1. `compaction/start`：`turn` = 当前 open turn（独立 `/compact` 为 `null`）。
+2. `compaction/summary`：unmarked 分支（`rawOutput`，无 `llmStreamCall`），含 `shadowedRange`、`shadowedSeqs`、`shadowedTokenCount`、`provider`、`model`。
+3. `user/message`：`surfaceOp` 为 replace（`startSeq` 到 `endSeq`），`source` 用 `compactCheckpointSource(compactionId, sourceCommandId)`，`sourceEventSeqs` 包含 `[startSeq, summarySeq, ...被影子节点]`。
+4. `compaction/end`。
+
+失败时恰补一条带 `errorChain` 的 `compaction/end`，锁释放。落盘前拒绝无收益事务；写后校验可见 token 严格小于影子区间路由 token。
+
+### 0.5 闸门、保护区与 planning 时序
+
+- 默认阈值（1M 窗口）：`compactAt 40%`、`ceiling 70%`、`force 85%`、`reject 95%`、`baseMark 20%`、`minGrowth 30,000 token`、`minSegmentTokens 256`、`maxClipRounds 13`。
+- 保护区默认最近 3 轮真实用户消息；剪报页、nudge、runtime-context 不计轮次。
+- `reservedOutput = header.config.maxTokens ?? llm.resolveModelInfo().defaultMaxTokens + reasoningReserve`；DSH `llm-deepseek` 默认 `maxTokens=256000`，故真机 `reservedOutput=260096` 与宿主请求一致。
+- **pre-step 投影**：DSH pre-step 时本轮 claimed 用户消息尚未入 surface，模型调工具时它已入表并使保护区后移一轮。nudge 规划用 `appendProjectedNodes` 先投影本轮消息，保证区间/ref 与工具重算一致。
+- 单 turn 至多注入一次 nudge；下一轮优先复用 surface 上已有 nudge。
+- `ctx_clip` 的 nudge 版面与工具校验共用 `planClipLayout`：`maxClipRounds` 限单次轮数，`minSegmentTokens` 合并过薄尾格或整段不出面。
+- `agent/request-error` 收到 `CONTEXT_WINDOW_EXCEEDED_CODE` 时每会话最多一次 `compactIfNeeded` 后 retry；状态变化时清理重试标记。
+- 6 工具通过 `ctx.tools.register` 注册，未声明并发安全即按宿主规则串行（exclusive）。
+- 模型可见文本一律剪报语言；审计词只出现在代码、事件、日志、规格。
+
+### 0.6 验证
+
+```text
+npx tsc --noEmit              -> 0 error
+npx vitest run                -> 13 files / 80 tests passed
+cargo test --lib              -> 41 passed
+node scripts/build-native.mjs -> clip_ledger.win32-x64-msvc.node
+```
+
+`test/helpers/dsh-harness.ts` 用真实 DSH `SessionStore / SessionData / TokenMeter / SystemPrompt / sessionData` 构造夹具，仅替换模型信息。真机 headless 已验证 `ctx_compact`、`ctx_clip`（多格一次提交）、`ctx_rebase`（R2 升 epoch）、跨进程恢复与默认配置 smoke。
+
 > **版本**：1.1 · **日期**：2026-12-10 · **依赖设计文档**：`ContextClipLedger设计文档.md` v2.1
 >
 > 本文档是设计文档的工程落地篇——定义算法流程细节、数据模型、TS+Rust 编程规范。设计决策的"为什么"见设计文档，本文档只讲"怎么做"。
@@ -2001,3 +2077,4 @@ import { SessionStore } from "./session-store";
 > 3. TS 和 Rust 可以并行开发到 Phase 5，Phase 6 开始需要联调
 > 4. 每个 Phase 完成后跑对应测试，不要攒到最后
 > 5. 修改阈值后必须重跑 `context-simulation.ts` 验证
+

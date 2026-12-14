@@ -1016,3 +1016,74 @@ cargo test --lib  -> 39 passed / 0 failed
 
 验证：`npx tsc --noEmit` 0 error；`npx vitest run` 21 files / 136 tests passed；
 `cargo test --lib` 39 passed。
+
+---
+
+## 轮次 15 · DSH 0.3.0-rc.1 架构迁移完成（2026-12-14）
+
+### 1. 唯一 compaction backend
+
+- 新增 `ts-dsh/compaction-engine.ts`：`ClipLedgerCompactionEngine extends CompactionEngine`，`super(ctx)` 注册为唯一 `ctx.compaction`。
+- `cordis.yml` / `cordis.patch.yml` 禁用 `@deepseek-ai/dsh-compaction-basic`，不再 monkey-patch，不再有 adapter。
+- 实现抽象三方法：
+  - `compactIfNeeded(agent, trigger, signal)`：仅 I4 硬不变量（total + reservedOutput > window）或 force 阈值触发强制收桌；
+  - `compactNow(agent, signal)`：`agent.runMaintenance` 内写 `turn:null` 独立事务；
+  - `compactRegion(start, end, agent, signal)`：当前 open turn 内写显式区间。
+- 事务四事件紧邻：`compaction/start` → `compaction/summary`（unmarked，无 `llmStreamCall`）→ `user/message`（`surfaceOp.replace`）→ `compaction/end`；失败恰好补一条带 `errorChain` 的 `compaction/end`。
+- `sourceEventSeqs` 按宿主契约包含 `[startSeq, summarySeq, ...被影子节点]`；`source` 为 `compactCheckpointSource(compactionId, sourceCommandId)`。
+
+### 2. 权威与重建
+
+- 权威 = append-only session log + `sessionData` 状态（key `clip-ledger`，stateVersion 1），无 SQLite 权威、无额外归档文件。
+- `ts-dsh/state.ts` 纯 fold 重建：`openTurn`、`busyCompactionId`、`pendingSummary`、活跃剪报页、`rebaseEpoch`、`compactedAtEpoch`。
+- `ts-dsh/archive.ts` 每次按需扫 session log 重建历史页，支持 `ctx_index` 检索与 `ctx_recall` 硬预算调阅原文；页 ref 与 `m{N}` 原文 ref 都可用。
+- 删除旧 SQLite / orchestrator / adapter 死代码：`ts-core/session-store.ts`、`schema.ts`、`compaction-driver.ts`、`plugin-orchestrator.ts`、`send-view.ts`、`content-ref.ts`、`message-normalizer.ts`、`prefix-guard.ts`、`ref-allocator.ts`、`surface-drift.ts`、`summary-text.ts`、`ts-dsh/adapter.ts` 及对应旧测试；移除 drizzle 依赖与脚本。
+
+### 3. 模型可见语言
+
+- 系统提示 `ts-core/system-prompt.ts`、6 个工具描述、nudge、剪报页框定与工具回执全部使用剪报语言（报头 / 剪报册 / 桌上 / 档案馆 / 版面 / 成批装订 / 整本重编）。
+- 剪报页框定页首固定 `[剪报 ref]`，标签 `<剪报页>`，尾部 `<ctx ref="..." />`；不出现 compaction / checkpoint / ledger / epoch 等审计词。
+- `ctx_status` / `ctx_index` / `ctx_recall` 回执改为剪报 prose，不再向模型倾倒 JSON。
+
+### 4. 规划器与真实时序修正
+
+- pre-step nudge 规划时把本轮 claimed 用户消息投影进 surface，保证模型调用工具时保护区后移一轮后区间/ref 仍完全匹配。
+- Nudge 每 turn 至多一次；优先复用 surface 上已有 nudge 文本。
+- clip 版面新增两个真实缺陷修复：
+  - `minSegmentTokens = 256`：尾格不足时并入前一格；整段过薄直接不排面，避免 13-token 孤格必然 `summary_too_long`；
+  - `maxClipRounds = 13`：单次 `ctx_clip` 最多覆盖 N 轮，剩余旧页留给下一批。
+- `planClipLayout` nudge 与 `ctx_clip` 工具重算共用同一函数，版面与校验天然一致。
+
+### 5. 真机 E2E（DSH 0.3.0-rc.1 headless，压低阈值）
+
+固定会话 `session-5e44dc6a-7e4c-44d1-ba81-68666625f76c`，使用环境变量临时压低阈值（仅验证用）：
+
+1. `ctx_compact`：nudge `m10–m18` → 模型调用工具 → `seg10` 落盘，`startSeq 32 / summarySeq 33 / replace 34 / end 35`，`shadowed 2`，`tokensReclaimed 940`，下一步 `totalTokens 11819`。
+2. `ctx_clip`：一次 14 格提交（修完后已无 13-token 尾格），`rawTokens 36867 → summaryTokens 630`，`tokensReclaimed 36237`，模型回复 `DONE`。
+3. `ctx_rebase`：`floor 13098 ≥ ceiling 12000` → `nudge_rebase` → 模型调用工具 → `R2` 落页，`shadowed 23`，`3393 → 154`，`rebaseEpoch → 2`，旧页作废。
+4. 重启恢复：无 env 再次复用会话 → `activePages 1, rebaseEpoch 2, compactedAtEpoch 0, action pass`，`R2` 与状态从 session log/sessionData 重建。
+5. 默认配置最终 smoke：新会话 `OK`，唯一 backend、6 工具注册，pre-step `pass`。
+
+说明：DSH `llm-deepseek` 默认单请求输出上限为 256,000，`reservedOutput = 260096`（256,000 + reasoningReserve 4,096）与宿主请求头一致，不是估算值。
+
+### 6. 验证
+
+```text
+npx tsc --noEmit           -> 0 error
+npx vitest run             -> 13 files / 80 tests passed
+cargo test --lib           -> 41 passed / 0 failed
+node scripts/build-native.mjs -> clip_ledger.win32-x64-msvc.node (9,530,880 bytes)
+```
+
+测试脚手架 `test/helpers/dsh-harness.ts` 使用真实 DSH `SessionStore / SessionData / TokenMeter / SystemPrompt / sessionData`，仅替换网络模型信息；`test/setup-env.ts` 在测试前清除 `CLIP_LEDGER_*`，防止真机调参污染单测。
+
+
+### 7. 测试真实性审计（2026-12-14）
+
+- 自动化套件无 `vi.mock` / `vi.fn` / `.skip` / `.todo` / `expect(true)`；无 TS 假引擎或第二套 token 估算。
+- 原生测试直接加载 `.node`：分词计数、加载失败契约、容量计算、抽取折叠、抽取摘要均调 Rust 真实现。
+- DSH 进程内夹具使用真 `SessionStore` / `ArraySessionData` / `TokenMeter` / `SystemPrompt` / `ToolsService` / `NativeToolRegistry` / `sessionData`；边界替身仅两处：
+  `StubLlmService` 只提供可控 `contextWindow/defaultMaxTokens`，`agentFor` 提供引擎所需的最小 Agent 字段。
+- 自动化已覆盖真实 Cordis waterfall：pre-step nudge 投影、I4 reject、`agent/request-error` 溢出重试；真实 ToolsService 调度 `ctx_status/ctx_clip` 并校验 render；真实 `systemPrompt.assemble()` 校验概念段与 6 工具入 prompt。
+- 非 DSH 热路径的 Rust 端口（`capacityCompute` / `extractiveCompress` / `gateCheck`）有真实 NAPI 测试，但 DSH 生产闸门与计量走 `ts-core/gate.ts` + 宿主 `ctx.tokenMeter`，已在文档中区分。
+- 仍依赖真机手动回归而非 Vitest：真实 LLM 驱动的完整 headless agent loop 与跨进程会话恢复（需 API key）。`test/context-simulation.ts` 与 `test/generate-message-flow.ts` 是离线模拟脚本，`*.test.ts` glob 不会执行它们。

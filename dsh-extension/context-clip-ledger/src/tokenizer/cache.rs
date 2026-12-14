@@ -1,9 +1,9 @@
 // src/tokenizer/cache.rs —— 前缀分词缓存（LRU + tokenizer_version 键）
 
+use crate::config::EngineConfig;
+use lru::LruCache;
 use std::collections::HashMap;
 use std::num::NonZeroUsize;
-use lru::LruCache;
-use crate::config::EngineConfig;
 
 /// 分词器版本化缓存键
 #[derive(Debug, Clone, Hash, PartialEq, Eq)]
@@ -92,10 +92,14 @@ impl PrefixCache {
         let token_count = tokens.len() as u32;
 
         // 写入缓存
-        self.insert(session_id, prefix_hash, CacheEntry {
-            tokens: tokens.clone(),
-            tail_offset: text.len(),
-        });
+        self.insert(
+            session_id,
+            prefix_hash,
+            CacheEntry {
+                tokens: tokens.clone(),
+                tail_offset: text.len(),
+            },
+        );
 
         Ok(TokenizeResult {
             tokens,
@@ -198,7 +202,6 @@ mod tests {
             // 模拟：每字符 1 token
             text.chars().map(|_| 1u32).collect()
         }
-
     }
 
     fn make_config() -> EngineConfig {
@@ -206,7 +209,7 @@ mod tests {
     }
 
     #[test]
-    fn test_cache_hit_empty() {
+    fn test_cache_first_miss() {
         let config = make_config();
         let mut cache = PrefixCache::new(&config);
         let result = cache.tokenize("s1", 1, "hello", &MockEncoding);
@@ -222,12 +225,16 @@ mod tests {
         let mut cache = PrefixCache::new(&config);
 
         // 首次
-        let r1 = cache.tokenize("s1", 1, "hello world", &MockEncoding).unwrap();
+        let r1 = cache
+            .tokenize("s1", 1, "hello world", &MockEncoding)
+            .unwrap();
         assert!(!r1.cache_hit);
         assert_eq!(r1.token_count, 11);
 
         // 相同前缀 + 追加
-        let r2 = cache.tokenize("s1", 1, "hello world!!!", &MockEncoding).unwrap();
+        let r2 = cache
+            .tokenize("s1", 1, "hello world!!!", &MockEncoding)
+            .unwrap();
         assert!(r2.cache_hit);
         assert_eq!(r2.token_count, 14); // 11 + 3
     }
@@ -244,22 +251,20 @@ mod tests {
     }
 
     #[test]
-    fn test_cache_miss_different_version() {
+    fn test_cache_not_shared_between_instances() {
         let config = make_config();
         let mut cache = PrefixCache::new(&config);
 
         cache.tokenize("s1", 1, "hello", &MockEncoding).unwrap();
 
-        // 相同 session+prefix，但 tokenizer_version 已参与键——
-        // 当前实现中 tokenizer_version 是 PrefixCache 级别的，不是 per-entry。
-        // 此测试验证：不同 PrefixCache 实例（不同 version）不共享缓存。
+        // PrefixCache 不跨实例共享；即使同 session 同文本，新实例也必须重新分词。
         let mut cache2 = PrefixCache::new(&config);
         let r = cache2.tokenize("s1", 1, "hello", &MockEncoding).unwrap();
         assert!(!r.cache_hit);
     }
 
     #[test]
-    fn test_cache_invalidate() {
+    fn test_cache_session_removal_causes_miss() {
         let config = make_config();
         let mut cache = PrefixCache::new(&config);
 

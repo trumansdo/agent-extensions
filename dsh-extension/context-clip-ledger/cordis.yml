@@ -2,14 +2,14 @@
 #
 # 用法（在插件目录内运行）：
 #   cd <本插件目录>
-#   dsh --profile headless --patch cordis.yml "你的任务"
+#   dsh --profile headless --patch cordis.yml --session-id <固定会话> "你的任务"
 #
-# headless 复测必须固定 sessionId，否则每次进程都会开新会话。
-# 也可用环境变量覆盖：CLIP_LEDGER_SESSION_ID=headless-main
+# 本 overlay 做两件事：
+#   1) 禁用默认的 @deepseek-ai/dsh-compaction-basic —— 本插件是唯一 compaction backend
+#   2) 插入本插件，并保留 headless 需要的 credentials / llm-deepseek 配置
 
-# 【关键】headless profile 把 credentials 服务 disabled 了，
+# headless profile 把 credentials 服务 disabled 了，
 # 导致 llm-deepseek 读不到 ~/.dsh/.credentials.yaml 里的 DEEPSEEK_API_KEY。
-# tui 能用是因为它没禁 credentials。这里在 overlay 里重新启用。
 - id: credentials
   disabled: false
 
@@ -20,9 +20,12 @@
     thinking: enabled
     reasoningEffort: max
 
+# 唯一 compaction backend：本插件。默认 compaction-basic 必须卸载，否则会双写。
+- id: compaction-basic
+  disabled: true
+
 - insert:
     - id: context-clip-ledger
       name: './index.ts'
       config:
-        sessionId: headless-main
         modelId: deepseek-chat

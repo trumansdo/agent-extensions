@@ -1,0 +1,13 @@
+# context-clip-ledger bundle patch
+#
+# 安装为 DSH bundle 时，由 profile launcher 叠加在 dsh-base 与 mode bundle 之后。
+# 必须禁用 compaction-basic，否则两个后台会抢同一个 ctx.compaction。
+
+- id: compaction-basic
+  disabled: true
+
+- insert:
+    - id: context-clip-ledger
+      name: '@anthropic/context-clip-ledger'
+      config:
+        modelId: deepseek-chat

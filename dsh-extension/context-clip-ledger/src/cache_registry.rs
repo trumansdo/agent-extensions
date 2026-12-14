@@ -1,7 +1,7 @@
 // src/cache_registry.rs —— 派生缓存统一失效入口
 
-use std::collections::HashMap;
 use crate::config::EngineConfig;
+use std::collections::HashMap;
 
 /// 缓存失效原因
 #[derive(Debug, Clone)]
@@ -32,7 +32,10 @@ impl CacheRegistry {
 
     /// 使指定会话的所有派生缓存失效。
     pub fn invalidate(&mut self, session_id: &str, reason: &str) -> Result<(), String> {
-        let count = self.invalidation_counts.entry(session_id.to_string()).or_insert(0);
+        let count = self
+            .invalidation_counts
+            .entry(session_id.to_string())
+            .or_insert(0);
         *count += 1;
         self.total_invalidations += 1;
 
@@ -47,7 +50,10 @@ impl CacheRegistry {
 
     /// 获取会话的失效计数。
     pub fn get_invalidation_count(&self, session_id: &str) -> u32 {
-        self.invalidation_counts.get(session_id).copied().unwrap_or(0)
+        self.invalidation_counts
+            .get(session_id)
+            .copied()
+            .unwrap_or(0)
     }
 
     /// 获取总失效次数。

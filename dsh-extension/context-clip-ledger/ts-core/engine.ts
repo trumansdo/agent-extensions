@@ -42,6 +42,14 @@ export interface CapacityResult {
   emergencyAttempted: boolean;
 }
 
+/** Rust 抽取式兜底摘要结果（model-free，unmarked-summary 路径）。 */
+export interface ExtractiveSummaryResult {
+  summary: string;
+  originalTokens: number;
+  summaryTokens: number;
+  method: string;
+}
+
 export interface ExtractiveCompressResult {
   compressedMessages: Array<{ role: string; content: string }>;
   compressedTokens: number;
@@ -67,6 +75,8 @@ export interface ClipLedgerEngine {
     checkpointsJson: string,
   ): string;
   extractiveCompress(messagesJson: string, maxTokens: number): string;
+  /** 对一段被剪走的对话生成 model-free 接续摘要（Rust 侧真实分词并压到 maxTokens 内）。 */
+  extractiveSummarize(modelId: string, messagesJson: string, maxTokens: number): string;
   updateDensity(
     sessionId: string,
     estimatedInput: number,
@@ -76,3 +86,4 @@ export interface ClipLedgerEngine {
   invalidate(sessionId: string, reason: string): void;
   warmup(sessionId: string, messagesJson: string): void;
 }
+

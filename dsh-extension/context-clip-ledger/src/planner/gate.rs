@@ -1,7 +1,7 @@
 // src/planner/gate.rs —— 闸门判定逻辑
 
-use serde::{Deserialize, Serialize};
 use crate::config::EngineConfig;
+use serde::{Deserialize, Serialize};
 
 /// 闸门判定结果
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -28,16 +28,16 @@ pub fn gate_check(
     capacity_result_json: &str,
     checkpoints_json: &str,
 ) -> Result<String, String> {
-    let cap: super::super::capacity::compute::CapacityResult = serde_json::from_str(capacity_result_json)
-        .map_err(|e| format!("Failed to parse capacity_result: {}", e))?;
+    let cap: super::super::capacity::compute::CapacityResult =
+        serde_json::from_str(capacity_result_json)
+            .map_err(|e| format!("Failed to parse capacity_result: {}", e))?;
 
     let checkpoints: Vec<CheckpointInfo> = serde_json::from_str(checkpoints_json)
         .map_err(|e| format!("Failed to parse checkpoints: {}", e))?;
 
     let result = evaluate(config, &cap, &checkpoints);
 
-    serde_json::to_string(&result)
-        .map_err(|e| format!("Failed to serialize GateResult: {}", e))
+    serde_json::to_string(&result).map_err(|e| format!("Failed to serialize GateResult: {}", e))
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -56,15 +56,31 @@ fn evaluate(
     checkpoints: &[CheckpointInfo],
 ) -> GateResult {
     let window = cap.effective_window;
-    let total = if cap.total_tokens > 0 { cap.total_tokens } else { cap.estimated_input };
+    let total = if cap.total_tokens > 0 {
+        cap.total_tokens
+    } else {
+        cap.estimated_input
+    };
     let floor = if cap.floor_tokens > 0 {
         cap.floor_tokens
     } else {
         cap.sys_tokens + cap.checkpoint_tokens + cap.tail_tokens
     };
-    let compact_at = if cap.compact_at > 0 { cap.compact_at } else { config.compact_threshold };
-    let clip_floor = if cap.clip_floor > 0 { cap.clip_floor } else { config.clip_threshold };
-    let ceiling = if cap.ceiling > 0 { cap.ceiling } else { config.rebase_threshold };
+    let compact_at = if cap.compact_at > 0 {
+        cap.compact_at
+    } else {
+        config.compact_threshold
+    };
+    let clip_floor = if cap.clip_floor > 0 {
+        cap.clip_floor
+    } else {
+        config.clip_threshold
+    };
+    let ceiling = if cap.ceiling > 0 {
+        cap.ceiling
+    } else {
+        config.rebase_threshold
+    };
 
     // 0) 硬不变量优先：发送视图必须装得下
     if total + cap.max_tokens + cap.reasoning_reserve > window {
@@ -201,10 +217,10 @@ mod tests {
     fn make_config() -> EngineConfig {
         let mut config = EngineConfig::default();
         // 缩放到 200K 窗口（默认是 1M 窗口）
-        config.clip_threshold = 120_000;   // 60% of 200K
+        config.clip_threshold = 120_000; // 60% of 200K
         config.rebase_threshold = 156_000; // 78% of 200K
         config.compact_threshold = 80_000; // 40% of 200K
-        config.force_threshold = 170_000;  // 85% of 200K
+        config.force_threshold = 170_000; // 85% of 200K
         config.reject_threshold = 190_000; // 95% of 200K
         config
     }
@@ -228,7 +244,12 @@ mod tests {
         let result = gate_check(&config, cap, cps).unwrap();
         let parsed: serde_json::Value = serde_json::from_str(&result).unwrap();
         assert_eq!(parsed["action"], "nudge_compact");
-        assert!(parsed["nudgeMessage"].as_str().unwrap().contains("ctx_compact"));
+        assert!(
+            parsed["nudgeMessage"]
+                .as_str()
+                .unwrap()
+                .contains("ctx_compact")
+        );
     }
 
     #[test]
@@ -239,7 +260,12 @@ mod tests {
         let result = gate_check(&config, cap, cps).unwrap();
         let parsed: serde_json::Value = serde_json::from_str(&result).unwrap();
         assert_eq!(parsed["action"], "nudge_clip");
-        assert!(parsed["nudgeMessage"].as_str().unwrap().contains("ctx_clip"));
+        assert!(
+            parsed["nudgeMessage"]
+                .as_str()
+                .unwrap()
+                .contains("ctx_clip")
+        );
     }
 
     #[test]
@@ -250,7 +276,12 @@ mod tests {
         let result = gate_check(&config, cap, cps).unwrap();
         let parsed: serde_json::Value = serde_json::from_str(&result).unwrap();
         assert_eq!(parsed["action"], "nudge_rebase");
-        assert!(parsed["nudgeMessage"].as_str().unwrap().contains("ctx_rebase"));
+        assert!(
+            parsed["nudgeMessage"]
+                .as_str()
+                .unwrap()
+                .contains("ctx_rebase")
+        );
     }
 
     #[test]
@@ -286,15 +317,13 @@ mod tests {
 
     #[test]
     fn test_suggest_range_with_active_checkpoints() {
-        let cps = vec![
-            CheckpointInfo {
-                ref_id: "c1".to_string(),
-                covered_start: 2,
-                covered_end: 100,
-                tokens: 80000,
-                status: "active".to_string(),
-            },
-        ];
+        let cps = vec![CheckpointInfo {
+            ref_id: "c1".to_string(),
+            covered_start: 2,
+            covered_end: 100,
+            tokens: 80000,
+            status: "active".to_string(),
+        }];
         let hint = suggest_range(&cps, 50000);
         assert!(hint.is_some());
         let hint = hint.unwrap();

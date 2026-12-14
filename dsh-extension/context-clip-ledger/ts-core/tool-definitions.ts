@@ -58,7 +58,7 @@ export function toolDefinitions(): ToolDefinition[] {
     {
       name: "ctx_compact",
       description:
-        "成批装订：把插件指定的整段旧报纸一次剪完，segments 必须连续覆盖、不留缺口；每个周期至多一次。剪报规矩见系统提示的 ContextClipLedger 一节。",
+        "成批装订：把插件指定的整段旧报纸一次剪完，segments 必须连续覆盖、不留缺口；每册成批装订一次，整本重编后才能再装订。剪报规矩见系统提示的 ContextClipLedger 一节。",
       parameters: { type: "object", properties: { segments: RANGE_SEGMENTS }, required: ["segments"] },
     },
     {
@@ -103,3 +103,4 @@ export const TOOL_NAMES = toolDefinitions().map((t) => t.name);
 export function registerTools(registry: { register: (def: unknown) => void }): void {
   for (const def of toolDefinitions()) registry.register(def);
 }
+

@@ -1,7 +1,7 @@
 // src/capacity/density.rs —— 密度校准（CUSUM + 置信区间）
 
-use std::collections::HashMap;
 use crate::config::EngineConfig;
+use std::collections::HashMap;
 
 /// 密度系数（chars/token）
 #[derive(Debug, Clone)]
@@ -102,11 +102,7 @@ impl DensityCalibrator {
         Ok(())
     }
 
-    fn update_coefficients(
-        &mut self,
-        session_id: &str,
-        content_type: &str,
-    ) -> Result<(), String> {
+    fn update_coefficients(&mut self, session_id: &str, content_type: &str) -> Result<(), String> {
         let samples = match self.samples.get(session_id) {
             Some(s) => s,
             None => return Ok(()),

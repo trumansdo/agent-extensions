@@ -3,25 +3,25 @@
 // 所有 #[napi] 入口必须 catch_unwind，panic 转 JS 异常，不拖垮宿主。
 // Rust 侧不持有权威状态——只持有可重建派生缓存。
 
-mod config;
-mod tokenizer;
-mod capacity;
-mod planner;
-mod compactor;
-mod text_utils;
 mod cache_registry;
+mod capacity;
+mod compactor;
+mod config;
+mod planner;
+mod text_utils;
+mod tokenizer;
 
-use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::Mutex;
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Mutex;
 
-use config::EngineConfig;
-use tokenizer::Tokenizer;
-use capacity::CapacityEngine;
-use planner::Planner;
-use compactor::Compactor;
 use cache_registry::CacheRegistry;
+use capacity::CapacityEngine;
+use compactor::Compactor;
+use config::EngineConfig;
+use planner::Planner;
+use tokenizer::Tokenizer;
 
 /// catch_unwind 结果解包：处理 `Result<Result<T, E>, Box<dyn Any>>` 双重包装。
 /// 外层 panic → Error，内层错误 → 用 from_err 转换。
@@ -31,7 +31,10 @@ fn unwrap_catch<T, E: std::fmt::Display>(
 ) -> Result<T> {
     match result {
         Ok(Ok(val)) => Ok(val),
-        Ok(Err(inner_err)) => Err(Error::from_reason(format!("{} failed: {}", label, inner_err))),
+        Ok(Err(inner_err)) => Err(Error::from_reason(format!(
+            "{} failed: {}",
+            label, inner_err
+        ))),
         Err(panic_err) => {
             let msg = if let Some(s) = panic_err.downcast_ref::<String>() {
                 s.clone()
@@ -96,7 +99,10 @@ impl ClipLedger {
                 } else {
                     "Unknown panic".to_string()
                 };
-                Err(Error::from_reason(format!("Engine constructor panicked: {}", msg)))
+                Err(Error::from_reason(format!(
+                    "Engine constructor panicked: {}",
+                    msg
+                )))
             }
         }
     }
@@ -112,31 +118,43 @@ impl ClipLedger {
         tools_schema_json: Option<String>,
         config_overrides_json: Option<String>,
     ) -> Result<String> {
-        let mut inner = self.inner.lock().map_err(|e| Error::from_reason(e.to_string()))?;
+        let mut inner = self
+            .inner
+            .lock()
+            .map_err(|e| Error::from_reason(e.to_string()))?;
         // 借用拆分：capacity 只读、tokenizer 可变（前缀缓存要写），
         // 直接写 inner.capacity.compute(&mut inner.tokenizer, ..) 会同时借 inner 两次。
         let inner = &mut *inner;
         let capacity = &inner.capacity;
         let tokenizer = &mut inner.tokenizer;
-        unwrap_catch(catch_unwind(AssertUnwindSafe(|| {
-            capacity.compute(
-                tokenizer,
-                &session_id,
-                &model_id,
-                &messages_json,
-                tools_schema_json.as_deref(),
-                config_overrides_json.as_deref(),
-            )
-        })), "capacity_compute")
+        unwrap_catch(
+            catch_unwind(AssertUnwindSafe(|| {
+                capacity.compute(
+                    tokenizer,
+                    &session_id,
+                    &model_id,
+                    &messages_json,
+                    tools_schema_json.as_deref(),
+                    config_overrides_json.as_deref(),
+                )
+            })),
+            "capacity_compute",
+        )
     }
 
     /// 直接对文本计数（摘要/单条消息），统一走 Rust tiktoken。
     #[napi]
     pub fn count_tokens(&self, model_id: String, text: String) -> Result<u32> {
-        let inner = self.inner.lock().map_err(|e| Error::from_reason(e.to_string()))?;
-        unwrap_catch(catch_unwind(AssertUnwindSafe(|| {
-            inner.tokenizer.count_tokens(&model_id, &text)
-        })), "count_tokens")
+        let inner = self
+            .inner
+            .lock()
+            .map_err(|e| Error::from_reason(e.to_string()))?;
+        unwrap_catch(
+            catch_unwind(AssertUnwindSafe(|| {
+                inner.tokenizer.count_tokens(&model_id, &text)
+            })),
+            "count_tokens",
+        )
     }
 
     /// 闸门判定：根据容量计算结果 + 检查点状态，决定下一步动作。
@@ -146,10 +164,18 @@ impl ClipLedger {
         capacity_result_json: String,
         checkpoints_json: String,
     ) -> Result<String> {
-        let inner = self.inner.lock().map_err(|e| Error::from_reason(e.to_string()))?;
-        unwrap_catch(catch_unwind(AssertUnwindSafe(|| {
-            inner.planner.gate_check(&capacity_result_json, &checkpoints_json)
-        })), "gate_check")
+        let inner = self
+            .inner
+            .lock()
+            .map_err(|e| Error::from_reason(e.to_string()))?;
+        unwrap_catch(
+            catch_unwind(AssertUnwindSafe(|| {
+                inner
+                    .planner
+                    .gate_check(&capacity_result_json, &checkpoints_json)
+            })),
+            "gate_check",
+        )
     }
 
     /// 压缩候选评估：评估哪些消息区间适合压缩。
@@ -160,25 +186,61 @@ impl ClipLedger {
         messages_json: String,
         checkpoints_json: String,
     ) -> Result<String> {
-        let inner = self.inner.lock().map_err(|e| Error::from_reason(e.to_string()))?;
-        unwrap_catch(catch_unwind(AssertUnwindSafe(|| {
-            inner.planner.evaluate_candidates(&session_id, &messages_json, &checkpoints_json)
-        })), "evaluate_candidates")
+        let inner = self
+            .inner
+            .lock()
+            .map_err(|e| Error::from_reason(e.to_string()))?;
+        unwrap_catch(
+            catch_unwind(AssertUnwindSafe(|| {
+                inner
+                    .planner
+                    .evaluate_candidates(&session_id, &messages_json, &checkpoints_json)
+            })),
+            "evaluate_candidates",
+        )
     }
 
     /// 抽取式兜底压缩（路径 B）：不依赖模型，永远可用。
     #[napi]
-    pub fn extractive_compress(
+    pub fn extractive_compress(&self, messages_json: String, max_tokens: u32) -> Result<String> {
+        let inner = self
+            .inner
+            .lock()
+            .map_err(|e| Error::from_reason(e.to_string()))?;
+        unwrap_catch(
+            catch_unwind(AssertUnwindSafe(|| {
+                inner
+                    .compactor
+                    .extractive_compress(&messages_json, max_tokens)
+            })),
+            "extractive_compress",
+        )
+    }
+
+    /// 抽取式接续摘要（model-free，unmarked-summary 路径）。
+    #[napi]
+    pub fn extractive_summarize(
         &self,
+        model_id: String,
         messages_json: String,
         max_tokens: u32,
     ) -> Result<String> {
-        let inner = self.inner.lock().map_err(|e| Error::from_reason(e.to_string()))?;
-        unwrap_catch(catch_unwind(AssertUnwindSafe(|| {
-            inner.compactor.extractive_compress(&messages_json, max_tokens)
-        })), "extractive_compress")
+        let inner = self
+            .inner
+            .lock()
+            .map_err(|e| Error::from_reason(e.to_string()))?;
+        unwrap_catch(
+            catch_unwind(AssertUnwindSafe(|| {
+                inner.compactor.extractive_summarize(
+                    &inner.tokenizer,
+                    &model_id,
+                    &messages_json,
+                    max_tokens,
+                )
+            })),
+            "extractive_summarize",
+        )
     }
-
     /// 更新密度样本：TS 侧推送 usage 数据，Rust 侧用 CUSUM 检测系统性偏差。
     #[napi]
     pub fn update_density(
@@ -188,33 +250,51 @@ impl ClipLedger {
         actual_prompt_tokens: u32,
         content_type: String,
     ) -> Result<()> {
-        let mut inner = self.inner.lock().map_err(|e| Error::from_reason(e.to_string()))?;
-        unwrap_catch(catch_unwind(AssertUnwindSafe(|| {
-            inner.capacity.update_density(
-                &session_id,
-                estimated_input,
-                actual_prompt_tokens,
-                &content_type,
-            )
-        })), "update_density")
+        let mut inner = self
+            .inner
+            .lock()
+            .map_err(|e| Error::from_reason(e.to_string()))?;
+        unwrap_catch(
+            catch_unwind(AssertUnwindSafe(|| {
+                inner.capacity.update_density(
+                    &session_id,
+                    estimated_input,
+                    actual_prompt_tokens,
+                    &content_type,
+                )
+            })),
+            "update_density",
+        )
     }
 
     /// 使指定会话的派生缓存失效。
     #[napi]
     pub fn invalidate(&self, session_id: String, reason: String) -> Result<()> {
-        let mut inner = self.inner.lock().map_err(|e| Error::from_reason(e.to_string()))?;
-        unwrap_catch(catch_unwind(AssertUnwindSafe(|| {
-            inner.cache_registry.invalidate(&session_id, &reason)
-        })), "invalidate")
+        let mut inner = self
+            .inner
+            .lock()
+            .map_err(|e| Error::from_reason(e.to_string()))?;
+        unwrap_catch(
+            catch_unwind(AssertUnwindSafe(|| {
+                inner.cache_registry.invalidate(&session_id, &reason)
+            })),
+            "invalidate",
+        )
     }
 
     /// 预热指定会话的派生缓存（从 TS 侧持久化数据重建）。
     #[napi]
     pub fn warmup(&self, session_id: String, messages_json: String) -> Result<()> {
-        let mut inner = self.inner.lock().map_err(|e| Error::from_reason(e.to_string()))?;
-        unwrap_catch(catch_unwind(AssertUnwindSafe(|| {
-            inner.tokenizer.warmup(&session_id, &messages_json)
-        })), "warmup")
+        let mut inner = self
+            .inner
+            .lock()
+            .map_err(|e| Error::from_reason(e.to_string()))?;
+        unwrap_catch(
+            catch_unwind(AssertUnwindSafe(|| {
+                inner.tokenizer.warmup(&session_id, &messages_json)
+            })),
+            "warmup",
+        )
     }
 }
 
@@ -321,17 +401,18 @@ mod tests {
     fn test_extractive_compress() {
         let config_json = default_config_json();
         let ledger = ClipLedger::new(config_json).unwrap();
-        let msgs = r#"[{"role":"system","content":"You are a helpful assistant."},{"role":"user","content":"msg1"},{"role":"assistant","content":"resp1"},{"role":"user","content":"msg2"},{"role":"assistant","content":"resp2"},{"role":"user","content":"msg3"},{"role":"assistant","content":"resp3"},{"role":"user","content":"msg4 long message that has more tokens to compress"},{"role":"assistant","content":"resp4 also a longer response with more content to make it worth compressing"}]"#;
-        let result = ledger.extractive_compress(msgs.to_string(), 100);
+        let msgs = r#"[{"role":"system","content":"You are a helpful assistant."},{"role":"user","content":"msg1 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"},{"role":"assistant","content":"resp1 yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"},{"role":"user","content":"msg2"},{"role":"assistant","content":"resp2"},{"role":"user","content":"msg3"},{"role":"assistant","content":"resp3"},{"role":"user","content":"msg4 long message that has more tokens to compress"},{"role":"assistant","content":"resp4 also a longer response with more content to make it worth compressing"}]"#;
+        let result = ledger.extractive_compress(msgs.to_string(), 10_000);
         assert!(result.is_ok());
         let parsed: serde_json::Value = serde_json::from_str(&result.unwrap()).unwrap();
         assert!(parsed["compressedTokens"].as_u64().unwrap() > 0);
-        // 契约（与压缩实现解耦）：只允许这三种结果，且绝不修改原内容
+        // 4 轮旧对话在默认 3 轮保护下必须折成一页，且 token 真下降
         let method = parsed["method"].as_str().unwrap();
+        assert_eq!(method, "fold_page", "4 轮旧对话应折页，实际: {}", method);
         assert!(
-            ["fold_page", "none (all protected)", "capacity_exceeded"].contains(&method),
-            "未知 method: {}",
-            method
+            parsed["originalTokens"].as_u64().unwrap()
+                > parsed["compressedTokens"].as_u64().unwrap(),
+            "折叠后 token 必须严格下降"
         );
         let input: Vec<serde_json::Value> = serde_json::from_str(msgs).unwrap();
         for m in parsed["compressedMessages"].as_array().unwrap() {

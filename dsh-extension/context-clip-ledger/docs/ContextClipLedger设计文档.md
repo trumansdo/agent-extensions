@@ -1,5 +1,18 @@
 # ContextClipLedger 设计文档
 
+> **实现现状（2026-12-14 · DSH 0.3.0-rc.1）**
+>
+> 下列设计推演保留为背景。凡涉及 SQLite 权威、旧 adapter、`PluginOrchestrator`、`CompactionDriver`、`send-view` 的章节已被当前实现取代。
+
+## 0. 实现现状
+
+- **唯一 backend**：`ClipLedgerCompactionEngine extends CompactionEngine` 注册为唯一 `ctx.compaction`；composition 禁用 `dsh-compaction-basic`，不做 monkey-patch。
+- **唯一权威**：append-only session log + `sessionData` 状态 `clip-ledger`；SQLite 权威已删除，档案查询从日志按需重建。
+- **唯一引擎**：Rust + napi；token 计量走宿主 `ctx.tokenMeter` 或 native `countTokens`，无 TS 估算、无降级引擎。
+- **模型可见层**：系统提示、工具描述、nudge、剪报页框定与工具回执一律剪报语言（报头 / 剪报册 / 桌上 / 档案馆 / 版面）。
+- **事务**：`compaction/start → compaction/summary(unmarked) → user/message replace → compaction/end` 紧邻；失败恰补一次 end。
+- **规划时序**：pre-step nudge 先投影本轮 claimed 消息；nudge 与 `ctx_clip` 共用 `planClipLayout`，含 `maxClipRounds` 与 `minSegmentTokens`。
+- **完整实现细节**见 `docs/ContextClipLedger技术实现文档.md` 第 0 节。
 > 版本 2.1 · 2026-12-10 · 适用宿主：DSH / PI-agent（进程内 NAPI 插件形态，多客户端适配）
 >
 > 本文档整合了 ContextClipLedger 原始设计方案与 billion-context 源码 git 历史分析，

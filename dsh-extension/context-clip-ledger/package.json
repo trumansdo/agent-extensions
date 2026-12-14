@@ -1,9 +1,9 @@
 {
   "name": "@anthropic/context-clip-ledger",
-  "version": "0.2.0",
-  "description": "ContextClipLedger — 上下文压缩插件（DSH/PI 进程内 NAPI 插件）",
-  "main": "dist/ts/index.js",
-  "types": "dist/ts/index.d.ts",
+  "version": "0.3.0",
+  "description": "ContextClipLedger — DSH 剪报式上下文压缩 backend（Rust NAPI + session log 投影）",
+  "main": "./index.ts",
+  "types": "./index.ts",
   "napi": {
     "binaryName": "clip_ledger",
     "packageName": "@anthropic/context-clip-ledger",
@@ -21,25 +21,49 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
-    "sim": "node test/context-simulation.ts",
-    "db:push": "drizzle-kit push",
-    "db:migrate": "drizzle-kit migrate",
-    "db:generate": "drizzle-kit generate",
-    "build:napi": "napi build --platform --release"
+    "build:napi": "napi build --platform --release",
+    "test:rust": "cargo test --lib"
+  },
+  "dependencies": {
+    "zod": "4.6.6"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "~4.2.0",
+    "@deepseek-ai/dsh-agent": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-compaction": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-llm": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-session": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-session-data": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-system-prompt": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-token-meter": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-tools": "0.3.0-rc.1"
   },
   "devDependencies": {
     "@napi-rs/cli": "3.12.0",
     "@types/node": "26.6.11",
-    "drizzle-kit": "1.0.0-rc.6",
     "typescript": "5.9.3",
-    "vitest": "5.1.2"
-  },
-  "dependencies": {
-    "drizzle-orm": "1.0.0-rc.6"
+    "vitest": "5.1.2",
+    "@deepseek-ai/dsh-session-store": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-session-projection": "0.3.0-rc.1"
   },
   "engines": {
-    "node": ">=24.15.0"
+    "node": ">=24.15.0",
+    "dsh": ">=0.3.0-rc.1"
+  },
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
   },
   "license": "MIT",
-  "type": "module"
+  "type": "module",
+  "files": [
+    "index.ts",
+    "ts-core/**/*.ts",
+    "ts-dsh/**/*.ts",
+    "cordis.patch.yml",
+    "cordis.yml",
+    "clip_ledger.*.node"
+  ]
 }

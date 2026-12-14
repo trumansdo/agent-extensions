@@ -29,8 +29,7 @@
     "ts-dsh/**/*.ts",
     "ts-pi/**/*.ts",
     "test/**/*.test.ts",
-    "index.ts",
-    "types/**/*.d.ts"
+    "index.ts"
   ],
   "exclude": [
     "node_modules",
