@@ -1,0 +1,78 @@
+// ts-core/engine.ts —— 引擎端口（Engine Port）
+//
+// 设计约束（规格 I9）：Rust 侧只持可重建派生缓存，TS 侧持权威状态。
+// 只有一份实现：Rust + napi。这里只定义结构化端口，所有 token 计数都必须过 native。
+
+/** 容量计算结果（与 Rust CapacityResult 字段一一对应，camelCase）。 */
+export interface CapacityResult {
+  sessionId: string;
+  modelId: string;
+  round: number;
+  effectiveWindow: number;
+  modelMaxOutput: number;
+  reasoningReserve: number;
+  windowSource: string;
+  estimatedInput: number;
+  tokenizedInput: number;
+  prefixCacheHit: boolean;
+  densityCoefficients: { zh: number; en: number; code: number; mixed: number };
+  estimateErrorPct: number;
+  phantomTokens: number;
+  maxTokens: number;
+  visibleOutputFloor: number;
+  remainingBudget: number;
+  utilizationPct: number;
+  needsCompaction: boolean;
+  needsForce: boolean;
+  gateAction: string;
+  totalTokens: number;
+  sysTokens: number;
+  checkpointTokens: number;
+  tailTokens: number;
+  floorTokens: number;
+  baseMark: number;
+  compactAt: number;
+  clipFloor: number;
+  ceiling: number;
+  minGrowth: number;
+  lastClipTotal: number;
+  rebaseEpoch: number;
+  compactedAtEpoch: number;
+  forceAttempted: boolean;
+  emergencyAttempted: boolean;
+}
+
+export interface ExtractiveCompressResult {
+  compressedMessages: Array<{ role: string; content: string }>;
+  compressedTokens: number;
+  savingsPct: number;
+  method: string;
+}
+
+/** 引擎端口：Rust napi 绑定与纯 TS 实现都满足它。 */
+export interface ClipLedgerEngine {
+  capacityCompute(
+    sessionId: string,
+    modelId: string,
+    messagesJson: string,
+    toolsSchemaJson?: string | null,
+    configOverridesJson?: string | null,
+  ): string;
+  /** 直接走 Rust tiktoken 计数（摘要、单条消息、召回预算）。 */
+  countTokens(modelId: string, text: string): number;
+  gateCheck(capacityResultJson: string, checkpointsJson: string): string;
+  evaluateCandidates(
+    sessionId: string,
+    messagesJson: string,
+    checkpointsJson: string,
+  ): string;
+  extractiveCompress(messagesJson: string, maxTokens: number): string;
+  updateDensity(
+    sessionId: string,
+    estimatedInput: number,
+    actualPromptTokens: number,
+    contentType: string,
+  ): void;
+  invalidate(sessionId: string, reason: string): void;
+  warmup(sessionId: string, messagesJson: string): void;
+}

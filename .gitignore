@@ -8,6 +8,11 @@ data/
 logs/
 *.log
 
+# SQLite 运行数据库与 WAL/SHM 临时文件
+*.db
+*.db-wal
+*.db-shm
+
 # 编辑器与系统文件
 .vscode/
 .idea/

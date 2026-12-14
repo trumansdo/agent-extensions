@@ -1,0 +1,45 @@
+{
+  "name": "@anthropic/context-clip-ledger",
+  "version": "0.2.0",
+  "description": "ContextClipLedger — 上下文压缩插件（DSH/PI 进程内 NAPI 插件）",
+  "main": "dist/ts/index.js",
+  "types": "dist/ts/index.d.ts",
+  "napi": {
+    "binaryName": "clip_ledger",
+    "packageName": "@anthropic/context-clip-ledger",
+    "targets": [
+      "x86_64-pc-windows-msvc",
+      "x86_64-unknown-linux-gnu",
+      "aarch64-unknown-linux-gnu",
+      "x86_64-apple-darwin",
+      "aarch64-apple-darwin"
+    ]
+  },
+  "scripts": {
+    "build": "node scripts/build-native.mjs",
+    "build:debug": "napi build --platform",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "sim": "node test/context-simulation.ts",
+    "db:push": "drizzle-kit push",
+    "db:migrate": "drizzle-kit migrate",
+    "db:generate": "drizzle-kit generate",
+    "build:napi": "napi build --platform --release"
+  },
+  "devDependencies": {
+    "@napi-rs/cli": "3.12.0",
+    "@types/node": "26.6.11",
+    "drizzle-kit": "1.0.0-rc.6",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
+  },
+  "dependencies": {
+    "drizzle-orm": "1.0.0-rc.6"
+  },
+  "engines": {
+    "node": ">=24.15.0"
+  },
+  "license": "MIT",
+  "type": "module"
+}

@@ -1,0 +1,25 @@
+node_modules/
+target/
+*.node
+dist/
+.clip-ledger.db
+.clip-ledger.db-wal
+.clip-ledger.db-shm
+content-files/
+# napi 构建产物（根目录，由 napi build 生成，不是源码）
+index.js
+index.d.ts
+
+# 构建/工具链临时文件
+.napi-rs-filesystem-transaction*
+_nul
+.vite/
+.vite-temp/
+.vitest-cache/
+
+# 运行时日志与数据库
+logs/
+*.log
+*.db
+*.db-wal
+*.db-shm

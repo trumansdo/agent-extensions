@@ -1,0 +1,4 @@
+# 项目级 cargo 配置：Windows schannel 的证书吊销检查在离线/受限网络下会失败
+# （CRYPT_E_REVOCATION_OFFLINE），这里只对本项目关闭该检查。
+[http]
+check-revoke = false

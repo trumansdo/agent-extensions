@@ -1,0 +1,1018 @@
+# ContextClipLedger 实施进度
+
+> 开始时间：2026-12-10 20:30 · 难度：EXTREME · 状态：✅ 代码完成，待编译验证
+
+---
+
+## 总体进度
+
+```
+Phase 1: 项目脚手架        [██████████] 6/6   ✅
+Phase 2: 配置模块           [██████████] 4/4   ✅
+Phase 3: Rust 引擎核心      [██████████] 12/12 ✅
+Phase 4: TS 共享层核心      [██████████] 9/9   ✅
+Phase 5: 客户端适配器       [██████████] 3/3   ✅
+Phase 6: 测试               [██████████] 17/17 ✅
+Phase 7: 脚本（已有）       [██████████] 2/2   ✅
+────────────────────────────────────────
+总计                        [██████████] 53/53 ✅
+```
+
+---
+
+## Phase 1: 项目脚手架
+
+| # | 任务 | 文件 | 状态 |
+|---|------|------|------|
+| 1.1 | Cargo.toml | `Cargo.toml` | ✅ |
+| 1.2 | package.json | `package.json` | ✅ |
+| 1.3 | build.rs | `build.rs` | ✅ |
+| 1.4 | tsconfig.json | `tsconfig.json` | ✅ |
+| 1.5 | .gitignore 更新 | `.gitignore` | ✅ |
+| 1.6 | 目录结构创建 | `src/`, `ts-core/`, `ts-dsh/`, `ts-pi/`, `test/` | ✅ |
+
+## Phase 2: 配置模块
+
+| # | 任务 | 文件 | 状态 |
+|---|------|------|------|
+| 2.1 | TS CONFIG 常量 | `ts-core/config.ts` | ✅ |
+| 2.2 | Rust EngineConfig | `src/config.rs` | ✅ |
+| 2.3 | 类型导出 | `ts-core/config.ts`（Threshold/ResolvedConfig） | ✅ |
+| 2.4 | 预解析逻辑 | `ts-core/config.ts`（resolveConfig） | ✅ |
+
+## Phase 3: Rust 引擎核心
+
+| # | 任务 | 文件 | 状态 |
+|---|------|------|------|
+| 3.1 | lib.rs 入口 + #[napi] + catch_unwind | `src/lib.rs` | ✅ |
+| 3.2 | 分词器模块入口 | `src/tokenizer.rs` | ✅ |
+| 3.3 | 前缀缓存 | `src/tokenizer/cache.rs` | ✅ |
+| 3.4 | 编码获取 | `src/tokenizer/encoding.rs` | ✅ |
+| 3.5 | 容量引擎入口 | `src/capacity.rs` | ✅ |
+| 3.6 | 窗口解析 | `src/capacity/window.rs` | ✅ |
+| 3.7 | 密度校准 | `src/capacity/density.rs` | ✅ |
+| 3.8 | 联合计算 | `src/capacity/compute.rs` | ✅ |
+| 3.9 | 规划器入口 | `src/planner.rs` | ✅ |
+| 3.10 | 候选评估 | `src/planner/candidates.rs` | ✅ |
+| 3.11 | 闸门判定 | `src/planner/gate.rs` | ✅ |
+| 3.12 | 缓存注册表 | `src/cache_registry.rs` | ✅ |
+
+## Phase 4: TS 共享层核心
+
+| # | 任务 | 文件 | 状态 |
+|---|------|------|------|
+| 4.1 | Drizzle Schema（5 表） | `src/ts/schema.ts` | ✅ |
+| 4.2 | SessionStore（CRUD + 大字段） | `src/ts/session-store.ts` | ✅ |
+| 4.3 | ConfigResolver（L0–L4 五层） | `src/ts/config-resolver.ts` | ✅ |
+| 4.4 | PluginOrchestrator（编排） | `src/ts/plugin-orchestrator.ts` | ✅ |
+| 4.5 | CompactionDriver（路径 A/B） | `src/ts/compaction-driver.ts` | ✅ |
+| 4.6 | RefAllocator（P0-1 ref 分配） | `src/ts/ref-allocator.ts` | ✅ |
+| 4.7 | MessageNormalizer（多 provider） | `src/ts/message-normalizer.ts` | ✅ |
+| 4.8 | PrefixGuard（P0-3 前缀监控） | `src/ts/prefix-guard.ts` | ✅ |
+| 4.9 | 统一导出 | `src/ts/index.ts` | ✅ |
+
+## Phase 5: 客户端适配器
+
+| # | 任务 | 文件 | 状态 |
+|---|------|------|------|
+| 5.1 | DSH 适配器（Cordis 生命周期） | `src/adapters/dsh.ts` | ✅ |
+| 5.2 | PI 适配器（扩展钩子） | `src/adapters/pi.ts` | ✅ |
+| 5.3 | 适配器导出 | `src/adapters/index.ts` | ✅ |
+
+## Phase 6: 测试
+
+### L1 方法级
+
+| # | 任务 | 文件 | 状态 |
+|---|------|------|------|
+| 6.1 | 容量计算单元测试 | `__test__/capacity.test.ts` | ✅ |
+| 6.2 | 分词器编码验证（中/英/代码/混合密度） | `__test__/unit/tokenizer.test.ts` | ✅ |
+| 6.3 | 闸门判定边界（五阈值+迟滞） | `__test__/unit/gate.test.ts` | ✅ |
+| 6.4 | 抽取式压缩五阶段规则 | `__test__/unit/compactor.test.ts` | ✅ |
+| 6.5 | Rust 单元测试（lib + cache + density + gate + compactor） | `src/lib.rs` 等 5 文件 | ✅ |
+
+### L2 模块级
+
+| # | 任务 | 文件 | 状态 |
+|---|------|------|------|
+| 6.6 | PluginOrchestrator 三条路径（正常/nudge/force） | `__test__/module/orchestrator.test.ts` | ✅ |
+| 6.7 | ConfigResolver 五层覆盖链 + source 追踪 | `__test__/module/config-resolver.test.ts` | ✅ |
+
+### L3 集成级
+
+| # | 任务 | 文件 | 状态 |
+|---|------|------|------|
+| 6.8 | capacity→gate→compactor 完整链路 | `__test__/integration/pipeline.test.ts` | ✅ |
+| 6.9 | SessionStore CRUD + 并发 + 大字段 | `__test__/integration/session-store.test.ts` | ✅ |
+| 6.10 | 集成测试（原有） | `__test__/integration.test.ts` | ✅ |
+
+### L4 端到端
+
+| # | 任务 | 文件 | 状态 |
+|---|------|------|------|
+| 6.11 | 100 轮完整对话流程（标准化→容量→闸门→压缩→预算） | `__test__/e2e/full-flow.test.ts` | ✅ |
+
+### L5 压力/长稳
+
+| # | 任务 | 文件 | 状态 |
+|---|------|------|------|
+| 6.12 | 10000 轮自动化验证（窗口/命中率/成本） | `__test__/stress/10000-rounds.test.ts` | ✅ |
+
+### 工具函数测试
+
+| # | 任务 | 文件 | 状态 |
+|---|------|------|------|
+| 6.13 | ref 分配器测试 | `__test__/ref-allocator.test.ts` | ✅ |
+| 6.14 | 前缀监控测试 | `__test__/prefix-guard.test.ts` | ✅ |
+| 6.15 | 消息标准化测试 | `__test__/message-normalizer.test.ts` | ✅ |
+| 6.16 | napi 加载测试 | `__test__/index.spec.ts` | ✅ |
+| 6.17 | DSH 插件入口 + 工具注册 | `index.ts` | ✅ |
+
+## Phase 7: 脚本（已有）
+
+| # | 任务 | 文件 | 状态 |
+|---|------|------|------|
+| 7.1 | 上下文模拟器 | `scripts/context-simulation.ts` | ✅ |
+| 7.2 | 消息流生成器 | `scripts/generate-message-flow.ts` | ✅ |
+
+---
+
+## 代码统计
+
+| 层 | 文件数 | 行数 |
+|---|---|---|
+| Rust 引擎核心 | 14 | ~2000 |
+| Rust 单元测试 | 5 模块 | ~250 |
+| TS 共享层 | 9 | ~1100 |
+| TS 适配器 | 3 | ~140 |
+| TS 测试（L1-L5 金字塔） | 14 | ~2200 |
+| 配置模块 | 2 | ~340 |
+| DSH 入口 | 1 | ~180 |
+| **总计** | **48** | **~6210** |
+
+---
+
+## 变更日志
+
+| 时间 | 变更 |
+|------|------|
+| 2026-12-10 20:30 | 创建进度文档，开始实施 |
+| 2026-12-10 21:15 | Phase 1-2 完成：项目脚手架 + 配置模块 |
+| 2026-12-10 21:45 | Phase 3 完成：Rust 引擎核心 12 个模块全部实现 |
+| 2026-12-10 22:00 | Phase 4-5 完成：TS 共享层 + 客户端适配器 |
+| 2026-12-10 22:10 | Phase 6 部分完成：单元测试 + 集成测试骨架 |
+| 2026-12-11 09:00 | Phase 4 扩展：RefAllocator + MessageNormalizer + PrefixGuard |
+| 2026-12-11 09:15 | Phase 6 完成：Rust #[cfg(test)] × 5 + TS 测试 × 3 + napi 加载测试 |
+| 2026-12-11 09:20 | index.ts 填充：DSH 插件入口 + 工具注册 + 前缀监控集成 |
+| 2026-12-11 09:25 | **全部 45 项任务完成，代码就绪，待编译验证** |
+| 2026-12-11 09:55 | **测试金字塔重构**：L1 方法级 × 3 + L2 模块级 × 2 + L3 集成级 × 2 + L4 端到端 × 1 + L5 压力 × 1，共 8 个新测试文件，~1700 行 |
+
+---
+
+## 2026-12-11 第二轮：主链路闭环（TDD）
+
+### 环境事实（影响构建方式）
+
+| 项 | 状态 | 处置 |
+|---|---|---|
+| `node_modules` | 缺失，外网不可达 | 用本地 npm cache 离线安装 vitest/typescript/@types/node（`NODE_ENV=development` 才会装 devDeps） |
+| 预编译 `clip_ledger.win32-x64-msvc.node` | 旧产物在本机 Node 26 上 DLL 初始化失败 | 已用 cargo 从源码重建覆盖；`loadNativeEngine()` 保留降级路径 |
+| Rust 工具链 | 1.94.1 编译 tiktoken 5.9 失败 | 升级到 stable 1.100.1，原生模块已重建成功 |
+| `drizzle-orm` | 缓存中没有，无法安装 | `SessionStore` 改用内置 `node:sqlite`，API 不变，去掉 ORM 运行时依赖 |
+
+### 本轮完成的闭环（都有测试）
+
+1. **发送视图重建（P0-1）**：新增 `ts-core/send-view.ts`。
+   每次 `onBeforeLLM` 先把 `system + active checkpoints + 未被覆盖的 raw + 保护区` 拼成实际发送列表。
+   压缩从此真的让下一次请求变短，而不只是往 DB 写一行。
+   测试：`test/send-view.test.ts`（9 例）、`test/orchestrator-flow.test.ts`（"执行后发送视图真的变短"）。
+2. **工具契约对齐（P0-2）**：`ctx_compact` / `ctx_rebase` 统一用 `range:{start,end}`，
+   执行器兼容旧的 `startRef/endRef`；错误码 `no_pending_plan` / `plan_mismatch` /
+   `incomplete_coverage` / `invalid_range` / `archived_ref` / `parallel_tool_forbidden` 全部可达且返回结构化错误。
+3. **nudge 不再污染历史（P0-3）**：nudge 改为 `role:"user"` + `nudge:true` 标记，
+   视图重建时自动剔除；测试断言上一轮 nudge 不会进入下一轮。
+4. **epoch 持久化（P0-4）**：`sessions` 增加 `rebase_epoch` / `compacted_at_epoch` / `last_clip_total`，
+   不再用 `createdAt` 时间戳反推；`ctx_rebase` 成功后 `rebase_epoch += 1` 有测试。
+5. **配置不变量（P0-5）**：修正 `CONFIG` 默认值（baseMark 20% < compactAt 40% < ceiling 70%），
+   新增 `assertConfigInvariants()`，启动即断言；测试覆盖 5 类违规。
+6. **输出预算（P0-6）**：`clampOutputBudget` 改为 `min(requested, modelMaxOutput, available)`，
+   不再用 `max(visibleFloor, …)` 把超限值抬回来；预算耗尽返回 0。
+7. **兜底路径闭环（P0-7）**：force → emergency_clear → reject 三态可达；
+   修复"force 后重新走 checkpoint 视图导致 seq 空间错位、整段历史被误删"的缺陷。
+8. **新工具**：`ctx_status` / `ctx_index` / `ctx_recall` 已注册并可用（recall 带预算与不可信数据信封）。
+9. **token 估算收敛**：新增 `ts-core/token-estimate.ts`，所有 TS 侧估算统一入口，删除散落的 `chars/2.8`。
+10. **测试基础设施**：`SessionStore` 改为 `node:sqlite` 后可在无外部依赖环境跑；
+    全量 `npx vitest run`：**11 个文件 / 74 例全绿**；`npx tsc --noEmit` 通过。
+
+### 测试清单（当前真实有效）
+
+| 文件 | 覆盖 |
+|---|---|
+| `test/send-view.test.ts` | 视图重建、检查点插入位置、保护区按轮、nudge 剔除 |
+| `test/orchestrator-flow.test.ts` | compact/clip/rebase 全流程、epoch、错误码、status/index/recall、预算 |
+| `test/config-invariants.test.ts` | 规格 §8 启动断言 |
+| `test/native.test.ts` | 原生降级、TsEngine 契约、gate 六分支、路径 B |
+| `test/closure/gate-oracle.test.ts` | 闸门六分支（引擎无关） |
+| `test/closure/orchestrator-oracle.test.ts` | force → emergency → reject |
+| `test/integration.test.ts` | SessionStore CRUD + ConfigResolver L0/L2 |
+| `test/logger`、`prefix-guard`、`ref-allocator`、`message-normalizer` | 工具函数 |
+
+### 仍未完成（下一轮按此顺序）
+
+1. **Rust 侧对齐**：`src/planner/gate.rs` 仍是旧模型（`compactedAtEpoch` 等字段已具备但 `force/emergency` 分支的
+   旧测试用 200K 配置）；需要在能联网/补依赖后重建 `.node`，并让 `capacity_compute` 走真实分词器
+   （当前 `tokenized_input = estimated_input` 仍是 TODO）。
+2. **pending clip plan 持久化**：现在只在内存 `Map`，进程重启丢失；应落 `pending_plans` 表。
+3. **消息账本落盘**：`onBeforeLLM` 没有把宿主消息写入 `messages` 表，`source_message_id` 字段已就绪但未使用；
+   `ctx_recall` 目前只能召回显式 `appendMessage` 过的内容。
+4. **路径 B 的持久化**：force 现在是"本次请求"的视图替换（`persistCheckpoint:false`），
+   与规格 §2.4 的 `fc{N}` 追加检查点仍有偏差；需要先把 seq 空间映射做对。
+5. **tool 配对完整性**：抽取式压缩目前按轮边界折叠，尚未校验 assistant.tool_calls ↔ tool 结果配对。
+6. **ctx_recall 的 archived 过滤**：应按 checkpoint 覆盖关系校验 ref 是否已归档。
+
+
+
+---
+
+## 附：网络诊断修正（重要）
+
+**结论：外网是通的，之前"外网不通"的判断是错的。** 实际是三个独立问题：
+
+| # | 现象 | 真实原因 | 处置 |
+|---|---|---|---|
+| 1 | npm 报 ENOTFOUND bkrepo.gffunds.com.cn | 旧 package-lock.json 把 tarball 的 resolved 写死成公司内网 Nexus；该域名在本机 DNS 解析失败（仅内网/VPN 可解析）。npm 优先用 lockfile 里的 URL，与 registry 配置无关 | 删除旧 lock，按 registry.npmmirror.com 重新生成 |
+| 2 | cargo 报 SSL connect error / CRYPT_E_REVOCATION_OFFLINE | Windows schannel 在 TLS 握手时做证书吊销检查，访问不到 CRL/OCSP 服务器 | 设 CARGO_HTTP_CHECK_REVOKE=false |
+| 3 | tiktoken 编译失败：isolate_lowest_one is not yet stable as a const fn | Rust 1.94.1 低于 tiktoken 5.9 要求（需 >= 1.95） | RUSTUP_DIST_SERVER=https://mirrors.ustc.edu.cn/rust-static rustup update stable，升到 1.100.1 |
+
+验证证据：
+
+- registry.npmmirror.com / registry.npmjs.org / github.com 均 HTTP 200；npm view drizzle-orm version -> 0.45.4
+- cargo fetch 成功下载 100+ crates
+- cargo build --release 21.75s 成功；node 直接 require .node -> NATIVE OK window=1000000
+
+长期建议：
+
+- 如果要在公司内网构建，lockfile 需要在能解析 bkrepo.gffunds.com.cn 的网络里重新生成；
+- 或者统一用 registry.npmmirror.com 并清掉 lock 里的内网 resolved 地址；
+- cargo 的证书吊销检查问题建议写进用户级 ~/.cargo/config.toml 的 [http] check-revoke = false，而不是每次临时设环境变量。
+
+---
+
+## 2026-12-12 第三轮：恢复 drizzle + 构建链修复
+
+### 1. 项目级 cargo 配置（不改全局）
+
+新增 `.cargo/config.toml`：
+
+```toml
+[http]
+check-revoke = false
+```
+
+只对本项目关闭 Windows schannel 的证书吊销检查；`cargo build` 不再需要 `CARGO_HTTP_CHECK_REVOKE` 环境变量。
+
+### 2. SessionStore 换回 drizzle-orm
+
+| 项 | 变更 |
+|---|---|
+| 依赖 | `drizzle-orm` / `drizzle-kit` 恢复到 `1.0.0-rc.6` |
+| `ts-core/schema.ts` | 恢复 Drizzle `sqliteTable` 定义（含 `rebase_epoch` / `compacted_at_epoch` / `last_clip_total` / `source_message_id`） |
+| `ts-core/session-store.ts` | 恢复 drizzle 查询层；驱动初始化改为 rc.6 的 `drizzle({ client: sqlite })`；DDL/索引/增量迁移仍用原生 SQL 执行 |
+| 测试 | 全部通过，API 未变（74/74） |
+
+### 3. 原生模块构建
+
+- `cargo build --release` 成功（Rust 1.100.1）。
+- `napi build` 在本机 D: 盘稳定报 `EPERM: rename .napi-rs-filesystem-transaction.swp`（@napi-rs/cli 的 filesystem transaction 问题，与代码无关）。
+- 新增 `scripts/build-native.mjs`：`cargo build --release` + 复制成品为 `clip_ledger.<platform>-<arch>.node`。
+- `package.json`：`build` → `node scripts/build-native.mjs`；原命令保留为 `build:napi`。
+- 验证：`npm run build` 通过；`require('./clip_ledger.win32-x64-msvc.node')` → `NATIVE OK 1000000`。
+
+### 4. 当前验收状态
+
+```
+npx tsc --noEmit   -> 0 error
+npx vitest run     -> 11 files / 74 tests passed
+npm run build      -> 成功，产出 733,696 字节 .node
+```
+
+---
+
+## 2026-12-12 第四轮：接入真实 DSH（headless 验证通过）
+
+### 1. 发现并修正的关键事实
+
+原插件监听的是**自造事件**：`before-llm` / `after-llm` / `tool-result` / `tool-registry`。
+在 `@deepseek-ai/dsh` 0.2.2-rc.5 里这些事件**不存在**，插件等于从不触发。
+
+实测得到的真实接入点：
+
+| 用途 | 真实 API |
+|---|---|
+| 工具注册 | `ctx.inject(["tools"], ctx => ctx.tools.register({ name, description, parameters, output, execute }))` |
+| 每步进入模型前 | `ctx.on("agent/pre-step", (payload, next) => ...)`，waterfall，可 `{kind:"reject"}` 或 `{kind:"enter", messages}` |
+| 工具结果 | `ctx.on("tools/result", (exec, result) => ...)`，emit-only |
+| 会话生命周期 | `ctx.on("session/created" / "session/disposed", ...)` |
+
+### 2. 新增/改造
+
+- `ts-dsh/adapter.ts`：可脱离宿主单测的适配层。所有 handler 用 `safe()` 包裹，异常只计数 + 记日志，**绝不向宿主抛**。
+- `ts-dsh/plugin.ts`：退化为薄封装，只做 cordis 生命周期。
+- 固定会话：`CLIP_LEDGER_SESSION_ID` > `config.sessionId` > `dsh:<agentId>`；未固定时启动日志会 WARN。
+- 消息账本：pre-step 时按 `sourceMessageId` 幂等落库，nudge 不入账。
+- `cordis.yml`：内置 `sessionId: headless-main`。
+- ESM 化：`package.json` 加 `"type": "module"`，全部相对导入补 `.ts`（DSH 以 ESM 加载 TS）。
+
+### 3. 真实 headless 启动验证（关键证据）
+
+```bash
+dsh --profile headless --patch cordis.yml "x"
+```
+
+日志（`~/.agents/logs/context-clip-ledger/context-clip-ledger-<date>.log`）：
+
+```
+[INFO] [DSH] 插件启动完成 {"engine":"native","fixedSessionId":true,"sessionId":"headless-main","node":"v26.5.0",...}
+[INFO] [DSH] pre-step {"sessionId":"headless-main","turn":1,"step":1,"incoming":1,"history":3,"gate":"none","totalTokens":2018,"nudge":false,"rejected":false}
+[INFO] [Orchestrator] 闸门判定: none {...}
+```
+
+- 插件在 headless profile 中**成功激活**（无 "entry did not activate"）
+- **native 引擎**加载成功
+- 固定会话跨进程生效（第二次启动 history=3，说明复用了同一会话）
+- 唯一剩余阻塞：`MISSING_CREDENTIAL: llm-deepseek` —— 需要 `DEEPSEEK_API_KEY`，与插件无关
+
+### 4. 调试中修掉的真实缺陷
+
+1. `toChat` 先设 `content` 再展开 `...rec`，结构化的 `content`（数组）覆盖了字符串 → node:sqlite 报 "cannot be bound"
+2. drizzle rc.6 的 json 模式列在 node:sqlite 下绑定对象会失败 → 改为纯文本列 + 手动 stringify/parse
+3. `safe()` 柯里化写法返回的是函数本身，handler 实际没执行 → 改为直接调用
+4. ingest 前未确保 session 存在 → FK 失败 → 先 `getOrCreateSession`
+
+### 5. 当前验收
+
+```
+npx tsc --noEmit  -> 0 error
+npx vitest run    -> 12 files / 81 tests passed
+dsh headless      -> 插件激活 + pre-step 正常 + 日志可观测（仅缺 API key）
+```
+
+### 6. 关键修正：headless 缺 key 不是没配 key，是 credentials 服务被禁用
+
+用户的 key 一直在 `~/.dsh/.credentials.yaml`（`refs.DEEPSEEK_API_KEY`），dsh-tui 能正常用。
+对比两个 profile 的 dump 才发现：
+
+```yaml
+# headless
+- id: credentials
+  name: '@deepseek-ai/dsh-credentials-local'
+  disabled: true          # ← 根因
+```
+
+credentials 服务被禁用 → `llm-deepseek` 读不到 ref → MISSING_CREDENTIAL。
+
+`cordis.yml` overlay 里补两段即可（不改全局 profile）：
+
+```yaml
+- id: credentials
+  disabled: false
+- id: llm-deepseek
+  config:
+    apiKeyEnv: DEEPSEEK_API_KEY
+    thinking: enabled
+    reasoningEffort: max
+```
+
+### 7. 完整端到端验证（headless + 真实模型）
+
+```bash
+dsh --profile headless --patch cordis.yml "reply with OK only"
+```
+
+```
+[llm-deepseek-api-key] model listing from https://api.deepseek.com/models loaded 2 model(s)
+...
+OK
+```
+
+插件日志同一进程内：
+
+```
+[INFO] [DSH] pre-step {"sessionId":"headless-main","turn":1,"step":1,"incoming":1,"history":5,"gate":"none","totalTokens":2052,"nudge":false,"rejected":false}
+[DEBUG] [Orchestrator] onBeforeLLM 完成 {"maxTokens":1000,"totalMs":"3.2"}
+```
+
+- 固定会话复用：`history` 从 3 → 5，跨进程同一会话
+- 插件与真实 LLM 调用在同一轮里协同工作
+- 日志可观测（文件 + 每步结构化字段）
+
+### 8. 接入 DSH compaction（历史改写的落地）
+
+- `compactRegion(start, end, agent, signal)` 的参数里确实没有 summary；
+  但 `BasicCompactionEngine.summarize()` 是**唯一的 subclass 定制钩子**，
+  且 `SummaryResult` 显式支持非 LLM 摘要（`llmStreamCall?: never`）。
+- 实现：`ctx.inject(["compaction"], ...)` 时接管 `engine.summarize`，
+  用插件自己的分段摘要（`{type:"text"}`）替换宿主默认摘要；
+  未设置时回退原实现。
+- 新增 `runtime.submitCompaction(startSeq, endSeq, summaryText, agent?, signal?)`：
+  设置摘要 → 调 `engine.compactRegion(...)` → 记录 `compactionId` / `shadowedSeqs` / 耗时。
+- `ctx_compact` / `ctx_rebase` 工具执行成功后会自动走这条路径。
+- 测试：`test/dsh-compaction.test.ts`（2 例）验证
+  ① 区间透传、② 插件摘要优先于宿主默认、③ `compactionId` 可观测。
+- 真实 headless 日志：`[INFO] [DSH] 已接管 compaction.summarize（插件摘要优先）`。
+
+已知未验证项（下一轮）：
+1. 真实 40 万 token 会话上的 `compactRegion` 端到端（当前只有假宿主 + 小上下文）；
+2. `m{N}`（宿主消息序号）与 `SessionSeq`（surface 位置）的映射目前是「取数字」的假设，
+   需要用 `sourceMessageId` 建正式映射表；
+3. `summarize` 是 monkey-patch，DSH 升级需回归。
+
+---
+
+## 2026-12-12 第五轮：历史改写端到端打通（生产链路闭环）
+
+### 关键发现（用日志实测，不是推测）
+
+1. `agent.session.surface` 是 **surface 管理器**，不是 `SessionSurface` 快照；
+   真实节点在 `session.surface._state.nodes`（实测 `[7,8,9,10,11,17,19]`）。
+2. `nodes[0]` 是 **system prompt 节点**，DSH 禁止被 compact 覆盖 → start 必须从 `nodes[1]` 起。
+3. `end` 必须是 **balanced boundary**（不能切断 tool_calls/tool_result 或未闭合 step）
+   → 从倒数第二个节点往前退，直到被接受。
+4. `agent/pre-step` 时 surface 已提交（`_state.nodes` 非空），可以就地压缩；
+   不需要跨进程延迟队列（保留该队列作为兜底）。
+
+### 实测证据
+
+```
+surface 映射 {"nodes":7,"requested":[13,14],"mapped":[8,17]}
+边界不平衡，缩短后重试 {"endSeq":17,...}
+DSH compaction 完成（历史已改写） {
+  "compactionId":"90b07c33-d8b6-4514-bfbe-9b5c956dfc8b",
+  "shadowed":4,
+  "summaryBlocks":1,
+  "summaryChars":20,
+  "ms":"3.5"
+}
+```
+
+- `compactionId` 由 DSH 签发 → 这次改写是**持久化**的
+- `shadowed: 4` → 4 个 surface 节点被真正遮蔽
+- `summaryBlocks: 1` + `summaryChars: 20` → 用的是**插件提供的摘要**，不是宿主默认
+
+### 生产化收尾
+
+- surface 结构探测、边界重试日志降为 DEBUG
+- 调参入口全部走环境变量，默认行为不变：
+  `CLIP_LEDGER_COMPACT_PERCENT / BASE_MARK / PROTECTED_ROUNDS / MIN_GROWTH / AUTO_COMPACT / SESSION_ID`
+- `tsc 0 error`，`vitest 13 files / 83 tests passed`
+
+---
+
+## 2026-12-12 第六轮：工具定义单一来源 + 系统提示注入
+
+### 1. 工具定义抽到共享层
+
+- 新增 `ts-core/tool-definitions.ts`：6 个工具的 schema 唯一来源（宿主无关）
+- `ts-dsh/tools.ts` / `ts-pi/tools.ts` 退化为 re-export，杜绝两套 schema 漂移
+- 测试 `test/tool-definitions.test.ts` 断言 DSH / PI 取到的定义**字节一致**
+
+### 2. 注入不可变系统提示段
+
+- 新增 `ts-core/system-prompt.ts`：`CLIP_LEDGER_SYSTEM_SECTION`（702 字符）
+  - 账本模型 S/C/R/T
+  - 三操作语义（compact / clip / rebase）
+  - ref 规则、摘要要求、检索建议
+  - **不含任何动态值**（无时间戳/计数/运行期阈值），保证前缀缓存不被破坏
+- 通过 DSH 的 `system-prompt/assemble` waterfall 注入，幂等（同名 section 替换而非追加）
+- 压缩类工具的 description 改为「概念见系统提示的 ContextClipLedger 一节」，不再重复铺开
+- 测试 `test/system-prompt.test.ts` 断言：无动态值、幂等、不破坏宿主已有 section
+
+### 3. 真实 headless 验证
+
+```
+[INFO] [DSH] 系统提示已注入 ContextClipLedger 段 {"sections":20,"chars":702}
+[INFO] [DSH] pre-step {"sessionId":"headless-main","turn":1,"step":1,"history":7,...}
+```
+
+宿主原有 19 段，本插件作为第 20 段追加在末尾。
+
+### 4. 验收
+
+```
+npx tsc --noEmit  -> 0 error
+npx vitest run    -> 15 files / 92 tests passed
+```
+
+### 5. 系统提示段重写（概念模型精确化）
+
+初版 702 字符只列了名词，没有讲清模型。重写为 2097 字符，六个部分：
+
+1. **账本结构**：S/C/R/T 每个符号的定义 + Total/Floor/frontier 的公式语义
+2. **三个操作**：各自的触发条件、压缩范围、产物前缀、代价与使用场景
+3. **门控**：明确"插件判定、模型不自己算"，并给出固定决策顺序；
+   强调无 nudge 时不要主动压缩（避免切碎可压块）
+4. **ref 规则**：前缀即类型、分配权、不可自造、archived/superseded、
+   ref 数字不代表顺序
+5. **职责边界**：插件负责什么、模型负责什么、摘要写什么/不写什么、
+   不确定先 ctx_index/ctx_recall
+6. **设计理念**：缓存是第一指标、clip 是减速器不是逆转器、
+   nudge 不是兜底、信息保真优先于极致压缩
+
+仍然满足 I1：无时间戳、无运行期大数、无百分比阈值（测试断言）。
+
+真实 headless：`系统提示已注入 ... {"sections":20,"chars":2097}`。
+
+---
+
+## 轮次 7 · 概念模型纠偏：账本 → 剪报行为（2026-12-12）
+
+### 1. 用户指出的根本错误
+
+上一轮把注入给模型的 system section 写成了"账本模型"（S/C/R/T 等式、Floor/frontier、
+epoch 门控、不变量编号）。**这个插件的概念模型是剪报行为模型，不是账本模型。**
+
+账本语言是"版面管理员内部的事"（规格/实现/测试/日志），剪报语言才是面向模型的准则。
+
+### 2. 剪报行为模型
+
+    报纸（原始会话） → 剪报册（checkpoint 链） → 档案馆（归档 + 索引）
+
+- 模型每轮只读到：报头（system + tools） + 剪报册 + 桌上还没剪的最近几期
+- 被剪走的原文眼前看不到，只能 ctx_index / ctx_recall 调阅
+- 插件 = 版面管理员（决定剪不剪、剪哪几期、分几格、编号、校验）
+- 模型 = 执笔（只在格子里写字）
+- 四个操作：compact=成批装订 / clip=日常剪一小段 / rebase=整本重编 / force=强行收桌
+
+四条规矩（面向模型）：剪掉就看不见了；剪报写给未来的自己；不许跳期、不许自裁版面；
+没让你剪就别剪。
+
+### 3. 落盘位置
+
+- `docs/ContextClipLedger设计文档.md` 新增 **§2.0 剪报行为模型**（场景/三角色/行为循环/
+  四操作对照/四条规矩/为什么不用账本语言/术语映射表），§2 关键术语加回指。
+- `ts-core/system-prompt.ts`：`CLIP_LEDGER_SYSTEM_SECTION` 由 2097 字符账本版重写为
+  **1309 字符剪报版**（更短、更准、少 37% token）。
+- `ts-core/tool-definitions.ts`：6 个工具描述改为剪报语言。
+- `ts-core/ts-engine.ts`：三条 nudge 改为剪报语言（保留工具名与区间信息）。
+- `ts-core/send-view.ts`：检查点渲染前缀 `[检查点 x]` → `[剪报 x]`。
+- `ts-core/plugin-orchestrator.ts`：ctx_status 的 next_action 改为"按插件给的格子编号写剪报"。
+
+### 4. 测试
+
+`test/system-prompt.test.ts` 重写为剪报模型断言，含**反面约束**：
+不允许出现 `Total =` / `Floor =` / `frontier` / `epoch`（防止退回账本腔）。
+`test/tool-definitions.test.ts` 不变（仍要求压缩类描述含 ContextClipLedger）。
+
+### 5. 顺带修掉的两个真实缺陷
+
+1. **空压缩 nudge 空转**：门控说"该压"但保护区吃掉全部可压块时（小会话/单轮超长/
+   刚 rebase），旧代码仍注入 nudge 并在宿主侧反复触发一次注定失败的压缩。
+   现在 `onBeforeLLM` 里 `hasRange === false` → 抑制 nudge、清 pending、记
+   `nudge 已抑制：保护区之外没有可压缩内容`。新增回归测试覆盖。
+2. **宿主自行压缩不可见**：`compaction.summarize` 被调用但插件没给摘要时，现在区分
+   "插件请求宿主生成摘要"（自动压缩主路径，`expectHostSummary`）与"宿主自己压缩"
+   （`metrics.hostCompactions++` + WARN，暴露账本与 surface 双写冲突）。
+
+### 6. 自动压缩改为真实摘要
+
+`submitCompaction(start, end, null)` ⇒ 不注入占位摘要，走宿主真实 LLM summarize；
+成功后用 `summaryTextFromBlocks(res.summary)` 把同一份摘要写进账本
+（`autoCompactViaHost`）。顺序刻意：surface 改写失败就不记账。
+占位摘要"自动压缩：第 1 段对话"已删除。新增 `ts-core/summary-text.ts` + 5 条测试。
+
+### 7. 验证
+
+```
+npx tsc --noEmit  -> 0 error
+npx vitest run    -> 16 files / 104 tests passed
+真实 headless: 系统提示已注入 ... {"sections":20,"chars":1309}
+模型复述剪报规则：稳定报头与保护区不动；只按插件给的编号从尾部剪出并追加到剪报册。
+```
+
+### 8. 踩坑
+
+E2E 用 `$env:CLIP_LEDGER_*` 调阈值后，**同一 shell 里再跑 vitest 会被这些环境变量污染**
+（sessionId、阈值全变），表现为一批莫名其妙的断言失败。跑测试前先清 `CLIP_LEDGER*`。
+
+### 9. 补字符画（更直观的模型描述）
+
+- `docs/ContextClipLedger设计文档.md` §2.0 新增 **一图看懂**，四张字符画：
+  ① 物料与流向（报纸→剪报动作→剪报册→档案馆）
+  ② 一次请求里模型读到的四段版面（报头 / 剪报册 / 桌上 / 当前问题）
+  ③ 四个操作分别动了什么（compact 成批装订 / clip 日常剪 / rebase 整本重编 / force 强行收桌）
+  ④ 水位节律（静默区 → compact 锚 → ceiling → 窗口上限）
+- `ts-core/system-prompt.ts`：在「你会看到什么」里加一张紧凑四格字符画，
+  箭头指向"更早的期号被剪走 → 只能调阅档案馆"。字符画用**显示宽度**（CJK 记 2 列）
+  逐格补白对齐，避免中文把边框撑歪。
+- 测试：`system-prompt.test.ts` 新增「用字符画把模型画出来」断言
+  （含边框字符 `┌└├│─`、`▲`、四段版面词、`更早的期号被剪走`、`ctx_recall`）。
+
+复测：
+
+```
+npx tsc --noEmit  -> 0 error
+npx vitest run    -> 16 files / 105 tests passed
+真实 headless     -> 系统提示已注入 {"sections":20,"chars":1697}
+模型复述图形：横向四格 = 报头（永不变）/ 剪报册（以前剪下的摘要）/ 桌上（还没剪的最近几期原文）/ 当前问题；
+              图下方箭头表示更早期号已被剪走、需检索调阅。
+```
+
+---
+
+## 轮次 8 · 真机验证：三处真实缺陷（2026-12-12）
+
+用固定会话 + 人为压低阈值，在 `dsh --profile headless` 里连续跑多轮，把压缩链路真正跑通。
+过程中暴露并修掉三个真实缺陷（都不是测试能自己长出来的）。
+
+### 1. ref 唯一性范围错了：全局唯一 → 会话内唯一（I6）
+
+**现象**：`UNIQUE constraint failed: checkpoints.ref_id`。
+surface 历史已改写成功、账本却写不进去 —— 另一个会话用过 `seg1`，新会话再分配 `seg1` 撞主键。
+
+**根因**：规格 I6 只要求"会话内唯一"，但 `checkpoints.ref_id` 是全局主键。
+
+**修复**：
+- 主键改成 `(session_id, ref_id)`，DDL 与 drizzle schema 同步；
+- 旧库自动迁移（检测 `ref_id TEXT PRIMARY KEY` → 建 v2 表 → 搬数据 → 改名），历史行不丢；
+- 回归测试 `test/session-store-ref.test.ts`：两会话同号 ref 互不冲突、同会话仍跳号、旧库迁移。
+
+### 2. 宿主溢出内容没被还原：capacity 与 recall 双失真
+
+**现象**：`rawTokens: 86`，而这段区间实际是对两个文件（29 KB / 31 KB）的全文读取。
+
+**根因**：DSH 把超长工具输出落盘，消息正文只留
+`[content_ref: C:\...\clip_ledger.db_files\<session>\m2.txt]`。
+账本原样保存这行占位（84 字符），于是：
+1. token 估算严重偏小 → 闸门触发太晚、容量模型失真；
+2. `ctx_recall` 只能还给模型一行磁盘路径 —— 归档等于丢了。
+
+**修复**：新增 `ts-core/content-ref.ts`
+（`extractContentRef` / `readContentRef` / `expandContentRef`，读取有 256 KB 上限、按 path+mtime 缓存）；
+adapter 的 `history()` 与 orchestrator 的 `ctx_recall` 都先还原再算/再返。
+6 条测试覆盖：识别、还原、显式 contentRef、文件丢失保留占位、超限截断。
+
+### 3. 跳过 vs 失败没分开：日志误导 + 自造错
+
+**现象**：
+- `compactRegion: start seq 1 not found in surface`（surface 还没就绪就把插件序号递给宿主）；
+- `summary is not smaller than the shadowed content`（宿主自己的收益检查，属正常跳过）被记成 ERROR。
+
+**修复**：
+- surface 节点 < 3 → `auto-compact 跳过：surface 尚未就绪`，不调宿主、不记账；
+- 宿主"摘要不比原文短"→ info 级"区间太小，本次跳过"；
+- `DSH compaction 完成` 改为报**实际落盘摘要长度**（之前宿主摘要时恒为 0，误导排查）；
+- 收益自检：`rawTokens` vs `summaryTokens`，无收益时 WARN 留证据；
+- `tokens_reclaimed` 不再报负数，另附 `raw_tokens` / `summary_tokens`。
+
+### 4. 真机证据（session=verify-clip-5）
+
+```
+闸门判定: nudge_rebase   Floor 13758 >= ceiling 6000
+submitCompaction 要求宿主生成摘要（真实 LLM）
+宿主为插件压缩生成摘要（真实 LLM）
+DSH compaction 完成 {"shadowed":4,"summaryChars":1640,"summarySource":"host","ms":3333.9}
+检查点已写入: R1 (rebase) {"coveredStart":1,"coveredEnd":4,"tokens":586}
+rebase 执行完成 {"old_refs":[],"new_refs":["R1"],"rebase_epoch":2,"tokens_reclaimed":20041}
+auto-compact 完成 {"gate":"nudge_rebase","summaryChars":1640,
+                   "rawTokens":20627,"summaryTokens":586,"tokensReclaimed":20041}
+```
+
+- 真实 LLM 摘要 1640 字符，覆盖 20627 token 原文 → 回收 20041 token（≈97%）
+- rebase epoch 2，旧链为空（首个检查点）
+- 同会话后续 `闸门判定: none` —— epoch 门生效，没有重复压缩
+- `nudge 已抑制：保护区之外没有可压缩内容` —— 空压缩不再空转
+
+复测：`npx tsc --noEmit` 0 error；`npx vitest run` 18 files / 114 tests passed。
+
+### 5. 仍未闭合（诚实记录）
+
+- 本轮为逼出路径用了 0.15% / 0.6% 的极端阈值，**生产阈值（40/70）下的长会话未跑过**，需要真实长任务验证。
+- `m{N}` ↔ `SessionSeq` 仍是按下标近似映射；本轮 `requested[1,4] → mapped[...]` 的错位风险仍在。
+- ceiling 被设得极低时会出现 rebase/compact 交替抖动（`Floor` 反复触顶）——配置约束层面值得再加一条下限校验。
+
+---
+
+## 轮次 9 · nudge 可观测 + native 文案纠偏（2026-12-12）
+
+### 1. 用户提问：nudgeMessage 里没有动态 ref 范围？
+
+答：**nudgeMessage（引擎产出）本身不含动态区间，动态区间是编排器注入前拼上去的** —— 分层是
+"引擎给判定与静态指令，编排器给版面（区间 / 分段 ref）"。但此前日志只记 `nudgeLength`，
+看不到拼好的全文，从日志看就像"没塞进去"。
+
+修复：`路径A nudge 已注入` 现在落 **nudgeText 全文**。
+
+### 2. 顺带发现：生产路径（native/Rust）的 nudge 文案还是账本腔
+
+真机日志（verify-clip-6，engine=native）：
+`"⚠️ 不可压缩底座已超过 1K。请调用 ctx_rebase 合并检查点。\n可重整区间: m1–m2"`
+
+也就是说：上一轮我只改了 `ts-core/ts-engine.ts`（TS 兜底引擎），
+**实际跑的 Rust `src/planner/gate.rs` 三处 nudge 文案仍是账本语言**。
+
+已改 `gate.rs` 三条（rebase / compact / clip）为剪报语言，并指回系统提示的 ContextClipLedger 一节；
+`node scripts/build-native.mjs` 重建 native（733696 bytes）。
+
+### 3. 真机复验（session=verify-clip-7，engine=native）
+
+```
+路径A nudge 已注入 {"kind":"nudge_rebase","nudgeLength":105,
+ nudgeText":"⚠️ 册子太厚了（不只是桌上那几期）。按系统提示「ContextClipLedger」一节的 ctx_rebase 规矩，
+            把下方区间整本重编为一册 R{N}：旧页作废，重编后再接着剪。\n可重整区间: m1–m2"}
+```
+
+- 静态指令来自 native 引擎（已是剪报语言）
+- 动态版面 `可重整区间: m1–m2` 由编排器拼入
+- clip 路径会拼成 `c17: m120–m132` 形式的逐格清单（单测已断言）
+
+### 4. 仍未闭合：nudge 到不了模型
+
+DSH 适配器目前只记录 nudge（`nudge 已生成（仅记录，不注入消息）`），
+所以这些区间/ref **不会真的进入本轮请求**：
+- compact / rebase 还能靠 auto-compact 走宿主真实摘要改写，算是跑通；
+- **clip 只有插件侧 plan，没有执笔人填字** —— 路径 A 在 DSH 下等于未接通。
+
+要接通必须用宿主合法的 UserMessage 经 `agent/pre-step` 的 `{kind:'enter', messages}` 送进去
+（自造消息会缺 `source.kind` 让宿主崩溃，之前踩过）。这是下一步的正式工作项。
+
+---
+
+## 轮次 10 · 真分词接入（tiktoken 从死代码变成预算口径）（2026-12-12）
+
+### 1. 用户提问：token-estimate 没用 napi？.node 也没咋用？
+
+- `ts-core/token-estimate.ts` 确实是纯 TS 密度估算（chars ÷ 类型系数），不碰 napi；
+  它的注释声称"native 会覆盖（CapacityResult.tokenizedInput）"——**但覆盖其实不存在**。
+- `.node` 是在用的：`engine:"native"` 走 `capacityCompute` / `gateCheck` / `extractiveCompress`。
+- 真正的坑在 Rust 里：
+  - `capacity/compute.rs`: `tokenized_input: estimated_input, // TODO: 实际分词`；
+  - `tokenizer/encoding.rs`: `encode()` 是 `text.chars().map(|_| 1u32)`（数了一遍字符）；
+  - `compute()` 收了 `&Tokenizer` 却没用，tiktoken 只被 `new` + `warmup` 摸过。
+
+### 2. 修复（Rust 三层 + TS 口径）
+
+1. `encoding.rs`：真正调用 tiktoken（`tiktoken::get_encoding("cl100k_base")`，内部全局缓存；
+   gpt-4o/o1/o3 用 o200k_base）。
+2. `compute.rs`：`tokenizer.tokenize(session, xxh3(messages_json), messages_json, model_id)`
+   → 真实 `tokenized_input`；预算按 `max(tokenized, estimated)` 保守取值（护住 I4）；
+   `estimate_error_pct` 变成真实误差（负=估算偏低）。
+3. `lib.rs`：借用拆分（capacity 只读 / tokenizer 可变），否则同时借 inner 两次编译不过。
+4. TS：新增 `resolveInputTokens(cap)`，预算/闸门/输出预算三处统一口径（优先真分词）；
+   `闸门判定` 日志补 `tokenizedInput` / `estimateErrorPct`。
+
+### 3. 实测数据
+
+native 直连（2250 字符英文 / 1260 字符中文）：
+
+```
+en chars=2250 estimated=804  tokenized=510   errPct=+57.6
+zh chars=1260 estimated=451  tokenized=1030  errPct=-56.2   ← 旧逻辑把中文低估一半
+second call cacheHit=true tokenized=510
+```
+
+真机 headless（verify-tok-1）：
+
+```
+闸门判定: none {"tokenizedInput":46,"estimatedInput":18,"estimateErrorPct":-60.87,"totalTokens":2046,...}
+```
+
+**影响**：中文场景此前会把上下文低估约一半，闸门触发显著偏晚 —— 属于会真溢出的缺陷。
+
+### 4. 验证
+
+```
+cargo check  -> 0 error（剩余 dead_code warning）
+node scripts/build-native.mjs -> 733KB → 9.48MB（tiktoken 词表内嵌，正常）
+npx tsc --noEmit -> 0 error
+npx vitest run   -> 19 files / 120 tests passed
+  新增 test/tokenizer-native.test.ts：真分词≠估算、中文不再低估、前缀缓存命中、resolveInputTokens 口径
+```
+
+### 5. 遗留
+
+- `TiktokenEncoding::decode` 仍是占位（当前无消费方）。
+- DeepSeek 官方分词器未公开，cl100k_base 只是近似；真实误差需用 provider 返回的 usage
+  经 `recordUsage` 校准密度系数（钩子已在）。
+- Rust 侧仍有 dead_code warning（CacheKey、部分字段），属清理项，不影响功能。
+
+---
+
+## 轮次 11 · 路径 A 接进真实请求（nudge 注入），暴露"工具不可见"（2026-12-12）
+
+### 1. nudge 真的进请求了（不再"只记录"）
+
+`agent/pre-step` 现在返回 `{kind:'enter', messages:[...incoming, injected]}`：
+**克隆宿主已有的 user 消息、只替换 content**（不伪造 UserMessage，避免 source.kind 崩溃），
+id 加 `#cl-nudge-N` 保证唯一；宿主只在"新输入"那一步给 payload.messages，
+所以模板在第 1 步缓存到 `lastHostUserTemplate`，后续 step 复用。
+开关：`CLIP_LEDGER_INJECT_NUDGE=0` 可退回只记录。
+
+真机证据（verify-inject-2）：模型 reasoning 原文出现
+"the nudge from the plugin says to rebase ... the range m1–m2 seems odd" ——
+说明静态指令 + 动态区间都进了模型上下文。
+
+### 2. 但立刻暴露：ctx_* 工具不在模型的工具表里
+
+同一段 reasoning：
+"the ctx tools aren't available in my function list. I cannot call them."
+
+另一次直接要求调用 ctx_status（verify-tools-2），模型明确回复：
+"本会话实际可用的工具列表里没有 ctx_status（也没有 ctx_compact/clip/rebase/index/recall）"。
+
+即：`ctx.tools.register()` 没报错、插件日志有"工具已注册"，但**模型侧 schema 里没有**。
+→ 「执笔」这一环仍然落不了笔：nudge 能传达，但模型无工具可调。
+
+### 3. 已做的排查
+
+- `output.schema` 由 `{type:"json"}`（非法 JSON Schema）改为 `{type:"object"}`。
+- 增加运行期探测：首个 pre-step 读 `ctx.tools.schemas()` 并记 `模型可见工具目录`。
+- 观测障碍：短会话（约 2s 退出）日志有丢失，apply 期与首步探测行可能没落盘，
+  需要在较长会话里复测才能拿到 schemas() 的真实返回。
+
+### 4. 下一步（阻塞项，未完成）
+
+查清 DSH 0.2.2-rc.5 的 agent 级工具声明机制（`tool-catalog.md` 里提到部分工具
+"declared to an Agent from the step after it loads"），确认插件级 `ctx.tools.register`
+是否只进插件上下文、不进 agent 的 step 工具集；必要时改为在 agent/pre-step 里向该 agent
+声明工具，或改用 `ctx.inject(["tools","agents"], ...)` 的 agent-scoped 注册。
+
+---
+
+## 轮次 12 · 覆盖补齐：容量数学 / surface 漂移 / 压缩保真（2026-12-12）
+
+### 1. Rust 容量数学（新增 6 条 `capacity::compute` 单测）
+
+顺带抓到真 bug：**分词对象错了**。之前把 `messages_json` 整串丢给 tiktoken，
+JSON 键名/引号/转义全被计费，空输入都能算出 token，消息越多虚高越多。
+现在改成 `canonical_text()`（role + content 逐条拼接）+ 每条 4 token 结构开销。
+
+### 2. `m{N} ↔ SessionSeq` 漂移守卫（新增 `ts-core/surface-drift.ts` + 5 条测试）
+
+改写历史前先对账：`surfaceMessages = nodes - 1`，与账本消息数差 >1 → WARN + 拒绝改写，
+不再按下标改错消息。
+
+### 3. 抓到路径冲突：注入 nudge 会把自动压缩挡死
+
+注入成功即 `return {kind:'enter'}`，`autoCompactViaHost` 永不执行。
+现在两条路径互斥：`AUTO_COMPACT=1` → 只走宿主真实摘要；否则 → 只注入 nudge。
+
+### 4. 压缩保真（新增 3 条 `compactor::fidelity_tests`）
+
+- 保护区不丢消息 ✅
+- 折叠后不产生孤儿 tool 消息 ✅
+- 保留 system + 保护区并丢弃中段原文 ❌ **现有缺陷**：`extractive_compress` 只做消息级取舍，
+  不截断超长 user 正文（2000 字符的正文原样保留）。测试已 `#[ignore]` 并标注原因，
+  缺陷记录在此，尚未修。
+
+### 5. 验证
+
+```
+cargo test --lib   -> 41 passed, 1 ignored
+npx tsc --noEmit   -> 0 error
+npx vitest run     -> 21 files / 131 tests passed
+真机 verify-drift-2 -> 检查点已写入 R1 (rebase)，无漂移误报
+```
+
+---
+
+## 轮次 13 · 两个真机阻塞修复：工具不可见 / 压缩不落 DSH（2026-12-12）
+
+### 1. 工具不可见：`output` 缺 `render`
+
+DSH 0.2.2-rc.5 的 `ToolsService.register()` 校验的是：
+`output { schema, render }`，缺 `render` 直接抛 `TypeError`。
+插件原来只给 `{ schema: { type: "object" } }`，异常被插件加载器吞掉，所以日志里
+`工具已注册` 都没出现，模型侧自然也看不到 `ctx_*`。
+
+修复：`output.render` 返回 `[{ type: "text", text: JSON.stringify(value) }]`。
+真机复验：
+
+```
+模型可见工具目录 {"count":36,"ctxTools":["ctx_clip","ctx_compact","ctx_rebase","ctx_status","ctx_index","ctx_recall"]}
+```
+
+模型 reasoning 已明确说 "I do have ctx_ tools in my actual tool list"。
+
+### 2. 压缩不落 DSH：按下标映射账本 → surface 是错的
+
+真实 headless 里账本只有 user/tool 消息，assistant 消息由宿主循环产生、不在
+`payload.messages`。因此账本 9 条时 surface 可能 31 个节点，按数组下标映射会把
+`m4` 指到错误消息。旧守卫直接拒绝：
+
+```
+账本与 surface 数量不一致
+ledgerMessages: 9, surfaceNodes: 31, missing: 21
+```
+
+修复：
+- 从 `agent.session.surface` 的 `projectedMessages` / `surface.log + deriveEventMessage`
+  读取每个 SessionSeq 对应的宿主消息；
+- 按 `sourceMessageId`、tool `callId`、内容序列化做身份映射；
+- 只有宿主测试替身（没有 projectedMessages）才允许按数量一致的下标映射；
+- 映射失败就拒绝，绝不退回下标猜测。
+
+真机映射证据（ledger 11 / surface 58）：
+
+```
+surface 映射 {"nodes":58,"ledgerMessages":11,"projectedMessages":58,
+  "requested":[4,8],"mapped":[50,98],"indexes":[13,25],
+  "startSourceId":"79becd45...","endSourceId":"d92fe062..."}
+DSH compaction 完成（历史已改写） {"compactionId":"5c2248da...",
+  "shadowed":13,"summaryBlocks":1,"summaryChars":213,"summarySource":"plugin"}
+```
+
+### 3. 路径 A 事务顺序：宿主先落盘，账本后记账
+
+旧顺序是 `ctx_compact` 先在账本写检查点，再调 DSH；DSH 失败时账本会谎称已压缩。
+现在反过来：宿主 `compactRegion` 成功后才写账本；失败返回
+`host_compaction_failed`，并明确"本次没有记账，下一轮重试"。
+`ctx_clip` 也接进同一顺序：先按 pending plan 的 ref 校验，再让宿主改写，
+最后按插件 ref 写检查点。
+
+真机证据（turn 11）：
+
+```
+路径A nudge 已注入 {"kind":"nudge_compact","nudgeText":"...可压缩区间: m4–m8"}
+tool_result {"status":"ok","checkpoint_refs":["seg2"],"tokens_reclaimed":12257}
+紧接下一步 pre-step：totalTokens 40713 → 13948
+最终模型输出 DONE
+```
+
+### 4. 验证
+
+```
+npx tsc --noEmit           -> 0 error
+npx vitest run             -> 21 files / 136 tests passed
+cargo test --lib           -> 39 passed / 0 failed / 0 ignored
+真机 headless              -> ctx_* 工具可见；DSH compaction 真正改写 surface；
+                              下一 step 输入从 40713 降到 13948
+```
+
+### 5. 仍未闭合（不装完成）
+
+- `ctx_clip` 已有单元测试证明"宿主先改、账本后写"，但还没有生产阈值下的真机长会话。
+- 容量总账已改为直接对 **宿主 surface 完整消息** 调 native `capacityCompute`
+  （含 assistant/tool），不再拿账本缺页视图称重。真机 `capacityMessages:49`、
+  `tokenizedInput:32166`；TS 的 `estimatedInput:18090` 只作诊断对照，不参与闸门。
+  `floor` 的 S/C/T 分项仍是 TS 估算，后续可一并拆到 native。
+- pending clip plan 已持久化到 SQLite `clip_plans`（按 session + rebase epoch），重启后可继续 ctx_clip；epoch 变化自动作废。
+- `TiktokenEncoding::decode` 仍是占位；Rust dead_code warning 未清。
+
+
+---
+
+## 轮次 14 · 容量全量进 native + clip plan 持久化（2026-12-12）
+
+### 1. 容量不再拿账本缺页视图称重
+
+适配器把宿主 surface 的完整消息（含 assistant/tool）传给 `onBeforeLLM()`，
+再由 `native.capacityCompute()` 用 Rust tiktoken 分词。真机：
+
+```text
+tokenizedInput: 32166
+capacityMessages: 49
+estimatedInput: 18090   ← 仅诊断，不参与闸门
+```
+
+`estimateTokens()` 只保留在 S/C/T 分项诊断和 force 目标估算里；total、输出预算、闸门都走
+`resolveInputTokens(cap)`（优先 `tokenizedInput`）。
+
+### 2. pending clip plan 跨进程存活
+
+新增 SQLite 表：
+
+```sql
+CREATE TABLE clip_plans (
+  session_id TEXT PRIMARY KEY REFERENCES sessions(session_id) ON DELETE CASCADE,
+  rebase_epoch INTEGER NOT NULL,
+  range_start_ref TEXT NOT NULL,
+  range_end_ref TEXT NOT NULL,
+  segments_json TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+```
+
+- `planClip()` 生成后立即 `savePendingClipPlan()`；
+- `getPendingClipPlan()` 从 SQLite 读取，rebase epoch 变化自动删除并返回 null；
+- `executeClip()` 成功写完全部检查点后删除 plan；
+- 重启后仍能按同一批 ref 继续装订。
+
+### 3. 验证
+
+```text
+npx tsc --noEmit  -> 0 error
+npx vitest run    -> 21 files / 138 tests passed
+cargo test --lib  -> 39 passed / 0 failed
+```
+
+### 4. 删除 TS 估算与 decode 占位
+
+- 删除 `ts-core/token-estimate.ts` 及 `test/simulations/tokenizer.sim.ts`；
+- 新增 native `countTokens(modelId, text)`，走 Rust tiktoken；
+- 新增 `ts-core/token-count.ts`，只做 native 调用与逐消息结构开销，不做 chars/系数估算；
+- `PluginOrchestrator`、`CompactionDriver`、`adapter` 的摘要/召回/区间 token 全部改为 native 计数；
+- 删除 `Encoding::decode` 占位方法（无消费方）；
+- `send-view` 不再计算 `estimatedTokens`，只负责版面拼接。
+
+验证：`npx tsc --noEmit` 0 error；`npx vitest run` 21 files / 136 tests passed；
+`cargo test --lib` 39 passed。

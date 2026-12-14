@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "skillName": "dbx",
+  "skillVersion": "1.1.0",
+  "files": {
+    "SKILL.md": "dfd257677d22a4d924cd31a43e938e3c3e600ad19f8e07c7e9374628c5081dd6",
+    "references/commands.md": "59439fc399648ea8ab29c00d87d84edcee79668ddd12baea9295e6a9a6ae7c6b",
+    "references/safety.md": "80cd5a25fe970dafaa1ca2c87a26e12c4e6d54ba7f89422d4883e711ace30551",
+    "references/workflows.md": "295afe6d5dbf4ba4c73bfed5263f1572b28e3364273ad7a5944246fbb029b0e8"
+  }
+}

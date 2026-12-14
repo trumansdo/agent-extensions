@@ -1,0 +1,28 @@
+# context-clip-ledger · 开发期 overlay（--patch 临时加载，免安装）
+#
+# 用法（在插件目录内运行）：
+#   cd <本插件目录>
+#   dsh --profile headless --patch cordis.yml "你的任务"
+#
+# headless 复测必须固定 sessionId，否则每次进程都会开新会话。
+# 也可用环境变量覆盖：CLIP_LEDGER_SESSION_ID=headless-main
+
+# 【关键】headless profile 把 credentials 服务 disabled 了，
+# 导致 llm-deepseek 读不到 ~/.dsh/.credentials.yaml 里的 DEEPSEEK_API_KEY。
+# tui 能用是因为它没禁 credentials。这里在 overlay 里重新启用。
+- id: credentials
+  disabled: false
+
+# 对齐 tui 的 llm-deepseek 配置（指定从哪个 ref 读 key）
+- id: llm-deepseek
+  config:
+    apiKeyEnv: DEEPSEEK_API_KEY
+    thinking: enabled
+    reasoningEffort: max
+
+- insert:
+    - id: context-clip-ledger
+      name: './index.ts'
+      config:
+        sessionId: headless-main
+        modelId: deepseek-chat
