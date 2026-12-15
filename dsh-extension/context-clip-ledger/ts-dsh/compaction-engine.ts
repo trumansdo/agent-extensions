@@ -468,7 +468,12 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
     const route = await this.resolveRoute(session, agentOptions, modelSelection, signal);
     const state = readClipLedgerState(session);
     const read = await readSurfaceSnapshot(session, this.ctx.tokenMeter, state, route);
-    const policy = resolveGatePolicy(route.contextWindow ?? 0);
+    const policy = {
+      ...resolveGatePolicy(route.contextWindow ?? 0),
+      // config.minGrowthTokens / CLIP_LEDGER_MIN_GROWTH 已由 resolveEngineOptions 归一；
+      // 闸门必须使用同一份值，否则配置与启动日志、实际行为不一致。
+      minGrowth: this.options.minGrowth,
+    };
     const rawRange = selectRawRange(read.snapshot, {
       protectedRounds: this.options.protectedRounds,
       baseMarkTokens: policy.baseMark,
@@ -1632,6 +1637,7 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
     };
   }
 }
+
 
 
 

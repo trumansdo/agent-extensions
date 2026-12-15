@@ -59,7 +59,7 @@ function gate(native: ClipLedgerEngine, cap: Cap): string {
   return JSON.parse(native.gateCheck(JSON.stringify(cap), "[]")).action;
 }
 
-describe("gate oracle (simulation contract)", () => {
+describe("native gateCheck 端口契约（宿主无关；DSH 生产闸门见 gate.test.ts）", () => {
   const native = testEngine();
 
   it("Total > compactAt & 本 epoch 未 compact → nudge_compact", () => {
@@ -165,5 +165,6 @@ describe("gate oracle (simulation contract)", () => {
     ).toBe("none");
   });
 });
+
 
 

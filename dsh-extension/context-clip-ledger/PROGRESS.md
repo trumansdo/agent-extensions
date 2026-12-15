@@ -1111,3 +1111,21 @@ node scripts/build-native.mjs -> clip_ledger.win32-x64-msvc.node (9,530,880 byte
 - `package.json` 的 `engines.dsh` 与 DSH peer 范围放宽为 `>=0.3.0-rc.1 <0.4.0`，覆盖 Desktop 内置 rc.2；`semver` 校验 rc.1/rc.2 均通过，0.4.0 拒绝。
 - 验证：`tsc` 0 error；Vitest 14 files / 81 tests；Rust 37 passed；native 重建成功；`dsh --dump-config` 确认 `tool-result-pruner disabled: true`。
 
+
+### 9. 测试真实性审计（2026-12-15）
+
+- **不是全假测试**：dsh-harness 的 SessionStore / TokenMeter / ToolsService / sessionData 都是真实 DSH 实现；只有 llm.resolveModelInfo 与最小 Agent 字段是边界替身。
+- **确实有绿了但没测 DSH 热路径的部分**：capacityCompute / gateCheck / extractiveCompress 是宿主无关端口，DSH 不调用；测试已改名并注明，另给生产实际使用的 native.countTokens 补了中文 tiktoken 断言。
+- **发现并修复一个真实配置缺陷**：ClipLedgerConfig.minGrowthTokens 已解析并写日志，但 readView 的 resolveGatePolicy 仍固定用 CONFIG 的 30000；已对齐 this.options.minGrowth，并用真实 pre-step waterfall 测试锁住。
+- **补掉过弱/合成覆盖**：
+  - test/dsh-pruner-archive.test.ts（2 例）：真实 DSH Session 复刻 tool-result-pruner 的 compaction/prune + tool/result replace，验证 validateSessionLog、剪报后 ctx_index/ctx_recall 穿过替换链拿回原工具输出；并验证 legacy compaction-basic 英文页被识别且可召回原文。
+  - test/model-surface-language.test.ts（3 例）：6 工具 render/错误、工具定义、剪报页框定不含账本/协议词。
+  - test/dsh-nudges.test.ts（2 例）：真实 waterfall + tokenMeter 覆盖 nudge_clip / nudge_rebase 文案与 floor/growth 判定。
+  - dsh-engine.test.ts 增补：自动收桌后 ctx_recall 原文可召回；ctx_compact 少覆盖半段被真实工具路径拒绝；compact nudge 语言断言。
+- **仍然保留的诚实边界**：
+  - 没有自动化真实 LLM 闭环（nudge → 模型实际调 ctx_compact → 落页）；真机当前只验证到插件启动、工具进入 request/header、nudge 生成。
+  - 没有磁盘 JSONL SessionStore 重开/跨进程恢复自动测试（harness 的 MemorySessionDataService.open 直接 throw）；目前靠 validateSessionLog 与纯 fold 测试。
+  - spill-policy 仍属宿主层，档案馆不读 spill 文件；旧 extractiveCompress 端口仍输出 ctx_fold（DSH 不调用）。
+  - 当前 Desktop 进程加载了仓库 .node，原地重建 native 会 EBUSY；需关闭 DSH 后重建，所以本次未改 Rust 文案以保持源码/二进制一致。
+
+- 验证：tsc 0 error；Vitest **17 files / 89 tests**；Rust 37 passed。

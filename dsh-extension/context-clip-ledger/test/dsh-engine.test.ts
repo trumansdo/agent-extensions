@@ -128,6 +128,16 @@ describe("ClipLedgerCompactionEngine 六契约（真实 DSH Session/TokenMeter/s
       nodeSeq: result.summarySeq + 1,
       rebaseEpoch: null,
     });
+    // 自动收桌（extractive 摘要）后档案馆仍能调回被剪走的原文
+    const recall = await harness.engine.executeTool(
+      "ctx_recall",
+      { refs: [state.checkpoints[0]!.ref], max_tokens: 5000 },
+      agentOf(harness, session),
+      new AbortController().signal,
+    );
+    expect(recall.status).toBe("ok");
+    const recalled = recall.recalled as Array<{ content: string }>;
+    expect(recalled.some((item) => item.content.includes("UNIQUE-KEY-ALPHA"))).toBe(true);
 
     // 持久化/replay 校验：事件结构、surface replace、sourceEventSeqs 全部合法
     expect(() =>
@@ -189,6 +199,22 @@ describe("ClipLedgerCompactionEngine 六契约（真实 DSH Session/TokenMeter/s
     const nodes = [...session.surface.nodes];
     const agent = agentOf(harness, session);
     const signal = new AbortController().signal;
+
+    // 少覆盖后半段必须被拒绝（覆盖校验是真实工具路径）
+    const partial = await harness.engine.executeTool(
+      "ctx_compact",
+      {
+        segments: [
+          {
+            range: { start: modelRef(nodes[5]!), end: modelRef(nodes[9]!) },
+            summary: "只覆盖前半段。",
+          },
+        ],
+      },
+      agent,
+      signal,
+    );
+    expect(partial).toMatchObject({ status: "error", code: "invalid_range" });
 
     // rawRange 为 pos5..14，切成两段覆盖
     const compactInput = {
@@ -421,6 +447,9 @@ describe("ClipLedgerCompactionEngine 六契约（真实 DSH Session/TokenMeter/s
       .map((block) => (block.type === "text" ? block.text : ""))
       .join("");
     expect(nudgeText).toContain("ctx_compact");
+    expect(nudgeText).toContain("成批装订");
+    expect(nudgeText).toContain("旧报纸");
+    expect(nudgeText).not.toMatch(/账本|ledger|checkpoint|compaction|epoch|frontier|Floor\s*=|Total\s*=/i);
     const rangeMatch = /m(\d+)–m(\d+)/u.exec(nudgeText);
     expect(rangeMatch).not.toBeNull();
     const startSeq = Number(rangeMatch![1]);
@@ -634,6 +663,7 @@ describe("ClipLedgerCompactionEngine 六契约（真实 DSH Session/TokenMeter/s
     expect([...session.surface.nodes]).toHaveLength(3);
   });
 });
+
 
 
 

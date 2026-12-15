@@ -118,10 +118,10 @@ cargo test --lib
 node scripts/build-native.mjs
 ```
 
-- `test/helpers/dsh-harness.ts` 使用真实 DSH `SessionStore` / `ArraySessionData` / `TokenMeter` / `SystemPrompt` / `ToolsService` / `NativeToolRegistry` / `sessionData` 状态机；仅 `llm.resolveModelInfo` 与最小 Agent 字段是边界替身。
-- 自动化覆盖：四事件事务、锁、失败 close、真实 token 下降、sessionData fold、`validateSessionLog` 回放、pre-step nudge 投影、I4 reject、request-error 重试、真实 ToolsService 调度与 render、真实 systemPrompt 装配。
-- 原生测试直接加载 `.node`；Rust 单测直接调用 tokenizer/capacity/gate/compactor/cache。
-- 真机 headless（真实 LLM、完整 agent loop、跨进程恢复）依赖 API key 手动回归；`scripts/simulations/` 为离线推演脚本，不是测试。
+- `test/helpers/dsh-harness.ts` 使用真实 DSH `SessionStore` / `ArraySessionData` / `TokenMeter` / `SystemPrompt` / `ToolsService` / `NativeToolRegistry` / `sessionData` 状态机；仅 `llm.resolveModelInfo` 与最小 Agent 字段是边界替身。没有 mock 压缩引擎、token 计量、surface 校验或 sessionData fold。
+- 自动化覆盖：四事件事务、锁、失败 close、真实 token 下降、sessionData fold、`validateSessionLog` 回放、pre-step 三类 nudge（compact/clip/rebase）投影、I4 reject、request-error 重试、真实 ToolsService 调度与 render、真实 systemPrompt 装配、真实 DSH `tool/result` pruner replace 链的 `ctx_index`/`ctx_recall` 原文还原、legacy `compaction-basic` 剪报页迁移与召回、模型可见工具/提示/摘要语言边界。
+- 原生测试直接加载 `.node`。注意：`capacityCompute` / `gateCheck` / `extractiveCompress` 是宿主无关端口，**DSH 热路径不调用**；DSH 热路径的容量/闸门走 `ctx.tokenMeter` + `ts-core/gate.ts`，摘要/召回预算是 `native.countTokens`，强制收桌摘要是 `native.extractiveSummarize`。`test/tokenizer-native.test.ts` 中 capacityCompute 测试只验证端口契约，不代表 DSH 容量计算。
+- 真机 headless（真实 LLM 驱动的 nudge → 模型工具调用 → 落页、跨进程 JSONL 会话恢复）依赖 API key 手动回归；`scripts/simulations/` 为离线推演脚本，不是测试。`test/dsh-pruner-archive.test.ts` 与 `test/dsh-nudges.test.ts` 覆盖真实 DSH 服务内的落页与 nudge，但不替代真机模型闭环。
 
 
 ## 8. 宿主版本与边界补充（2026-12-15）
@@ -130,3 +130,4 @@ node scripts/build-native.mjs
 - 本机版本矩阵：CLI 0.3.0-rc.1；Desktop 内置 0.3.0-rc.2；TUI 0.21.2 自身只声明到 rc.1（其安装曾被 rc.2 拒绝）。
 - 本插件禁用的是 `compaction-basic` 与 `tool-result-pruner`；`spill-policy` / `image-offload` 仍属宿主层：前者把超大工具输出落到 spill 文件并保留 locator（session log 只含预览+通知），后者只在 provider 图片预算错误时替换旧图。
 - 要让插件在 Desktop/TUI 生效，必须把本包作为 bundle 安装到对应 profile（`.dsh/profiles/desktop` 或 `.dsh/profiles/dsh-tui`）；只在插件目录用 `--patch cordis.yml` 只影响该次命令。
+

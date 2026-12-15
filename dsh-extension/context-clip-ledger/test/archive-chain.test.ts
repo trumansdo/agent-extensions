@@ -54,7 +54,8 @@ const events: SessionEvent[] = [
   ev(7, "compaction/end", { compactionId: "cid-1", turn: 1 }),
 ];
 
-describe("档案馆：跨 pruner / 剪报页的替换链还原", () => {
+// 纯函数单测；真实 DSH Session + validateSessionLog 的 pruner 替换链集成测试见 dsh-pruner-archive.test.ts
+describe("档案馆纯函数：跨 pruner / 剪报页的替换链还原", () => {
   const session = { surface: { nodes: [6] } } as unknown as Session;
 
   it("递归展开 replace 链回到原始事件 seq", () => {
@@ -91,3 +92,4 @@ describe("档案馆：跨 pruner / 剪报页的替换链还原", () => {
     expect(tight.budget_remaining).toBe(1);
   });
 });
+
