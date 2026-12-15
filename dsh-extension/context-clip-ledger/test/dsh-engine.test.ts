@@ -254,6 +254,17 @@ describe("ClipLedgerCompactionEngine 六契约（真实 DSH Session/TokenMeter/s
     expect(state.compactedAtEpoch).toBe(0);
     expect(state.checkpoints).toHaveLength(1);
     expect(state.checkpoints[0]).toMatchObject({ ref: "R2", kind: "rebase" });
+
+    // R2 下面压着旧 seg 页；召回必须递归回到原始消息，而不是停在旧页摘要
+    const recall = await harness.engine.executeTool(
+      "ctx_recall",
+      { refs: ["R2"], max_tokens: 20_000 },
+      agent,
+      signal,
+    );
+    expect(recall.status).toBe("ok");
+    const recalled = recall.recalled as Array<{ content: string }>;
+    expect(recalled.some((item) => item.content.includes("UNIQUE-KEY-ALPHA"))).toBe(true);
   });
 
   it("ctx_clip：按 pending_layout 精确覆盖，多格落页，且档案馆可检索/召回原文", async () => {
@@ -623,6 +634,7 @@ describe("ClipLedgerCompactionEngine 六契约（真实 DSH Session/TokenMeter/s
     expect([...session.surface.nodes]).toHaveLength(3);
   });
 });
+
 
 
 

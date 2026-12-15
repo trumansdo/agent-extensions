@@ -1070,7 +1070,7 @@ cargo test --lib  -> 39 passed / 0 failed
 
 ```text
 npx tsc --noEmit           -> 0 error
-npx vitest run             -> 13 files / 78 tests passed
+npx vitest run             -> 14 files / 81 tests passed
 cargo test --lib           -> 37 passed / 0 failed
 node scripts/build-native.mjs -> clip_ledger.win32-x64-msvc.node (9,530,880 bytes)
 ```
@@ -1086,6 +1086,28 @@ node scripts/build-native.mjs -> clip_ledger.win32-x64-msvc.node (9,530,880 byte
   `StubLlmService` 只提供可控 `contextWindow/defaultMaxTokens`，`agentFor` 提供引擎所需的最小 Agent 字段。
 - 自动化已覆盖真实 Cordis waterfall：pre-step nudge 投影、I4 reject、`agent/request-error` 溢出重试；真实 ToolsService 调度 `ctx_status/ctx_clip` 并校验 render；真实 `systemPrompt.assemble()` 校验概念段与 6 工具入 prompt。
 - 非 DSH 热路径的 Rust 端口（`capacityCompute` / `extractiveCompress` / `gateCheck`）有真实 NAPI 测试，但 DSH 生产闸门与计量走 `ts-core/gate.ts` + 宿主 `ctx.tokenMeter`，已在文档中区分。
-- 仍依赖真机手动回归而非 Vitest：真实 LLM 驱动的完整 headless agent loop 与跨进程会话恢复（需 API key）。`test/context-simulation.ts` 与 `test/generate-message-flow.ts` 是离线模拟脚本，`*.test.ts` glob 不会执行它们。
+- 仍依赖真机手动回归而非 Vitest：真实 LLM 驱动的完整 headless agent loop 与跨进程会话恢复（需 API key）。`scripts/simulations/context-simulation.ts` 与 `scripts/simulations/generate-message-flow.ts` 是离线模拟脚本，`*.test.ts` glob 不会执行它们。
 
 - 文档清理：docs 三份主文档重写为 v2，清除旧概念模型与旧 SQLite/编排器架构；离线模拟脚本移到 scripts/simulations；删除未使用的 appendSystemSection 与 Rust 旧截断遗留函数（测试数调整为 78/37）。
+
+
+### 8. 真实使用日志审计（2026-12-15）
+
+读取位置：`.dsh/sessions/**/session.v4.jsonl.zstd`（28 个会话，12-14 至今）、
+`.dsh/profiles/*/.plugin-manager/logs`、`.agents/logs/context-clip-ledger/*`、Desktop `app.asar` 元数据。
+
+关键事实：
+
+- 你的真实 DSH / Desktop 会话里 **ContextClipLedger 从未加载**：所有 system sections 无 `context-clip-ledger`，request tools 无 `ctx_*`；6 次真实 compaction 的 summary 均带 `llmStreamCall:true`，即 `compaction-basic`。插件日志与旧 SQLite 里只有 headless/verify 测试会话，没有真实 UI 会话。
+- 原因是 profile 未安装本插件：`.dsh/profiles/desktop/package.json` 与 `.dsh/profiles/dsh-tui/package.json` 的 bundles/dependencies 都没有它。
+- 真实主会话（dayu-mem-sys）上下文峰值 681,835 token（窗口 1,048,576），2 次 compaction-basic 各约 39 万 token；另有 33 次 `compaction/prune`，共裁掉 119,066 token。
+- DSH base 自带 `tool-result-pruner`（threshold 8192/head 4096/tail 1024）仍在运行，会在 `ctx.compaction` 之外把工具结果中段替换为 `[... tool result middle pruned ...]`。
+- Desktop 内置 `@deepseek-ai/dsh@0.3.0-rc.2`；本机 CLI 为 `0.3.0-rc.1`；TUI 0.21.2 仅声明支持到 rc.1，12-14 的插件安装日志里被 rc.2 拒绝。已比对 rc.1/rc.2 的关键源码（compaction/session-data/tools/system-prompt/token-meter/agent/session），除一处注释路径外一致。
+
+据此修复：
+
+- `cordis.yml` / `cordis.patch.yml` 同时禁用 `tool-result-pruner`，保证改写路径只有剪报事务，不截断工具结果；`spill-policy` 与 `image-offload` 仍属宿主层的独立机制。
+- `ts-dsh/archive.ts` 的检索与召回改为**递归展开 surface replace 链**（剪报页 → 旧剪报页 → pruner/image-offload 替换 → 原始事件），修复 rebase 后 `ctx_recall` 只拿到旧页摘要、pruner 后拿不到原工具输出的问题；新增 `test/archive-chain.test.ts` 与嵌套 rebase 召回断言。
+- `package.json` 的 `engines.dsh` 与 DSH peer 范围放宽为 `>=0.3.0-rc.1 <0.4.0`，覆盖 Desktop 内置 rc.2；`semver` 校验 rc.1/rc.2 均通过，0.4.0 拒绝。
+- 验证：`tsc` 0 error；Vitest 14 files / 81 tests；Rust 37 passed；native 重建成功；`dsh --dump-config` 确认 `tool-result-pruner disabled: true`。
+

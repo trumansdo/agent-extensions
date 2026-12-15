@@ -1,6 +1,6 @@
 # ContextClipLedger 规格：机制、参数与不变量
 
-> 版本 2.0 · 2026-12-14 · 对齐 DSH 0.3.0-rc.1 当前实现
+> 版本 2.1 · 2026-12-15 · 对齐 DSH 0.3.0-rc.1 / rc.2 当前实现
 >
 > 本文定义机制、操作语义、门控、不变量与参数关系；具体数值以 `ts-core/config.ts` 为唯一来源。
 > 概念模型是**剪报行为模型**：面向模型一律使用报纸 / 剪报册 / 桌上 / 档案馆 / 版面语言。
@@ -135,7 +135,9 @@ ref 会话内唯一、不可复用；已归档/作废页不可再引用。活跃
 
 ## 8. 当前边界与非目标
 
-- PI 适配层 `ts-pi/` 仍是骨架，未启用；本规格的宿主契约以 DSH 0.3.0-rc.1 为准。
+- PI 适配层 `ts-pi/` 仍是骨架，未启用；本规格的宿主契约覆盖 DSH 0.3.0-rc.1 / rc.2（`engines.dsh >=0.3.0-rc.1 <0.4.0`）。
 - Rust crate 保留了宿主无关的 `capacityCompute` / `extractiveCompress` / `gateCheck` 端口及测试；DSH 热路径只使用 `countTokens` 与 `extractiveSummarize`，容量/闸门使用宿主 `ctx.tokenMeter` 与 `ts-core/gate.ts`。
 - 真实 LLM 驱动的完整 headless agent loop 与跨进程恢复目前依赖手动真机回归（需 API key）；自动测试覆盖真实 DSH 服务与 Cordis 事件。
-- 原文永不截断、永不删除；压缩只生成新剪报页并通过 `surfaceOp.replace` 遮蔽旧节点，原事件保留供 `ctx_recall` 调阅。
+- 原文永不截断、永不删除；压缩只生成新剪报页并通过 `surfaceOp.replace` 遮蔽旧节点，原事件保留供 `ctx_recall` 调阅；索引与召回递归展开 replace 链（剪报页 / tool-result-pruner / image-offload）回到原始事件。
+- 组合层禁用 `compaction-basic` 与 `tool-result-pruner`；宿主级 `spill-policy`（超大工具输出落 spill 文件并附 locator）与 `image-offload`（图片预算错误兜底）仍独立存在。
+

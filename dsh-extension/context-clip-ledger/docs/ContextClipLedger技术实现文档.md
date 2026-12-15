@@ -1,14 +1,14 @@
 # ContextClipLedger 技术实现文档
 
-> 版本 2.0 · 2026-12-14 · 对齐 DSH 0.3.0-rc.1 当前实现
+> 版本 2.1 · 2026-12-15 · 对齐 DSH 0.3.0-rc.1 / rc.2 当前实现
 
 ## 1. 架构总览
 
 - 插件入口：`index.ts` → `ts-dsh/plugin.ts` → `ClipLedgerCompactionEngine`。
 - `ClipLedgerCompactionEngine extends CompactionEngine`，构造时 `super(ctx)` 注册为唯一 `ctx.compaction`。
-- `cordis.yml` / `cordis.patch.yml` 禁用 `@deepseek-ai/dsh-compaction-basic`；无 monkey-patch、无 adapter、无降级引擎。
+- `cordis.yml` / `cordis.patch.yml` 同时禁用 `dsh-compaction-basic` 与 `dsh-compaction-tool-result-pruner`；无 monkey-patch、无 adapter、无降级引擎。
 - 权威状态：DSH append-only session log + `sessionData` 状态 `clip-ledger`（stateVersion 1）。
-- 档案馆：按需扫描 session log 重建历史页，支持 `ctx_index` 与 `ctx_recall`。
+- 档案馆：按需扫描 session log 重建历史页；索引与召回会递归展开 surface replace 链（剪报页/pruner/image-offload）回到原始事件。
 - 原生引擎：Rust + napi，唯一 .node 实现；DSH 热路径调用 `countTokens` / `extractiveSummarize`。
 
 已删除的旧实现：SQLite/Drizzle 权威存储、`SessionStore`、`PluginOrchestrator`、`CompactionDriver`、`send-view`、独立消息表、DSH/PI adapter 归一化层、旧截断压缩函数与对应旧测试。
@@ -122,3 +122,11 @@ node scripts/build-native.mjs
 - 自动化覆盖：四事件事务、锁、失败 close、真实 token 下降、sessionData fold、`validateSessionLog` 回放、pre-step nudge 投影、I4 reject、request-error 重试、真实 ToolsService 调度与 render、真实 systemPrompt 装配。
 - 原生测试直接加载 `.node`；Rust 单测直接调用 tokenizer/capacity/gate/compactor/cache。
 - 真机 headless（真实 LLM、完整 agent loop、跨进程恢复）依赖 API key 手动回归；`scripts/simulations/` 为离线推演脚本，不是测试。
+
+
+## 8. 宿主版本与边界补充（2026-12-15）
+
+- 兼容范围：`engines.dsh = ">=0.3.0-rc.1 <0.4.0"`，peerDependencies 同步覆盖 rc.1 / rc.2；已比对 rc.1 与 Desktop 内置 rc.2 的关键 API 源码（compaction、session-data、tools、system-prompt、token-meter、agent、session），除一处注释路径外一致。0.4.0 会被拒绝。
+- 本机版本矩阵：CLI 0.3.0-rc.1；Desktop 内置 0.3.0-rc.2；TUI 0.21.2 自身只声明到 rc.1（其安装曾被 rc.2 拒绝）。
+- 本插件禁用的是 `compaction-basic` 与 `tool-result-pruner`；`spill-policy` / `image-offload` 仍属宿主层：前者把超大工具输出落到 spill 文件并保留 locator（session log 只含预览+通知），后者只在 provider 图片预算错误时替换旧图。
+- 要让插件在 Desktop/TUI 生效，必须把本包作为 bundle 安装到对应 profile（`.dsh/profiles/desktop` 或 `.dsh/profiles/dsh-tui`）；只在插件目录用 `--patch cordis.yml` 只影响该次命令。

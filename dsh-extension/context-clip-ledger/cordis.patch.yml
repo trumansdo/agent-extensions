@@ -6,8 +6,13 @@
 - id: compaction-basic
   disabled: true
 
+# 卸载 DSH 自带工具结果裁剪器，避免绕过剪报事务截断工具输出。
+- id: tool-result-pruner
+  disabled: true
+
 - insert:
     - id: context-clip-ledger
       name: '@anthropic/context-clip-ledger'
       config:
         modelId: deepseek-chat
+

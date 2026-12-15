@@ -1,11 +1,11 @@
 # ContextClipLedger
 
-DSH 0.3.0-rc.1 的剪报式上下文压缩 backend：Rust NAPI 单引擎 + DSH session log / sessionData 投影。
+DSH 0.3.0-rc.1 / rc.2 的剪报式上下文压缩 backend：Rust NAPI 单引擎 + DSH session log / sessionData 投影。
 没有第二条压缩路径，没有 SQLite 权威，不改模型提供方。
 
 ## 它做什么
 
-- 作为唯一 `ctx.compaction` 注册（`ClipLedgerCompactionEngine extends CompactionEngine`），composition 禁用 `dsh-compaction-basic`。
+- 作为唯一 `ctx.compaction` 注册（`ClipLedgerCompactionEngine extends CompactionEngine`），composition 禁用 `dsh-compaction-basic` 与 `tool-result-pruner`。
 - 用 `ctx.tokenMeter.measure(session)` 称重，按闸门决定：成批装订（`ctx_compact`）、日常贴页（`ctx_clip`）、整本重编（`ctx_rebase`）。
 - 每次落页写紧邻四事件：`compaction/start` → `compaction/summary`（unmarked）→ `user/message replace` → `compaction/end`；被剪原文永不删除。
 - 模型可见文本一律剪报语言：报头、剪报册、桌上、档案馆、版面；审计词只留在代码、事件、日志、规格。
@@ -20,7 +20,7 @@ node scripts/build-native.mjs
 dsh --profile headless --patch cordis.yml "你的任务"
 ```
 
-`cordis.yml` 禁用 `compaction-basic` 并插入本插件；`cordis.patch.yml` 是 bundle 安装用的 patch。
+`cordis.yml` 禁用 `compaction-basic` / `tool-result-pruner` 并插入本插件，只影响本次命令；要在 DSH Desktop / TUI 里长期生效，必须把本包作为 bundle 安装到对应 profile（`~/.dsh/profiles/desktop` 或 `dsh-tui`）。`cordis.patch.yml` 是 bundle 安装用 patch。
 
 ## 工具
 
@@ -72,4 +72,5 @@ cargo test --lib
 ```
 
 本地开发时 `@deepseek-ai/*` 通过 peerDependencies 由 DSH 宿主提供；本仓库的 `node_modules/@deepseek-ai` 用 junction 指向宿主安装（`node_modules` 不入库）。
+
 
