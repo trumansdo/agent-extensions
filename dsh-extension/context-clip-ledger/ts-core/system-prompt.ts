@@ -5,13 +5,10 @@
 // 动态信息（当前用量、pending ref、具体区间）只允许出现在 nudge / 工具返回值里。
 //
 // 本段承载插件的"概念模型"：剪报行为模型（报纸 / 剪报册 / 档案馆 / 版面）。
-// 面向模型一律用剪报语言；账本式的等式、epoch、ref 校验只留在规格/实现/日志里。
+// 面向模型一律用剪报语言；内部等式、epoch、ref 校验只留在规格/实现/日志里。
 // 工具描述与 nudge 只引用本节，不重复展开。
 
 export const CLIP_LEDGER_SECTION_NAME = "context-clip-ledger";
-
-/** nudge / 工具描述里引用本节的统一说法（改文案只改这里，避免各处漂移）。 */
-export const CLIP_LEDGER_SECTION_REF = "系统提示「ContextClipLedger」一节";
 
 export const CLIP_LEDGER_SYSTEM_SECTION = `## ContextClipLedger：剪报式上下文
 
@@ -70,25 +67,9 @@ ctx_recall 取回原文，不要凭印象假设。
 - 报头几乎不变，是最便宜的部分：所以永远只往后贴，不回头改已装订的页。
 - 日常剪报让上下文增长变慢；真正把水位拉回来靠整本重编。两者交替，上下文才是
   在目标带内波动，而不是贴着上限。
-- 剪报不是兜底：模型可能不动手，所以插件另有强制收桌与应急清理；但那两条路
+- 剪报不是兜底：模型可能不动手，所以插件另有强制收桌与拒绝发送；但这些兜底
   会牺牲信息，能用正常剪报解决就不要依赖它们。
 
 工具：ctx_compact / ctx_clip / ctx_rebase / ctx_status / ctx_index / ctx_recall。
 `;
-export interface PromptPresentationLike {
-  sections: Array<{ name: string; text: string; interpolate?: boolean }>;
-  contexts: unknown[];
-  variables: Record<string, string | undefined>;
-}
-
-/** 幂等追加：同名 section 已存在则替换，保证不会重复膨胀。 */
-export function appendSystemSection<T extends PromptPresentationLike>(
-  presentation: T,
-  text: string = CLIP_LEDGER_SYSTEM_SECTION,
-  name: string = CLIP_LEDGER_SECTION_NAME,
-): T {
-  const sections = presentation.sections.filter((s) => s.name !== name);
-  sections.push({ name, text, interpolate: false });
-  return { ...presentation, sections };
-}
 

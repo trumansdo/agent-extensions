@@ -29,8 +29,6 @@ export {
 export type { ToolDefinition } from "./tool-definitions.ts";
 export {
   CLIP_LEDGER_SECTION_NAME,
-  CLIP_LEDGER_SECTION_REF,
   CLIP_LEDGER_SYSTEM_SECTION,
-  appendSystemSection,
 } from "./system-prompt.ts";
-export type { PromptPresentationLike } from "./system-prompt.ts";
+

@@ -4,7 +4,7 @@
  * 基于 context-simulation.ts 的 Slot 模型和压缩逻辑，
  * 输出 §10 插件全流程消息流所需的 JSON 数据。
  * 
- * 用法：npx tsx test/generate-message-flow.ts
+ * 离线设计示例生成器（不是测试）。用法：npx tsx scripts/simulations/generate-message-flow.ts
  */
 
 import { readFileSync } from 'fs';
@@ -321,3 +321,4 @@ function simulate(): void {
 }
 
 simulate();
+

@@ -1,13 +1,5 @@
 import { describe, it, expect } from "vitest";
-import {
-  CLIP_LEDGER_SECTION_NAME,
-  CLIP_LEDGER_SYSTEM_SECTION,
-  appendSystemSection,
-} from "../ts-core/system-prompt.ts";
-
-function presentation(sections: Array<{ name: string; text: string }> = []) {
-  return { sections, contexts: [], variables: {} };
-}
+import { CLIP_LEDGER_SYSTEM_SECTION } from "../ts-core/system-prompt.ts";
 
 describe("系统提示段：剪报行为模型（I1：字节稳定）", () => {
   const S = CLIP_LEDGER_SYSTEM_SECTION;
@@ -80,19 +72,7 @@ describe("系统提示段：剪报行为模型（I1：字节稳定）", () => {
     expect(S.length).toBeLessThan(4000); // 概念段别把稳定头撑太大
   });
 
-  it("appendSystemSection 幂等：重复注入不会膨胀", () => {
-    const once = appendSystemSection(presentation());
-    const twice = appendSystemSection(once);
-    expect(once.sections).toHaveLength(1);
-    expect(twice.sections).toHaveLength(1);
-    expect(twice.sections[0]!.name).toBe(CLIP_LEDGER_SECTION_NAME);
-  });
 
-  it("不破坏宿主已有 sections，且追加在末尾", () => {
-    const base = presentation([{ name: "identity", text: "you are ..." }]);
-    const out = appendSystemSection(base);
-    expect(out.sections[0]!.name).toBe("identity");
-    expect(out.sections[out.sections.length - 1]!.name).toBe(CLIP_LEDGER_SECTION_NAME);
-  });
 });
+
 

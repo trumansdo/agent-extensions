@@ -3,7 +3,7 @@
 // DSH / PI 适配器都从这里取定义，禁止各自维护一份 schema。
 // 描述只写"怎么调用"，概念模型统一放在系统提示的 ContextClipLedger 一节，
 // 这样 tool 描述和 nudge 都能引用同一份权威说明。
-// 措辞一律用剪报语言（剪报 / 版面 / 档子 / 档案馆），不用账本等式。
+// 措辞一律用剪报语言（剪报 / 版面 / 档案 / 档案馆），不用内部等式。
 
 export interface ToolDefinition {
   name: string;
@@ -103,4 +103,5 @@ export const TOOL_NAMES = toolDefinitions().map((t) => t.name);
 export function registerTools(registry: { register: (def: unknown) => void }): void {
   for (const def of toolDefinitions()) registry.register(def);
 }
+
 

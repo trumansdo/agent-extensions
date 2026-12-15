@@ -8,7 +8,6 @@ mod capacity;
 mod compactor;
 mod config;
 mod planner;
-mod text_utils;
 mod tokenizer;
 
 use napi::bindgen_prelude::*;

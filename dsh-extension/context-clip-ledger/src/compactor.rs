@@ -1,8 +1,6 @@
 // src/compactor.rs —— 抽取式兜底压缩器（路径 B）
 
 use crate::config::EngineConfig;
-#[allow(unused_imports)]
-use crate::text_utils::truncate_user_message;
 use serde::{Deserialize, Serialize};
 
 /// 压缩器——路径 B 抽取式兜底，不依赖模型，永远可用。
@@ -541,48 +539,6 @@ fn render_selected(selected: &[FactCandidate], stats: &str) -> String {
     out.trim_end().to_string()
 }
 
-fn truncate_assistant_message(content: &str, max_chars: usize) -> String {
-    // 保留代码块签名（```language）但不保留实现
-    let mut result = String::new();
-    let mut in_code_block = false;
-    let mut truncated = false;
-
-    for line in content.lines() {
-        if result.len() > max_chars {
-            truncated = true;
-            break;
-        }
-        if line.starts_with("```") {
-            if in_code_block {
-                in_code_block = false;
-                result.push_str("```\n// [实现已省略]\n");
-            } else {
-                in_code_block = true;
-                result.push_str(line);
-                result.push('\n');
-            }
-        } else if !in_code_block {
-            result.push_str(line);
-            result.push('\n');
-        }
-    }
-
-    if truncated {
-        format!("{}…[已截断]", &result[..max_chars.min(result.len())])
-    } else {
-        result
-    }
-}
-
-fn truncate_tool_message(content: &str, max_chars: usize) -> String {
-    if content.len() <= max_chars {
-        return content.to_string();
-    }
-    let suffix = "…[已截断]";
-    let available = max_chars.saturating_sub(suffix.len());
-    format!("{}{}", &content[..available.min(content.len())], suffix)
-}
-
 fn estimate_msg_tokens(msg: &serde_json::Value) -> u64 {
     let content = msg.get("content").and_then(|v| v.as_str()).unwrap_or("");
     (content.len() as f64 * 0.3).ceil() as u64
@@ -603,36 +559,6 @@ mod tests {
 
     fn make_config() -> EngineConfig {
         EngineConfig::default()
-    }
-
-    #[test]
-    fn test_truncate_user_message_short() {
-        let result = truncate_user_message("你好", 300);
-        assert_eq!(result, "你好");
-    }
-
-    #[test]
-    fn test_truncate_user_message_long() {
-        let long = "a".repeat(500);
-        let result = truncate_user_message(&long, 300);
-        assert!(result.len() <= 303); // 300 + "…"
-        assert!(result.contains('…'));
-    }
-
-    #[test]
-    fn test_truncate_assistant_message_code_block() {
-        let msg = "Here is code:\n```rust\nfn main() {\n    println!(\"hello\");\n}\n```\nDone.";
-        let result = truncate_assistant_message(msg, 500);
-        assert!(result.contains("```"));
-        assert!(result.contains("[实现已省略]"));
-    }
-
-    #[test]
-    fn test_truncate_tool_message() {
-        let long = "x".repeat(500);
-        let result = truncate_tool_message(&long, 200);
-        assert!(result.len() <= 203);
-        assert!(result.contains('…'));
     }
 
     #[test]

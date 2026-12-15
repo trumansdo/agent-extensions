@@ -1,4 +1,4 @@
-// ts-dsh/state.ts —— DSH sessionData 状态机（剪报账本的唯一权威）
+// ts-dsh/state.ts —— DSH sessionData 状态机（剪报状态的唯一权威）
 //
 // 状态只从标准会话事件 fold 出来：
 //   turn/start|end                 → 当前 open turn
@@ -202,7 +202,7 @@ export function registerClipLedgerState(ctx: Context): void {
   });
 }
 
-/** 同步读当前日志末端的账本状态（sessionData 在 session/event 上同步推进）。 */
+/** 同步读当前日志末端的剪报状态（sessionData 在 session/event 上同步推进）。 */
 export function readClipLedgerState(session: Session): ClipLedgerState {
   const entry = session.readonlyView().getState(CLIP_LEDGER_STATE_KEY);
   if (entry === undefined) return createInitialClipLedgerState();
@@ -220,4 +220,5 @@ export function activeCheckpointsOfKind(
 ): readonly ActiveCheckpointState[] {
   return state.checkpoints.filter((cp) => cp.kind === kind);
 }
+
 

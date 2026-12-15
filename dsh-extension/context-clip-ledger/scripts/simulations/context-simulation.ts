@@ -1,5 +1,8 @@
 /**
- * ContextClipLedger 上下文增长数值模拟 v5 — 三操作模型
+ * ContextClipLedger 离线阈值推演脚本（不是测试，不是参数权威）
+ * 当前实现参数以 ts-core/config.ts 与 docs/ContextClipLedger规格-机制与参数.md 为准。
+ *
+ * 上下文增长数值模拟 v5 — 三操作模型
  *
  * 规则（全部数值来自 SimConfig，以下为默认示例）：
  *   baseMark   20%  基础区边界；compact/clip 不触碰，rebase 可覆盖
@@ -641,3 +644,4 @@ if (args.includes("--sweep")) {
   console.log(`Token: 命中${(r.totalHitK / 1000).toFixed(1)}M | 未命中${(r.totalMissK / 1000).toFixed(1)}M | 输出${(r.totalOutputK / 1000).toFixed(1)}M`);
   console.log(`命中率: ${(r.totalHitK / (r.totalHitK + r.totalMissK) * 100).toFixed(1)}%`);
 }
+

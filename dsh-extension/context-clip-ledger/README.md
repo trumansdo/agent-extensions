@@ -59,7 +59,7 @@ dsh --profile headless --patch cordis.yml "你的任务"
 - `ts-core/`：宿主无关的规划、闸门、剪报框定、工具契约、系统提示、配置。
 - `ts-dsh/`：DSH backend、sessionData 状态、surface 快照、档案馆、工具适配。
 - `src/`：Rust NAPI 引擎（tiktoken 分词、容量、抽取式摘要）。
-- `test/`：Vitest；`test/helpers/dsh-harness.ts` 使用真实 DSH SessionStore / SessionData / TokenMeter / SystemPrompt。
+- `test/`：Vitest；`test/helpers/dsh-harness.ts` 使用真实 DSH SessionStore / SessionData / TokenMeter / SystemPrompt / ToolsService / NativeToolRegistry。
 - `docs/` 与 `PROGRESS.md`：规格、设计与迭代记录。
 
 ## 构建与验证
@@ -72,3 +72,4 @@ cargo test --lib
 ```
 
 本地开发时 `@deepseek-ai/*` 通过 peerDependencies 由 DSH 宿主提供；本仓库的 `node_modules/@deepseek-ai` 用 junction 指向宿主安装（`node_modules` 不入库）。
+

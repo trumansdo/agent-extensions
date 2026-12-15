@@ -57,7 +57,7 @@ export interface ExtractiveCompressResult {
   method: string;
 }
 
-/** 引擎端口：Rust napi 绑定与纯 TS 实现都满足它。 */
+/** 引擎端口：唯一实现是 Rust napi 绑定（loadNativeEngine）。 */
 export interface ClipLedgerEngine {
   capacityCompute(
     sessionId: string,
@@ -86,4 +86,5 @@ export interface ClipLedgerEngine {
   invalidate(sessionId: string, reason: string): void;
   warmup(sessionId: string, messagesJson: string): void;
 }
+
 

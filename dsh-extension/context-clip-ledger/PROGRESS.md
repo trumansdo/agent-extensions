@@ -1070,8 +1070,8 @@ cargo test --lib  -> 39 passed / 0 failed
 
 ```text
 npx tsc --noEmit           -> 0 error
-npx vitest run             -> 13 files / 80 tests passed
-cargo test --lib           -> 41 passed / 0 failed
+npx vitest run             -> 13 files / 78 tests passed
+cargo test --lib           -> 37 passed / 0 failed
 node scripts/build-native.mjs -> clip_ledger.win32-x64-msvc.node (9,530,880 bytes)
 ```
 
@@ -1087,3 +1087,5 @@ node scripts/build-native.mjs -> clip_ledger.win32-x64-msvc.node (9,530,880 byte
 - 自动化已覆盖真实 Cordis waterfall：pre-step nudge 投影、I4 reject、`agent/request-error` 溢出重试；真实 ToolsService 调度 `ctx_status/ctx_clip` 并校验 render；真实 `systemPrompt.assemble()` 校验概念段与 6 工具入 prompt。
 - 非 DSH 热路径的 Rust 端口（`capacityCompute` / `extractiveCompress` / `gateCheck`）有真实 NAPI 测试，但 DSH 生产闸门与计量走 `ts-core/gate.ts` + 宿主 `ctx.tokenMeter`，已在文档中区分。
 - 仍依赖真机手动回归而非 Vitest：真实 LLM 驱动的完整 headless agent loop 与跨进程会话恢复（需 API key）。`test/context-simulation.ts` 与 `test/generate-message-flow.ts` 是离线模拟脚本，`*.test.ts` glob 不会执行它们。
+
+- 文档清理：docs 三份主文档重写为 v2，清除旧概念模型与旧 SQLite/编排器架构；离线模拟脚本移到 scripts/simulations；删除未使用的 appendSystemSection 与 Rust 旧截断遗留函数（测试数调整为 78/37）。
