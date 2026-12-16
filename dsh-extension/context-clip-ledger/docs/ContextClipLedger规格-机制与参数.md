@@ -2,7 +2,7 @@
 
 > 版本 2.1 · 2026-12-15 · 对齐 DSH 0.3.0-rc.1 / rc.2 当前实现
 >
-> 本文定义机制、操作语义、门控、不变量与参数关系；具体数值以 `ts-core/config.ts` 为唯一来源。
+> 本文定义机制、操作语义、门控、不变量与参数关系；生产数值以独立文件 `config.yml` 为唯一来源（`ts-core/config.ts` 提供同值兜底与类型/不变量）。
 > 概念模型是**剪报行为模型**：面向模型一律使用报纸 / 剪报册 / 桌上 / 档案馆 / 版面语言。
 
 ## 0. 文档地位
@@ -10,7 +10,7 @@
 - 本文：机制、语义、门控、不变量、参数关系。
 - `ContextClipLedger设计文档.md`：设计动机、剪报行为模型、架构原则。
 - `ContextClipLedger技术实现文档.md`：当前模块、事件契约、宿主对接、测试策略。
-- `ts-core/config.ts`：唯一数值来源。`scripts/simulations/` 是离线推演脚本，不是测试也不是参数权威。
+- `config.yml`：生产配置唯一来源；`ts-dsh/config-file.ts` 负责加载、schema 校验与覆盖合并。`ts-core/config.ts`：宿主无关类型、同值兜底与不变量；`scripts/simulations/` 是离线推演脚本，不是测试也不是参数权威。
 
 ## 1. 状态视图与变量
 
@@ -95,16 +95,17 @@ ref 会话内唯一、不可复用；已归档/作废页不可再引用。活跃
 | I12 | 安全：panic 不扩散；派生缓存有硬上限；截断不发生在原文上 |
 | I13 | 收益：每格框定后摘要必须严格小于该格影子原文；否则拒绝落页 |
 
-## 5. 参数（`ts-core/config.ts` 默认值）
+## 5. 参数（独立 `config.yml`；`ts-core/config.ts` 同值兜底）
 
 - 阈值：`compact 40%`、`clip/ceiling 70%`、`force 85%`、`reject 95%`（同时有绝对上限，取先触及者）。
 - 保护区：`recentRounds=3`、`visibleOutputFloor=1000`、`reasoningReserve=4096`、`recallDefaultTokens=2000`。
 - 压缩：`baseMark=0.2`、`minGrowth=30000`、`granularity=50000`、`maxClipRounds=13`、`minSegmentTokens=256`。
 - 力度比：`compact=3`、`clip=6`、`rebase=16`、`force=4`（仅用于要求 `ratios.compact < clip < rebase`）。
 - 分词：`tokenizer.version=5.9.0`。
-- 启动时 `assertConfigInvariants()` 校验以上关系；格式错误/关系冲突直接拒绝启动。
+- 加载顺序（高 → 低）：环境变量 `CLIP_LEDGER_*` > Cordis profile config（按 id 覆盖，可用 `configFile` 指向外部 YAML）> 包内 `config.yml`。
+- 启动时 `ts-dsh/config-file.ts` 用 zod schema 校验格式，并调用 `assertConfigInvariants()` 校验关系；缺文件/格式错误/关系冲突直接拒绝启动。
 
-环境变量 `CLIP_LEDGER_*` 用于真机回归调参，测试 setup 会清除它们；不是生产配置主入口。
+环境变量 `CLIP_LEDGER_*` 用于真机回归调参（阈值支持 `*_PERCENT` 与 `*_TOKENS`），测试 setup 会清除它们；不是生产配置主入口。
 
 ## 6. 工具与错误语义
 
@@ -140,4 +141,5 @@ ref 会话内唯一、不可复用；已归档/作废页不可再引用。活跃
 - 真实 LLM 驱动的完整 headless agent loop 与跨进程恢复目前依赖手动真机回归（需 API key）；自动测试覆盖真实 DSH 服务与 Cordis 事件。
 - 原文永不截断、永不删除；压缩只生成新剪报页并通过 `surfaceOp.replace` 遮蔽旧节点，原事件保留供 `ctx_recall` 调阅；索引与召回递归展开 replace 链（剪报页 / tool-result-pruner / image-offload）回到原始事件。
 - 组合层禁用 `compaction-basic` 与 `tool-result-pruner`；宿主级 `spill-policy`（超大工具输出落 spill 文件并附 locator）与 `image-offload`（图片预算错误兜底）仍独立存在。
+
 

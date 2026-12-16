@@ -20,7 +20,7 @@ node scripts/build-native.mjs
 dsh --profile headless --patch cordis.yml "你的任务"
 ```
 
-`cordis.yml` 禁用 `compaction-basic` / `tool-result-pruner` 并插入本插件，只影响本次命令；要在 DSH Desktop / TUI 里长期生效，必须把本包作为 bundle 安装到对应 profile（`~/.dsh/profiles/desktop` 或 `dsh-tui`）。`cordis.patch.yml` 是 bundle 安装用 patch。
+`cordis.yml` 禁用 `compaction-basic` / `tool-result-pruner` 并插入本插件，插件参数来自包内 `config.yml`，只影响本次命令；要在 DSH Desktop / TUI 里长期生效，必须把本包作为 bundle 安装到对应 profile（`~/.dsh/profiles/desktop` 或 `dsh-tui`）。`cordis.patch.yml` 是 bundle 安装用 patch。
 
 ## 工具
 
@@ -37,27 +37,45 @@ dsh --profile headless --patch cordis.yml "你的任务"
 
 ## 关键配置
 
-默认阈值按 1M 窗口解析（以 `ts-core/config.ts` 为准）：
+配置分三层，优先级从高到低：
+
+1. **环境变量 `CLIP_LEDGER_*`**：用于真机回归/诊断，最高优先级。
+2. **Cordis 插件 config**：在 profile 的 `cordis.patch.yml` 里按 `id: context-clip-ledger` 覆盖；可用 `configFile` 指向另一个独立 YAML 文件。
+3. **包内独立配置文件 [`config.yml`](./config.yml)**：所有参数默认值与注释都在这里；插件启动时由 `ts-dsh/config-file.ts` 读取，经 zod schema 与 `assertConfigInvariants()` 校验。`ts-core/config.ts` 的 `CONFIG` 保留同值兜底与宿主无关类型。
+
+profile 覆盖示例（`~/.dsh/profiles/<profile>/cordis.patch.yml`）：
+
+```yaml
+- id: context-clip-ledger
+  config:
+    modelId: deepseek-flash
+    thresholds:
+      compact: { percent: 35, absolute: 0 }
+    configFile: D:/path/to/my-context-clip-ledger.yml   # 可选：改用外部独立文件
+```
+
+`config.yml` 主要参数（1M 窗口默认值）：
 
 | 参数 | 默认 | 环境变量 |
 |---|---|---|
-| `compactAt` | 40% | `CLIP_LEDGER_COMPACT_PERCENT` / `CLIP_LEDGER_COMPACT_TOKENS` |
-| `ceiling` | 70% | `CLIP_LEDGER_CEILING_PERCENT` / `CLIP_LEDGER_CEILING_TOKENS` |
-| `forceAt` / `rejectAt` | 85% / 95% | `CLIP_LEDGER_FORCE_PERCENT` / `CLIP_LEDGER_REJECT_PERCENT` |
-| `baseMark` | 20% | `CLIP_LEDGER_BASE_MARK_PERCENT` |
-| 保护区 | 最近 3 轮 | `CLIP_LEDGER_PROTECTED_ROUNDS` |
-| 增长门 | 30,000 token | `CLIP_LEDGER_MIN_GROWTH` |
-| clip 粒度 | 50,000 token | `CLIP_LEDGER_GRANULARITY` |
-| 单格下限 / 单次轮数 | 256 / 13 | `CLIP_LEDGER_MIN_SEGMENT_TOKENS` / `CLIP_LEDGER_MAX_CLIP_ROUNDS` |
-| reasoning 预留 | 4,096 token | `CLIP_LEDGER_REASONING_RESERVE` |
-| 窗口覆盖 | 模型信息 / header | `CLIP_LEDGER_WINDOW` |
+| `modelId` / `contextWindow` | `deepseek-chat` / `null` | — |
+| `thresholds.compact` | 40% / 400,000 | `CLIP_LEDGER_COMPACT_PERCENT` / `CLIP_LEDGER_COMPACT_TOKENS` |
+| `thresholds.clip` | 70% / 700,000 | `CLIP_LEDGER_CEILING_PERCENT` / `CLIP_LEDGER_CEILING_TOKENS` |
+| `thresholds.force` / `reject` | 85% / 95% | `CLIP_LEDGER_FORCE_PERCENT` / `CLIP_LEDGER_REJECT_PERCENT`（也支持 `*_TOKENS`） |
+| `protection.recentRounds` | 3 | `CLIP_LEDGER_PROTECTED_ROUNDS` |
+| `compaction.baseMark` | 0.2 | `CLIP_LEDGER_BASE_MARK_PERCENT` |
+| `compaction.minGrowth` | 30,000 | `CLIP_LEDGER_MIN_GROWTH` |
+| `compaction.granularity` | 50,000 | `CLIP_LEDGER_GRANULARITY` |
+| `compaction.minSegmentTokens` / `maxClipRounds` | 256 / 13 | `CLIP_LEDGER_MIN_SEGMENT_TOKENS` / `CLIP_LEDGER_MAX_CLIP_ROUNDS` |
+| `protection.reasoningReserve` | 4,096 | `CLIP_LEDGER_REASONING_RESERVE` |
+| `contextWindow` 覆盖 | 模型信息 / header | `CLIP_LEDGER_WINDOW` |
 
-这些环境变量用于诊断与真机回归；测试运行时 `test/setup-env.ts` 会清除 `CLIP_LEDGER_*`。
-
+环境变量用于诊断与真机回归；测试运行时 `test/setup-env.ts` 会清除 `CLIP_LEDGER_*`。
 ## 目录
 
-- `ts-core/`：宿主无关的规划、闸门、剪报框定、工具契约、系统提示、配置。
-- `ts-dsh/`：DSH backend、sessionData 状态、surface 快照、档案馆、工具适配。
+- `config.yml`：独立配置文件（全部参数默认值与注释）。
+- `ts-core/`：宿主无关的规划、闸门、剪报框定、工具契约、系统提示、配置类型与兜底。
+- `ts-dsh/`：DSH backend、sessionData 状态、surface 快照、档案馆、工具适配、独立配置加载与覆盖合并。
 - `src/`：Rust NAPI 引擎（tiktoken 分词、容量、抽取式摘要）。
 - `test/`：Vitest；`test/helpers/dsh-harness.ts` 使用真实 DSH SessionStore / SessionData / TokenMeter / SystemPrompt / ToolsService / NativeToolRegistry。
 - `docs/` 与 `PROGRESS.md`：规格、设计与迭代记录。
@@ -72,5 +90,6 @@ cargo test --lib
 ```
 
 本地开发时 `@deepseek-ai/*` 通过 peerDependencies 由 DSH 宿主提供；本仓库的 `node_modules/@deepseek-ai` 用 junction 指向宿主安装（`node_modules` 不入库）。
+
 
 

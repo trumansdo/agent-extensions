@@ -9,7 +9,7 @@
 //
 // 这里只做判定，不改会话。token 数一律由调用方从宿主 tokenMeter 与 native 计数取得。
 
-import { CONFIG, resolveThreshold, envNumber } from "./config.ts";
+import { CONFIG, resolveThreshold, type RuntimeConfig } from "./config.ts";
 import {
   protectedStartPosition,
   type SurfaceSnapshot,
@@ -51,40 +51,15 @@ export interface GateDecision {
   readonly reason: string;
 }
 
-/** 从窗口解析全部绝对阈值；运行时只读这一份。 */
-function envThreshold(name: string, window: number, fallback: number): number {
-  const percent = envNumber(name);
-  return percent !== null ? Math.floor((window * percent) / 100) : fallback;
-}
-
-export function resolveGatePolicy(window: number): GatePolicy {
+/** 从窗口与运行时配置解析全部绝对阈值；环境变量/覆盖已在配置加载阶段合并。 */
+export function resolveGatePolicy(window: number, cfg: RuntimeConfig = CONFIG): GatePolicy {
   return {
-    compactAt: envThreshold(
-      "CLIP_LEDGER_COMPACT_PERCENT",
-      window,
-      resolveThreshold(CONFIG.thresholds.compact, window),
-    ),
-    ceiling: envThreshold(
-      "CLIP_LEDGER_CEILING_PERCENT",
-      window,
-      resolveThreshold(CONFIG.thresholds.clip, window),
-    ),
-    forceAt: envThreshold(
-      "CLIP_LEDGER_FORCE_PERCENT",
-      window,
-      resolveThreshold(CONFIG.thresholds.force, window),
-    ),
-    rejectAt: envThreshold(
-      "CLIP_LEDGER_REJECT_PERCENT",
-      window,
-      resolveThreshold(CONFIG.thresholds.reject, window),
-    ),
-    baseMark: envThreshold(
-      "CLIP_LEDGER_BASE_MARK_PERCENT",
-      window,
-      Math.floor(window * CONFIG.compaction.baseMark),
-    ),
-    minGrowth: envNumber("CLIP_LEDGER_MIN_GROWTH") ?? CONFIG.compaction.minGrowth,
+    compactAt: resolveThreshold(cfg.thresholds.compact, window),
+    ceiling: resolveThreshold(cfg.thresholds.clip, window),
+    forceAt: resolveThreshold(cfg.thresholds.force, window),
+    rejectAt: resolveThreshold(cfg.thresholds.reject, window),
+    baseMark: Math.floor(window * cfg.compaction.baseMark),
+    minGrowth: cfg.compaction.minGrowth,
   };
 }
 
@@ -168,5 +143,6 @@ export function describePolicy(policy: GatePolicy): string {
     `minGrowth=${policy.minGrowth}`,
   ].join(" ");
 }
+
 
 

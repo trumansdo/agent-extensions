@@ -22,7 +22,9 @@
 | `ts-core/checkpoint-frame.ts` | 剪报页模型可见框定 |
 | `ts-core/tool-definitions.ts` | 6 个工具的唯一 schema/描述来源 |
 | `ts-core/system-prompt.ts` | 字节稳定的剪报概念模型提示段 |
-| `ts-core/config.ts` | CONFIG、不变量、Rust EngineConfig JSON |
+| `config.yml` | 独立配置文件（生产参数默认值与注释） |
+| `ts-dsh/config-file.ts` | config.yml 加载、zod 校验、Cordis/环境变量覆盖合并 |
+| `ts-core/config.ts` | RuntimeConfig 类型、同值 CONFIG 兜底、不变量、Rust EngineConfig JSON |
 | `ts-dsh/compaction-engine.ts` | DSH backend、pre-step 闸门/nudge、overflow 兜底、事务落盘、工具执行 |
 | `ts-dsh/state.ts` | `sessionData` 状态定义与纯 fold |
 | `ts-dsh/surface.ts` | 真实 `tokenMeter.measure(session)` → surface 快照、抽取输入 |
@@ -104,8 +106,9 @@ DSH 热路径使用：
 
 宿主无关端口（DSH 当前不调用，保留给其他宿主与测试）：`capacityCompute`、`gateCheck`、`evaluateCandidates`、`extractiveCompress`、`updateDensity`、`invalidate`、`warmup`（`warmup` 目前为空实现）。DSH 的容量/闸门由宿主 tokenMeter 与 `ts-core/gate.ts` 负责。
 
-- 配置唯一来源：`ts-core/config.ts`；`buildEngineConfigJson()` 生成 Rust EngineConfig JSON。
-- 启动时 `assertConfigInvariants()` 拒绝自相矛盾配置。
+- 配置加载：独立文件 `config.yml`（包根目录，随 npm 包分发）→ Cordis profile config 覆盖（按 `id: context-clip-ledger`，可用 `configFile` 指定外部 YAML）→ 环境变量 `CLIP_LEDGER_*` 最高优先级；加载逻辑在 `ts-dsh/config-file.ts`。
+- 校验：先过 zod schema，再过 `assertConfigInvariants()`；缺文件、未知字段、格式错误、关系冲突直接拒绝启动。
+- `ts-core/config.ts` 保留同值 `CONFIG` 兜底与宿主无关类型；引擎用合并后的 `RuntimeConfig` 调 `buildEngineConfigJson()` 生成 Rust EngineConfig JSON。
 - 构建：`node scripts/build-native.mjs`（cargo release + 复制 `.node`）。
 - 包入口：`index.ts`；bundle patch：`cordis.patch.yml`；peerDependencies 由 DSH 宿主提供。
 
@@ -130,4 +133,5 @@ node scripts/build-native.mjs
 - 本机版本矩阵：CLI 0.3.0-rc.1；Desktop 内置 0.3.0-rc.2；TUI 0.21.2 自身只声明到 rc.1（其安装曾被 rc.2 拒绝）。
 - 本插件禁用的是 `compaction-basic` 与 `tool-result-pruner`；`spill-policy` / `image-offload` 仍属宿主层：前者把超大工具输出落到 spill 文件并保留 locator（session log 只含预览+通知），后者只在 provider 图片预算错误时替换旧图。
 - 要让插件在 Desktop/TUI 生效，必须把本包作为 bundle 安装到对应 profile（`.dsh/profiles/desktop` 或 `.dsh/profiles/dsh-tui`）；只在插件目录用 `--patch cordis.yml` 只影响该次命令。
+
 

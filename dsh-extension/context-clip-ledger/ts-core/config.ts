@@ -18,7 +18,49 @@ export function resolveThreshold(threshold: Threshold, effectiveWindow: number):
   return Math.min(byAbsolute, byPercent);
 }
 
-export const CONFIG = {
+export interface RuntimeThresholds {
+  compact: Threshold;
+  clip: Threshold;
+  rebase: Threshold;
+  force: Threshold;
+  reject: Threshold;
+}
+
+export interface RuntimeProtection {
+  recentRounds: number;
+  visibleOutputFloor: number;
+  reasoningReserve: number;
+  recallDefaultTokens: number;
+}
+
+export interface RuntimeCompaction {
+  baseMark: number;
+  minGrowth: number;
+  granularity: number;
+  maxClipRounds: number;
+  minSegmentTokens: number;
+}
+
+export interface RuntimeRatios {
+  compact: number;
+  clip: number;
+  rebase: number;
+  force: number;
+}
+
+export interface RuntimeTokenizer {
+  version: string;
+}
+
+/** 一份完整的运行时配置；生产由 config.yml 加载并校验，CONFIG 为同值兜底。 */
+export interface RuntimeConfig {
+  thresholds: RuntimeThresholds;
+  protection: RuntimeProtection;
+  compaction: RuntimeCompaction;
+  ratios: RuntimeRatios;
+  tokenizer: RuntimeTokenizer;
+}
+export const CONFIG: RuntimeConfig = {
   thresholds: {
     /** Total > compactAt 且本 epoch 未 compact → nudge_compact（40%） */
     compact: { absolute: 400_000, percent: 40 } as Threshold,
@@ -68,9 +110,9 @@ export const CONFIG = {
     /** tiktoken 版本；进入 Rust 缓存键 */
     version: "5.9.0",
   },
-} as const;
+};
 
-export type Config = typeof CONFIG;
+export type Config = RuntimeConfig;
 
 export function envNumber(name: string): number | null {
   const raw = process.env[name];
@@ -85,7 +127,7 @@ export interface ConfigInvariantViolation {
 }
 
 /** 校验参数关系；空数组表示通过。 */
-export function checkConfigInvariants(cfg: typeof CONFIG = CONFIG): ConfigInvariantViolation[] {
+export function checkConfigInvariants(cfg: RuntimeConfig = CONFIG): ConfigInvariantViolation[] {
   const violations: ConfigInvariantViolation[] = [];
   const push = (code: string, message: string): void => {
     violations.push({ code, message });
@@ -98,19 +140,22 @@ export function checkConfigInvariants(cfg: typeof CONFIG = CONFIG): ConfigInvari
   const rejectPct = cfg.thresholds.reject.percent;
 
   if (!(baseMarkPct > 0)) push("base_mark_nonpositive", `baseMark 必须 > 0，当前 ${baseMarkPct}%`);
-  if (!(baseMarkPct < compactPct)) {
+  // 阈值可以只写 absolute（percent=0），也可以只写 percent；只在相邻阈值都有 percent 时比较比例关系。
+  if (compactPct > 0 && !(baseMarkPct < compactPct)) {
     push("base_mark_ge_compact", `baseMark(${baseMarkPct}%) 必须 < compactAt(${compactPct}%)`);
   }
-  if (!(compactPct < ceilingPct)) {
+  if (compactPct > 0 && ceilingPct > 0 && !(compactPct < ceilingPct)) {
     push("compact_ge_ceiling", `compactAt(${compactPct}%) 必须 < ceiling(${ceilingPct}%)`);
   }
-  if (!(ceilingPct < forcePct)) {
+  if (ceilingPct > 0 && forcePct > 0 && !(ceilingPct < forcePct)) {
     push("ceiling_ge_force", `ceiling(${ceilingPct}%) 必须 < force(${forcePct}%)`);
   }
-  if (!(forcePct < rejectPct)) {
+  if (forcePct > 0 && rejectPct > 0 && !(forcePct < rejectPct)) {
     push("force_ge_reject", `force(${forcePct}%) 必须 < reject(${rejectPct}%)`);
   }
-  if (!(rejectPct < 100)) push("reject_ge_100", `reject(${rejectPct}%) 必须 < 100%`);
+  if (rejectPct > 0 && !(rejectPct < 100)) {
+    push("reject_ge_100", `reject(${rejectPct}%) 必须 < 100%`);
+  }
 
   const { compact: rc, clip: rl, rebase: rr } = cfg.ratios;
   if (!(rc > 1)) push("compact_ratio_lte_1", `ratios.compact 必须 > 1，当前 ${rc}`);
@@ -130,7 +175,7 @@ export function checkConfigInvariants(cfg: typeof CONFIG = CONFIG): ConfigInvari
   if (!(cfg.protection.visibleOutputFloor > 0)) {
     push("visible_floor_nonpositive", "visibleOutputFloor 必须 > 0");
   }
-  if (!(ceilingPct - compactPct >= 10)) {
+  if (compactPct > 0 && ceilingPct > 0 && !(ceilingPct - compactPct >= 10)) {
     push(
       "ceiling_compact_gap_too_small",
       `ceiling(${ceilingPct}%) - compactAt(${compactPct}%) 必须 >= 10%`,
@@ -139,7 +184,7 @@ export function checkConfigInvariants(cfg: typeof CONFIG = CONFIG): ConfigInvari
   return violations;
 }
 
-export function assertConfigInvariants(cfg: typeof CONFIG = CONFIG): void {
+export function assertConfigInvariants(cfg: RuntimeConfig = CONFIG): void {
   const violations = checkConfigInvariants(cfg);
   if (violations.length > 0) {
     const detail = violations.map((v) => `[${v.code}] ${v.message}`).join("; ");
@@ -148,19 +193,21 @@ export function assertConfigInvariants(cfg: typeof CONFIG = CONFIG): void {
 }
 
 /** 生成 Rust EngineConfig JSON（字段 snake_case）。 */
-export function buildEngineConfigJson(): string {
-  const t = CONFIG.thresholds;
+export function buildEngineConfigJson(cfg: RuntimeConfig = CONFIG): string {
+  const t = cfg.thresholds;
   return JSON.stringify({
     compact_threshold: t.compact.absolute,
     clip_threshold: t.clip.absolute,
     rebase_threshold: t.rebase.absolute,
     force_threshold: t.force.absolute,
     reject_threshold: t.reject.absolute,
-    protected_recent_rounds: CONFIG.protection.recentRounds,
-    visible_output_floor: CONFIG.protection.visibleOutputFloor,
-    tokenizer_version: CONFIG.tokenizer.version,
-    cp_granularity: CONFIG.compaction.granularity,
-    max_clip_rounds: CONFIG.compaction.maxClipRounds,
+    protected_recent_rounds: cfg.protection.recentRounds,
+    visible_output_floor: cfg.protection.visibleOutputFloor,
+    tokenizer_version: cfg.tokenizer.version,
+    cp_granularity: cfg.compaction.granularity,
+    max_clip_rounds: cfg.compaction.maxClipRounds,
   });
 }
+
+
 

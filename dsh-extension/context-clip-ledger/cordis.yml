@@ -28,9 +28,9 @@
 - id: tool-result-pruner
   disabled: true
 
+# 插件参数来自包内 config.yml；可用 --patch 的 config 覆盖，或配置 configFile 指向外部 YAML。
 - insert:
     - id: context-clip-ledger
       name: './index.ts'
-      config:
-        modelId: deepseek-chat
+
 

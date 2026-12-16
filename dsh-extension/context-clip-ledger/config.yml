@@ -1,0 +1,39 @@
+# context-clip-ledger 独立配置文件
+# 插件启动时读取并校验本文件。
+# 覆盖优先级：环境变量 CLIP_LEDGER_* > Cordis 插件 config（profile 覆盖）> 本文件。
+# 如需每个 profile 使用不同文件，可在 profile 的 cordis.patch.yml 中按 id 覆盖 configFile：
+#   - id: context-clip-ledger
+#     config:
+#       configFile: D:/path/to/my-context-clip-ledger.yml
+
+modelId: deepseek-chat
+# null 表示从宿主模型/request header 解析
+contextWindow: null
+
+thresholds:
+  compact: { percent: 40, absolute: 400000 }
+  clip: { percent: 70, absolute: 700000 }
+  force: { percent: 85, absolute: 850000 }
+  reject: { percent: 95, absolute: 950000 }
+
+protection:
+  recentRounds: 3
+  visibleOutputFloor: 1000
+  reasoningReserve: 4096
+  recallDefaultTokens: 2000
+
+compaction:
+  baseMark: 0.2
+  minGrowth: 30000
+  granularity: 50000
+  maxClipRounds: 13
+  minSegmentTokens: 256
+
+ratios:
+  compact: 3
+  clip: 6
+  rebase: 16
+  force: 4
+
+tokenizer:
+  version: "5.9.0"

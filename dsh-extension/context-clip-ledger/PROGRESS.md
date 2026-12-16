@@ -1129,3 +1129,14 @@ node scripts/build-native.mjs -> clip_ledger.win32-x64-msvc.node (9,530,880 byte
   - 当前 Desktop 进程加载了仓库 .node，原地重建 native 会 EBUSY；需关闭 DSH 后重建，所以本次未改 Rust 文案以保持源码/二进制一致。
 
 - 验证：tsc 0 error；Vitest **17 files / 89 tests**；Rust 37 passed。
+
+### 10. 独立配置文件 config.yml（2026-12-16）
+
+- 之前配置分散在 `ts-core/config.ts`、Cordis 插件 config（只有 `modelId`）与环境变量，且 README 列出的 `*_TOKENS` 环境变量未实现。
+- 新增包根目录独立配置文件 `config.yml`（thresholds / protection / compaction / ratios / tokenizer / modelId / contextWindow），并加入 `package.json.files` 随包分发。
+- 新增 `ts-dsh/config-file.ts`：读取 YAML → zod schema 校验 → 合并 Cordis profile config → 合并 `CLIP_LEDGER_*` 环境变量 → `assertConfigInvariants()`；缺文件/未知字段/非法值/关系冲突直接拒绝启动。
+- 优先级（高 → 低）：环境变量 `CLIP_LEDGER_*` > Cordis 插件 config（可按 id 覆盖，或用 `configFile` 指向外部 YAML）> 包内 `config.yml`；`ts-core/config.ts` 保留同值 `CONFIG` 兜底、类型与不变量。
+- `cordis.yml` / `cordis.patch.yml` 不再内嵌 `modelId` 配置；插件默认直接读 `config.yml`。
+- 新增 `test/config-file.test.ts`（4 例）：默认文件与 CONFIG 一致性、Cordis 覆盖、环境变量最高优先级（含 `*_TOKENS`）、外部 `configFile` 与非法/缺失校验。
+- 验证：tsc 0 error；Vitest **18 files / 93 tests**；Rust 37 passed；`dsh --profile dsh-tui --dump-config` 正常加载 `@trumansdo/context-clip-ledger`。
+

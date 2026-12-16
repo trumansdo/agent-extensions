@@ -41,11 +41,11 @@ import type {} from "@deepseek-ai/dsh-session-data";
 import type {} from "@deepseek-ai/dsh-system-prompt";
 import type {} from "@deepseek-ai/dsh-tools";
 import {
-  CONFIG,
   assertConfigInvariants,
   buildEngineConfigJson,
-  envNumber,
+  type RuntimeConfig,
 } from "../ts-core/config.ts";
+import { loadClipLedgerConfig, type ClipLedgerConfig, type LoadedClipLedgerConfig } from "./config-file.ts";
 import type { ClipLedgerEngine } from "../ts-core/engine.ts";
 import { getLogger } from "../ts-core/logger.ts";
 import { loadNativeEngine } from "../ts-core/native.ts";
@@ -105,17 +105,8 @@ declare module "@deepseek-ai/dsh-llm" {
   }
 }
 
-export interface ClipLedgerConfig {
-  logDir?: string;
-  protectedRounds?: number;
-  minGrowthTokens?: number;
-  clipGranularityTokens?: number;
-  minSegmentTokens?: number;
-  maxClipRounds?: number;
-  contextWindow?: number;
-  reasoningReserveTokens?: number;
-  modelId?: string;
-}
+export type { ClipLedgerConfig } from "./config-file.ts";
+
 
 interface EngineOptions {
   readonly protectedRounds: number;
@@ -196,29 +187,20 @@ interface RawSummaryBlock {
   readonly text: string;
 }
 
-function resolveEngineOptions(config: ClipLedgerConfig): EngineOptions {
-  const protectedRaw = envNumber("CLIP_LEDGER_PROTECTED_ROUNDS") ?? config.protectedRounds ?? CONFIG.protection.recentRounds;
-  const minGrowthRaw = envNumber("CLIP_LEDGER_MIN_GROWTH") ?? config.minGrowthTokens ?? CONFIG.compaction.minGrowth;
-  const granularityRaw = envNumber("CLIP_LEDGER_GRANULARITY") ?? config.clipGranularityTokens ?? CONFIG.compaction.granularity;
-  const minSegmentRaw =
-    envNumber("CLIP_LEDGER_MIN_SEGMENT_TOKENS") ??
-    config.minSegmentTokens ??
-    CONFIG.compaction.minSegmentTokens;
-  const maxClipRoundsRaw =
-    envNumber("CLIP_LEDGER_MAX_CLIP_ROUNDS") ??
-    config.maxClipRounds ??
-    CONFIG.compaction.maxClipRounds;
-  const reserveRaw = envNumber("CLIP_LEDGER_REASONING_RESERVE") ?? config.reasoningReserveTokens ?? CONFIG.protection.reasoningReserve;
-  const windowRaw = envNumber("CLIP_LEDGER_WINDOW") ?? config.contextWindow ?? null;
+function resolveEngineOptions(loaded: LoadedClipLedgerConfig): EngineOptions {
+  const runtime = loaded.runtime;
   return {
-    protectedRounds: Math.max(1, Math.floor(protectedRaw)),
-    minGrowth: Math.max(1, Math.floor(minGrowthRaw)),
-    granularity: Math.max(1, Math.floor(granularityRaw)),
-    minSegmentTokens: Math.max(1, Math.floor(minSegmentRaw)),
-    maxClipRounds: Math.max(1, Math.floor(maxClipRoundsRaw)),
-    reasoningReserve: Math.max(0, Math.floor(reserveRaw)),
-    contextWindow: windowRaw !== null && windowRaw > 0 ? Math.floor(windowRaw) : null,
-    fallbackModelId: config.modelId ?? "deepseek-chat",
+    protectedRounds: Math.max(1, Math.floor(runtime.protection.recentRounds)),
+    minGrowth: Math.max(1, Math.floor(runtime.compaction.minGrowth)),
+    granularity: Math.max(1, Math.floor(runtime.compaction.granularity)),
+    minSegmentTokens: Math.max(1, Math.floor(runtime.compaction.minSegmentTokens)),
+    maxClipRounds: Math.max(1, Math.floor(runtime.compaction.maxClipRounds)),
+    reasoningReserve: Math.max(0, Math.floor(runtime.protection.reasoningReserve)),
+    contextWindow:
+      loaded.contextWindow !== null && loaded.contextWindow > 0
+        ? Math.floor(loaded.contextWindow)
+        : null,
+    fallbackModelId: loaded.modelId,
   };
 }
 
@@ -269,6 +251,8 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
   static inject = ["llm", "tokenMeter", "sessions", "sessionData", "systemPrompt"];
 
   private readonly native: ClipLedgerEngine;
+  private readonly runtimeConfig: RuntimeConfig;
+  private readonly configFile: string;
   private readonly log = getLogger();
   private readonly options: EngineOptions;
   private readonly tracks = new WeakMap<Session, SessionTrack>();
@@ -277,9 +261,12 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
 
   constructor(ctx: Context, config: ClipLedgerConfig = {}) {
     super(ctx);
-    assertConfigInvariants();
-    this.native = loadNativeEngine(buildEngineConfigJson());
-    this.options = resolveEngineOptions(config);
+    const loaded = loadClipLedgerConfig(config);
+    this.runtimeConfig = loaded.runtime;
+    this.configFile = loaded.configFile;
+    assertConfigInvariants(this.runtimeConfig);
+    this.native = loadNativeEngine(buildEngineConfigJson(this.runtimeConfig));
+    this.options = resolveEngineOptions(loaded);
     registerClipLedgerState(ctx);
   }
 
@@ -370,6 +357,8 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
     });
 
     this.log.info("CompactionEngine", "剪报机已作为唯一 compaction backend 启动", {
+      configFile: this.configFile,
+      modelId: this.options.fallbackModelId,
       protectedRounds: this.options.protectedRounds,
       granularity: this.options.granularity,
       minGrowth: this.options.minGrowth,
@@ -468,12 +457,7 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
     const route = await this.resolveRoute(session, agentOptions, modelSelection, signal);
     const state = readClipLedgerState(session);
     const read = await readSurfaceSnapshot(session, this.ctx.tokenMeter, state, route);
-    const policy = {
-      ...resolveGatePolicy(route.contextWindow ?? 0),
-      // config.minGrowthTokens / CLIP_LEDGER_MIN_GROWTH 已由 resolveEngineOptions 归一；
-      // 闸门必须使用同一份值，否则配置与启动日志、实际行为不一致。
-      minGrowth: this.options.minGrowth,
-    };
+    const policy = resolveGatePolicy(route.contextWindow ?? 0, this.runtimeConfig);
     const rawRange = selectRawRange(read.snapshot, {
       protectedRounds: this.options.protectedRounds,
       baseMarkTokens: policy.baseMark,
@@ -1039,7 +1023,7 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
     const rangeTokens = sumRangeTokens(actual, range);
     const target = Math.max(
       24,
-      Math.floor(rangeTokens / Math.max(2, CONFIG.ratios.force)),
+      Math.floor(rangeTokens / Math.max(2, this.runtimeConfig.ratios.force)),
     );
     return this.autoCompactRange({
       session,
@@ -1108,7 +1092,7 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
             ref: "seg" + first.seq,
             targetTokens: Math.max(
               24,
-              Math.floor(rangeTokens / Math.max(2, CONFIG.ratios.compact)),
+              Math.floor(rangeTokens / Math.max(2, this.runtimeConfig.ratios.compact)),
             ),
             turnMode: "standalone",
             sourceCommandId,
@@ -1172,7 +1156,7 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
       ref: "fc" + start,
       targetTokens: Math.max(
         24,
-        Math.floor(rangeTokens / Math.max(2, CONFIG.ratios.force)),
+        Math.floor(rangeTokens / Math.max(2, this.runtimeConfig.ratios.force)),
       ),
       turnMode: "current",
       signal,
@@ -1576,10 +1560,10 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
       : [];
     const requestedBudget = typeof record.max_tokens === "number"
       ? record.max_tokens
-      : CONFIG.protection.recallDefaultTokens;
+      : this.runtimeConfig.protection.recallDefaultTokens;
     const budget = Number.isFinite(requestedBudget) && requestedBudget > 0
       ? Math.floor(requestedBudget)
-      : CONFIG.protection.recallDefaultTokens;
+      : this.runtimeConfig.protection.recallDefaultTokens;
     const session = agent.session;
     const route = await this.resolveRoute(session, agent.options, undefined, signal);
     const events = await session.readEvents();
@@ -1637,6 +1621,8 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
     };
   }
 }
+
+
 
 
 

@@ -10,10 +10,11 @@
 - id: tool-result-pruner
   disabled: true
 
+# 插件参数来自包内 config.yml；profile 需要覆盖时，在自己的 cordis.patch.yml 中按 id 写 config
+# （也可用 configFile 指向独立的外部 YAML 配置文件）。
 - insert:
     - id: context-clip-ledger
       name: '@trumansdo/context-clip-ledger'
-      config:
-        modelId: deepseek-chat
+
 
 
