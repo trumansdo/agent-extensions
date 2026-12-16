@@ -115,3 +115,100 @@ describe("独立 config.yml 加载与覆盖优先级", () => {
     }
   });
 });
+
+describe("按 modelId 覆盖共用配置", () => {
+  it("config.yml 的 models 可用 modelId 或 provider/modelId 覆盖", () => {
+    const dir = mkdtempSync(join(tmpdir(), "clip-ledger-modelcfg-"));
+    try {
+      const raw = parse(readFileSync(join(process.cwd(), "config.yml"), "utf8")) as Record<string, unknown>;
+      const file = join(dir, "models.yml");
+      writeFileSync(
+        file,
+        stringify({
+          ...raw,
+          models: {
+            "deepseek-flash": {
+              contextWindow: 1_048_576,
+              thresholds: { compact: { percent: 30, absolute: 0 } },
+              protection: { reasoningReserve: 2_048 },
+              compaction: { minGrowth: 1_234 },
+              ratios: { compact: 4 },
+            },
+            "deepseek-official/deepseek-v4-pro": {
+              contextWindow: 200_000,
+              thresholds: { compact: { percent: 0, absolute: 50_000 } },
+            },
+          },
+        }),
+        "utf8",
+      );
+      const loaded = loadClipLedgerConfig({ configFile: file });
+      const flash = loaded.resolveForModel("deepseek-flash", "deepseek-official");
+      expect(flash.modelKey).toBe("deepseek-flash");
+      expect(flash.contextWindow).toBe(1_048_576);
+      expect(flash.runtime.thresholds.compact).toEqual({ percent: 30, absolute: 0 });
+      expect(flash.runtime.protection.reasoningReserve).toBe(2_048);
+      expect(flash.runtime.compaction.minGrowth).toBe(1_234);
+      expect(flash.runtime.ratios.compact).toBe(4);
+
+      const shared = loaded.resolveForModel("deepseek-chat", "deepseek-official");
+      expect(shared.modelKey).toBeNull();
+      expect(shared.contextWindow).toBeNull();
+      expect(shared.runtime.thresholds.compact).toEqual({ percent: 40, absolute: 400_000 });
+      expect(shared.runtime.compaction.minGrowth).toBe(30_000);
+
+      const pro = loaded.resolveForModel("deepseek-v4-pro", "deepseek-official");
+      expect(pro.modelKey).toBe("deepseek-official/deepseek-v4-pro");
+      expect(pro.contextWindow).toBe(200_000);
+      expect(resolveGatePolicy(1_000_000, pro.runtime).compactAt).toBe(50_000);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("优先级：环境变量 > Cordis models > Cordis 全局 > config.yml models > 共用", () => {
+    const dir = mkdtempSync(join(tmpdir(), "clip-ledger-modelprec-"));
+    const previous = process.env.CLIP_LEDGER_COMPACT_PERCENT;
+    try {
+      const raw = parse(readFileSync(join(process.cwd(), "config.yml"), "utf8")) as Record<string, unknown>;
+      const file = join(dir, "models.yml");
+      writeFileSync(
+        file,
+        stringify({
+          ...raw,
+          models: {
+            "deepseek-flash": {
+              thresholds: { compact: { percent: 30, absolute: 0 } },
+              compaction: { minGrowth: 1_234 },
+            },
+          },
+        }),
+        "utf8",
+      );
+
+      const globalOverride = loadClipLedgerConfig({
+        configFile: file,
+        thresholds: { compact: { percent: 25, absolute: 0 } },
+        minGrowthTokens: 888,
+      });
+      const flashGlobal = globalOverride.resolveForModel("deepseek-flash");
+      expect(flashGlobal.runtime.thresholds.compact.percent).toBe(25);
+      expect(flashGlobal.runtime.compaction.minGrowth).toBe(888);
+
+      const modelOverride = loadClipLedgerConfig({
+        configFile: file,
+        minGrowthTokens: 888,
+        models: { "deepseek-flash": { compaction: { minGrowth: 555 } } },
+      });
+      expect(modelOverride.resolveForModel("deepseek-flash").runtime.compaction.minGrowth).toBe(555);
+
+      process.env.CLIP_LEDGER_COMPACT_PERCENT = "35";
+      const envOverride = loadClipLedgerConfig({ configFile: file });
+      expect(envOverride.resolveForModel("deepseek-flash").runtime.thresholds.compact.percent).toBe(35);
+    } finally {
+      if (previous === undefined) delete process.env.CLIP_LEDGER_COMPACT_PERCENT;
+      else process.env.CLIP_LEDGER_COMPACT_PERCENT = previous;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

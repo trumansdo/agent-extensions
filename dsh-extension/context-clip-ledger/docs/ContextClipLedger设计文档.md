@@ -69,7 +69,7 @@ m1  m2  m3  ...  m140  m141  m142  | m143  m144  m145 |
 - **唯一权威**：DSH append-only session log + `sessionData` 状态 `clip-ledger`。没有 SQLite 权威、没有独立消息表、没有 adapter 中间层。
 - **档案馆按需重建**：`ts-dsh/archive.ts` 每次从日志重建历史页，递归展开 surface replace 链（剪报页 / pruner / image-offload）回到原始事件，硬预算不切片。被 replace 的原始事件从未删除。
 - **唯一引擎**：Rust NAPI。token 计量走宿主 `ctx.tokenMeter` 或 native `countTokens`，不做 TS 字符系数估算。
-- **独立配置**：生产参数从包内 `config.yml` 读取；profile 可在 Cordis config 覆盖，环境变量用于真机回归诊断；启动时做 schema 与不变量校验。
+- **独立配置**：生产参数从包内 `config.yml` 读取；支持 `models[modelId]` / `models[provider/modelId]` 按模型覆盖共用配置；profile 可在 Cordis config 覆盖，环境变量用于真机回归诊断；启动时做 schema 与不变量校验。
 - **模型边界**：系统提示、工具描述、nudge、剪报页框定、工具回执一律剪报语言。
 
 ## 6. 关键时序与不变量
@@ -84,5 +84,6 @@ m1  m2  m3  ...  m140  m141  m142  | m143  m144  m145 |
 - `ts-pi/` 为未启用骨架；当前生产目标是 DSH 0.3.0-rc.1 / rc.2。
 - Rust crate 保留宿主无关的容量/闸门/折叠端口；DSH 热路径只使用 `countTokens` 与 `extractiveSummarize`。
 - 真实 LLM headless 全链路与跨进程恢复目前做真机手动回归，自动测试覆盖真实 DSH 服务与 Cordis 事件。
+
 
 

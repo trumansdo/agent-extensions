@@ -1140,3 +1140,11 @@ node scripts/build-native.mjs -> clip_ledger.win32-x64-msvc.node (9,530,880 byte
 - 新增 `test/config-file.test.ts`（4 例）：默认文件与 CONFIG 一致性、Cordis 覆盖、环境变量最高优先级（含 `*_TOKENS`）、外部 `configFile` 与非法/缺失校验。
 - 验证：tsc 0 error；Vitest **18 files / 93 tests**；Rust 37 passed；`dsh --profile dsh-tui --dump-config` 正常加载 `@trumansdo/context-clip-ledger`。
 
+
+### 11. 按 modelId 覆盖配置（2026-12-16）
+
+- `config.yml` 增加 `models` 映射（默认空），键支持 `modelId` 与 `provider/modelId`（后者优先）；每个模型可局部覆盖 `contextWindow / thresholds / protection / compaction / ratios / tokenizer`。
+- 配置优先级统一为：环境变量 `CLIP_LEDGER_*` > Cordis `models[modelId]` > Cordis 全局 config > `config.yml` 的 `models[modelId]` > `config.yml` 共用配置。
+- 引擎不再在构造时固定一份阈值：`resolveRoute()` 按当前会话实际路由模型解析 `ResolvedRoute`（含有效 `RuntimeConfig`），`readView/evaluatePreStepView/forceCompact/runClipTool/runCompactTool/runRebaseTool/runStatusTool/runRecallTool` 都改用该模型的有效配置；pre-step 日志新增 `model` / `modelConfig`。
+- 新增测试：`test/config-file.test.ts` 增加 2 例（modelId/provider-modelId 覆盖与完整优先级）；`test/dsh-nudges.test.ts` 增加真实 waterfall 例，验证同一会话不同 `models["test-model"].thresholds.compact` 会改变 `nudge_compact` 判定。
+- 验证：tsc 0 error；Vitest **18 files / 96 tests**；Rust 37 passed。`n

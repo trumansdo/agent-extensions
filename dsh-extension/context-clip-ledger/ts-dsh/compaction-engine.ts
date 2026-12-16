@@ -115,8 +115,12 @@ interface EngineOptions {
   readonly minSegmentTokens: number;
   readonly maxClipRounds: number;
   readonly reasoningReserve: number;
-  readonly contextWindow: number | null;
-  readonly fallbackModelId: string;
+}
+
+interface ResolvedRoute extends SessionRouteInfo {
+  readonly provider: string | null;
+  readonly runtime: RuntimeConfig;
+  readonly modelKey: string | null;
 }
 
 interface SessionTrack {
@@ -127,10 +131,11 @@ interface SessionTrack {
 }
 
 interface ReadView {
-  readonly route: SessionRouteInfo;
+  readonly route: ResolvedRoute;
   readonly state: ClipLedgerState;
   readonly read: SnapshotRead;
   readonly policy: GatePolicy;
+  readonly options: EngineOptions;
   readonly rawRange: IndexedRange | null;
   readonly rebaseRange: IndexedRange | null;
   readonly clipPlan: ClipPlan | null;
@@ -187,8 +192,7 @@ interface RawSummaryBlock {
   readonly text: string;
 }
 
-function resolveEngineOptions(loaded: LoadedClipLedgerConfig): EngineOptions {
-  const runtime = loaded.runtime;
+function resolveEngineOptions(runtime: RuntimeConfig): EngineOptions {
   return {
     protectedRounds: Math.max(1, Math.floor(runtime.protection.recentRounds)),
     minGrowth: Math.max(1, Math.floor(runtime.compaction.minGrowth)),
@@ -196,11 +200,6 @@ function resolveEngineOptions(loaded: LoadedClipLedgerConfig): EngineOptions {
     minSegmentTokens: Math.max(1, Math.floor(runtime.compaction.minSegmentTokens)),
     maxClipRounds: Math.max(1, Math.floor(runtime.compaction.maxClipRounds)),
     reasoningReserve: Math.max(0, Math.floor(runtime.protection.reasoningReserve)),
-    contextWindow:
-      loaded.contextWindow !== null && loaded.contextWindow > 0
-        ? Math.floor(loaded.contextWindow)
-        : null,
-    fallbackModelId: loaded.modelId,
   };
 }
 
@@ -251,10 +250,11 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
   static inject = ["llm", "tokenMeter", "sessions", "sessionData", "systemPrompt"];
 
   private readonly native: ClipLedgerEngine;
-  private readonly runtimeConfig: RuntimeConfig;
+  private readonly loadedConfig: LoadedClipLedgerConfig;
+  private readonly defaultRuntime: RuntimeConfig;
   private readonly configFile: string;
   private readonly log = getLogger();
-  private readonly options: EngineOptions;
+  private readonly defaultOptions: EngineOptions;
   private readonly tracks = new WeakMap<Session, SessionTrack>();
   private readonly modelInfoCache = new Map<string, LlmResolvedModelInfo | null>();
   private readonly overflowRetries = new WeakMap<Session, number>();
@@ -262,11 +262,12 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
   constructor(ctx: Context, config: ClipLedgerConfig = {}) {
     super(ctx);
     const loaded = loadClipLedgerConfig(config);
-    this.runtimeConfig = loaded.runtime;
+    this.loadedConfig = loaded;
+    this.defaultRuntime = loaded.runtime;
     this.configFile = loaded.configFile;
-    assertConfigInvariants(this.runtimeConfig);
-    this.native = loadNativeEngine(buildEngineConfigJson(this.runtimeConfig));
-    this.options = resolveEngineOptions(loaded);
+    assertConfigInvariants(this.defaultRuntime);
+    this.native = loadNativeEngine(buildEngineConfigJson(this.defaultRuntime));
+    this.defaultOptions = resolveEngineOptions(this.defaultRuntime);
     registerClipLedgerState(ctx);
   }
 
@@ -358,11 +359,11 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
 
     this.log.info("CompactionEngine", "剪报机已作为唯一 compaction backend 启动", {
       configFile: this.configFile,
-      modelId: this.options.fallbackModelId,
-      protectedRounds: this.options.protectedRounds,
-      granularity: this.options.granularity,
-      minGrowth: this.options.minGrowth,
-      reasoningReserve: this.options.reasoningReserve,
+      modelId: this.loadedConfig.modelId,
+      protectedRounds: this.defaultOptions.protectedRounds,
+      granularity: this.defaultOptions.granularity,
+      minGrowth: this.defaultOptions.minGrowth,
+      reasoningReserve: this.defaultOptions.reasoningReserve,
     });
   }
 
@@ -410,14 +411,15 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
     agentOptions?: { readonly provider?: string; readonly model?: string },
     modelSelection?: Readonly<{ provider: string; model: string }>,
     signal?: AbortSignal,
-  ): Promise<SessionRouteInfo> {
+  ): Promise<ResolvedRoute> {
     const header = session.requestHeader();
     const config = header?.config;
     const context = session.requestContext();
-    const provider = modelSelection?.provider ?? config?.provider ?? agentOptions?.provider;
-    const model = modelSelection?.model ?? config?.model ?? agentOptions?.model ?? this.options.fallbackModelId;
+    const provider = modelSelection?.provider ?? config?.provider ?? agentOptions?.provider ?? null;
+    const model = modelSelection?.model ?? config?.model ?? agentOptions?.model ?? this.loadedConfig.modelId;
+    const resolved = this.loadedConfig.resolveForModel(model, provider);
 
-    let contextWindow: number | null = this.options.contextWindow;
+    let contextWindow: number | null = resolved.contextWindow;
     let info: LlmResolvedModelInfo | null = null;
     if (provider) {
       info = await this.modelInfoFor(provider, model, signal);
@@ -443,8 +445,11 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
     const maxOut = headerMaxTokens ?? info?.defaultMaxTokens ?? 0;
     return {
       modelId: model,
+      provider,
       contextWindow,
-      reservedOutput: maxOut + this.options.reasoningReserve,
+      reservedOutput: maxOut + resolved.runtime.protection.reasoningReserve,
+      runtime: resolved.runtime,
+      modelKey: resolved.modelKey,
     };
   }
 
@@ -455,18 +460,19 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
     signal?: AbortSignal,
   ): Promise<ReadView> {
     const route = await this.resolveRoute(session, agentOptions, modelSelection, signal);
+    const options = resolveEngineOptions(route.runtime);
     const state = readClipLedgerState(session);
     const read = await readSurfaceSnapshot(session, this.ctx.tokenMeter, state, route);
-    const policy = resolveGatePolicy(route.contextWindow ?? 0, this.runtimeConfig);
+    const policy = resolveGatePolicy(route.contextWindow ?? 0, route.runtime);
     const rawRange = selectRawRange(read.snapshot, {
-      protectedRounds: this.options.protectedRounds,
+      protectedRounds: options.protectedRounds,
       baseMarkTokens: policy.baseMark,
     });
-    const rebaseRange = selectRebaseRange(read.snapshot, this.options.protectedRounds);
+    const rebaseRange = selectRebaseRange(read.snapshot, options.protectedRounds);
     const clipPlan = rawRange !== null
-      ? planClipLayout(read.snapshot, rawRange, this.options.granularity, this.options.minSegmentTokens, this.options.maxClipRounds)
+      ? planClipLayout(read.snapshot, rawRange, options.granularity, options.minSegmentTokens, options.maxClipRounds)
       : null;
-    return { route, state, read, policy, rawRange, rebaseRange, clipPlan };
+    return { route, state, read, policy, options, rawRange, rebaseRange, clipPlan };
   }
 
   private async evaluatePreStepView(
@@ -491,20 +497,20 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
     }
     const planningSnapshot = appendProjectedNodes(view.read.snapshot, incoming);
     const rawRange = selectRawRange(planningSnapshot, {
-      protectedRounds: this.options.protectedRounds,
+      protectedRounds: view.options.protectedRounds,
       baseMarkTokens: view.policy.baseMark,
     });
-    const rebaseRange = selectRebaseRange(planningSnapshot, this.options.protectedRounds);
+    const rebaseRange = selectRebaseRange(planningSnapshot, view.options.protectedRounds);
     const clipPlan = rawRange !== null
-      ? planClipLayout(planningSnapshot, rawRange, this.options.granularity, this.options.minSegmentTokens, this.options.maxClipRounds)
+      ? planClipLayout(planningSnapshot, rawRange, view.options.granularity, view.options.minSegmentTokens, view.options.maxClipRounds)
       : null;
     const rawTokens = rawRange !== null ? sumRangeTokens(planningSnapshot, rawRange) : 0;
     const rebaseTokens = rebaseRange !== null ? sumRangeTokens(planningSnapshot, rebaseRange) : 0;
-    const rawCompressible = rawRange !== null && rawTokens >= this.options.minSegmentTokens;
-    const rebaseCompressible = rebaseRange !== null && rebaseTokens >= this.options.minSegmentTokens;
+    const rawCompressible = rawRange !== null && rawTokens >= view.options.minSegmentTokens;
+    const rebaseCompressible = rebaseRange !== null && rebaseTokens >= view.options.minSegmentTokens;
     const track = this.trackOf(session);
     const effectiveTotal = planningSnapshot.totalTokens;
-    const effectiveFloor = computeFloorTokens(planningSnapshot, this.options.protectedRounds);
+    const effectiveFloor = computeFloorTokens(planningSnapshot, view.options.protectedRounds);
     const gate = decideGate({
       totalTokens: effectiveTotal,
       floorTokens: effectiveFloor,
@@ -546,6 +552,8 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
         sessionId: session.id,
         turn: payload.turn,
         step: payload.step,
+        model: evaluated.route.modelId,
+        modelConfig: evaluated.route.modelKey,
         action: evaluated.gate.action,
         reason: evaluated.gate.reason,
         totalTokens: evaluated.effectiveTotal,
@@ -1011,9 +1019,9 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
     // 不能拿来当 append/replace 的 seq 来源。
     const actual = view.read.snapshot;
     const range =
-      selectRebaseRange(actual, this.options.protectedRounds) ??
+      selectRebaseRange(actual, view.options.protectedRounds) ??
       selectRawRange(actual, {
-        protectedRounds: this.options.protectedRounds,
+        protectedRounds: view.options.protectedRounds,
         baseMarkTokens: 0,
         ignoreBaseMark: true,
       });
@@ -1023,7 +1031,7 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
     const rangeTokens = sumRangeTokens(actual, range);
     const target = Math.max(
       24,
-      Math.floor(rangeTokens / Math.max(2, this.runtimeConfig.ratios.force)),
+      Math.floor(rangeTokens / Math.max(2, view.route.runtime.ratios.force)),
     );
     return this.autoCompactRange({
       session,
@@ -1050,7 +1058,7 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
       const route = await this.resolveRoute(session, agent.options, undefined, signal);
       if (route.contextWindow === null || route.contextWindow <= 0) return null;
       const measurement = this.ctx.tokenMeter.measure(session);
-      const policy = resolveGatePolicy(route.contextWindow);
+      const policy = resolveGatePolicy(route.contextWindow, route.runtime);
       const hardInvariant = measurement.totalTokens + route.reservedOutput > route.contextWindow;
       if (!hardInvariant && measurement.totalTokens < policy.forceAt) return null;
     }
@@ -1092,7 +1100,7 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
             ref: "seg" + first.seq,
             targetTokens: Math.max(
               24,
-              Math.floor(rangeTokens / Math.max(2, this.runtimeConfig.ratios.compact)),
+              Math.floor(rangeTokens / Math.max(2, view.route.runtime.ratios.compact)),
             ),
             turnMode: "standalone",
             sourceCommandId,
@@ -1156,7 +1164,7 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
       ref: "fc" + start,
       targetTokens: Math.max(
         24,
-        Math.floor(rangeTokens / Math.max(2, this.runtimeConfig.ratios.force)),
+        Math.floor(rangeTokens / Math.max(2, view.route.runtime.ratios.force)),
       ),
       turnMode: "current",
       signal,
@@ -1216,7 +1224,7 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
     if (view.rawRange === null) {
       throw new RangeValidationError("no_pending_plan", "桌面上没有可剪的旧页。");
     }
-    const plan = planClipLayout(view.read.snapshot, view.rawRange, this.options.granularity, this.options.minSegmentTokens, this.options.maxClipRounds);
+    const plan = planClipLayout(view.read.snapshot, view.rawRange, view.options.granularity, view.options.minSegmentTokens, view.options.maxClipRounds);
     if (plan === null) {
       throw new RangeValidationError("no_pending_plan", "桌面上排不出待写的剪报版面。");
     }
@@ -1302,7 +1310,7 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
     if (view.rawRange === null) {
       throw new RangeValidationError("invalid_range", "桌面上没有可成批装订的旧页。");
     }
-    if (sumRangeTokens(view.read.snapshot, view.rawRange) < this.options.minSegmentTokens) {
+    if (sumRangeTokens(view.read.snapshot, view.rawRange) < view.options.minSegmentTokens) {
       throw new RangeValidationError("invalid_range", "这一段原文太薄，成批装订后不会更小。");
     }
 
@@ -1381,7 +1389,7 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
     if (view.rebaseRange === null) {
       throw new RangeValidationError("invalid_range", "桌面上没有可整本重编的旧页。");
     }
-    if (sumRangeTokens(view.read.snapshot, view.rebaseRange) < this.options.minSegmentTokens) {
+    if (sumRangeTokens(view.read.snapshot, view.rebaseRange) < view.options.minSegmentTokens) {
       throw new RangeValidationError("invalid_range", "旧页太薄，整本重编后不会更小。");
     }
 
@@ -1462,7 +1470,7 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
     const view = await this.readView(session, agent.options, undefined, signal);
     const track = this.trackOf(session);
     const snapshot = view.read.snapshot;
-    const protectedStart = protectedStartPosition(snapshot.nodes, this.options.protectedRounds);
+    const protectedStart = protectedStartPosition(snapshot.nodes, view.options.protectedRounds);
     let deskWeight = 0;
     let bookWeight = 0;
     let tailWeight = 0;
@@ -1475,13 +1483,13 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
         if (node.position >= protectedStart) tailWeight += Math.max(0, node.tokens);
       }
     }
-    const floorTokens = computeFloorTokens(snapshot, this.options.protectedRounds);
+    const floorTokens = computeFloorTokens(snapshot, view.options.protectedRounds);
     const rawCompressible =
       view.rawRange !== null &&
-      sumRangeTokens(snapshot, view.rawRange) >= this.options.minSegmentTokens;
+      sumRangeTokens(snapshot, view.rawRange) >= view.options.minSegmentTokens;
     const rebaseCompressible =
       view.rebaseRange !== null &&
-      sumRangeTokens(snapshot, view.rebaseRange) >= this.options.minSegmentTokens;
+      sumRangeTokens(snapshot, view.rebaseRange) >= view.options.minSegmentTokens;
     const gate = decideGate({
       totalTokens: snapshot.totalTokens,
       floorTokens,
@@ -1523,7 +1531,7 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
         ? view.rawRange.endIdx - view.rawRange.startIdx + 1
         : 0,
       clipped_pages: view.state.checkpoints.length,
-      protected_rounds: this.options.protectedRounds,
+      protected_rounds: view.options.protectedRounds,
       desk_weight: deskWeight,
       book_weight: bookWeight,
       tail_weight: tailWeight,
@@ -1558,14 +1566,15 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
     const refs = Array.isArray(record.refs)
       ? record.refs.filter((value): value is string => typeof value === "string")
       : [];
-    const requestedBudget = typeof record.max_tokens === "number"
-      ? record.max_tokens
-      : this.runtimeConfig.protection.recallDefaultTokens;
-    const budget = Number.isFinite(requestedBudget) && requestedBudget > 0
-      ? Math.floor(requestedBudget)
-      : this.runtimeConfig.protection.recallDefaultTokens;
     const session = agent.session;
     const route = await this.resolveRoute(session, agent.options, undefined, signal);
+    const defaultBudget = route.runtime.protection.recallDefaultTokens;
+    const requestedBudget = typeof record.max_tokens === "number"
+      ? record.max_tokens
+      : defaultBudget;
+    const budget = Number.isFinite(requestedBudget) && requestedBudget > 0
+      ? Math.floor(requestedBudget)
+      : defaultBudget;
     const events = await session.readEvents();
     const result = recallArchivedContent(
       session,
@@ -1621,6 +1630,10 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
     };
   }
 }
+
+
+
+
 
 
 

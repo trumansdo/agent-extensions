@@ -138,6 +138,65 @@ describe("pre-step 剪报版面提示（真实 DSH waterfall + tokenMeter）", (
     expect(nudgeText).toContain("ctx_rebase");
     expect(nudgeText).not.toMatch(INTERNAL);
   });
+
+  it("按实际路由 modelId 应用 models 覆盖（阈值随模型变化）", async () => {
+    const run = async (index: number, engineExtra: Record<string, unknown>) => {
+      const harness = await createDshHarness({
+        contextWindow: WINDOW,
+        defaultMaxTokens: 200,
+        engine: {
+          protectedRounds: 1,
+          reasoningReserveTokens: 0,
+          clipGranularityTokens: 600,
+          minGrowthTokens: 1_000_000,
+          modelId: "test-model",
+          ...engineExtra,
+        },
+      });
+      const session = await harness.createSession("engine-model-config-" + index);
+      harness.appendSystemHead(session);
+      for (let turn = 1; turn <= 3; turn += 1) {
+        harness.addRound(
+          session,
+          turn,
+          longText("user round " + turn, 120),
+          longText("assistant round " + turn, 120),
+        );
+      }
+      harness.closeTurn(session, 3);
+      session.append("turn/start", { turn: 4 });
+      session.append("step/start", { turn: 4, step: 1 });
+      const incoming = createUserMessage({
+        content: [{ type: "text", text: "继续任务。" }],
+        source: { kind: "user" },
+      });
+      return await waterfallOf<{ kind: string; messages: UserMessage[] }>(harness)(
+        "agent/pre-step",
+        {
+          agent: harness.agentFor(session),
+          messages: [incoming],
+          turn: 4,
+          step: 1,
+          signal: new AbortController().signal,
+          modelSelection: { provider: "test", model: "test-model" },
+        },
+        async () => ({ kind: "enter", messages: [incoming] }),
+      );
+    };
+
+    const defaultRun = await run(0, {});
+    expect(defaultRun.messages).toHaveLength(1);
+    const modelRun = await run(1, {
+      models: {
+        "test-model": {
+          thresholds: { compact: { percent: 25, absolute: 0 } },
+        },
+      },
+    });
+    expect(modelRun.messages).toHaveLength(2);
+    expect(userText(modelRun.messages[1]!)).toContain("ctx_compact");
+  });
 });
+
 
 

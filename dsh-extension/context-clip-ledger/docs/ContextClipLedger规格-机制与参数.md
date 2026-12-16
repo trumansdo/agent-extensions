@@ -102,7 +102,8 @@ ref 会话内唯一、不可复用；已归档/作废页不可再引用。活跃
 - 压缩：`baseMark=0.2`、`minGrowth=30000`、`granularity=50000`、`maxClipRounds=13`、`minSegmentTokens=256`。
 - 力度比：`compact=3`、`clip=6`、`rebase=16`、`force=4`（仅用于要求 `ratios.compact < clip < rebase`）。
 - 分词：`tokenizer.version=5.9.0`。
-- 加载顺序（高 → 低）：环境变量 `CLIP_LEDGER_*` > Cordis profile config（按 id 覆盖，可用 `configFile` 指向外部 YAML）> 包内 `config.yml`。
+- 加载顺序（高 → 低）：环境变量 `CLIP_LEDGER_*` > Cordis `models[modelId]` > Cordis 全局 profile config（可用 `configFile` 指向外部 YAML）> `config.yml` 的 `models[modelId]` > `config.yml` 共用配置。
+- 按模型覆盖：键支持 `provider/modelId` 与裸 `modelId`，前者优先；引擎每次按当前会话实际路由模型解析有效配置。
 - 启动时 `ts-dsh/config-file.ts` 用 zod schema 校验格式，并调用 `assertConfigInvariants()` 校验关系；缺文件/格式错误/关系冲突直接拒绝启动。
 
 环境变量 `CLIP_LEDGER_*` 用于真机回归调参（阈值支持 `*_PERCENT` 与 `*_TOKENS`），测试 setup 会清除它们；不是生产配置主入口。
@@ -141,5 +142,6 @@ ref 会话内唯一、不可复用；已归档/作废页不可再引用。活跃
 - 真实 LLM 驱动的完整 headless agent loop 与跨进程恢复目前依赖手动真机回归（需 API key）；自动测试覆盖真实 DSH 服务与 Cordis 事件。
 - 原文永不截断、永不删除；压缩只生成新剪报页并通过 `surfaceOp.replace` 遮蔽旧节点，原事件保留供 `ctx_recall` 调阅；索引与召回递归展开 replace 链（剪报页 / tool-result-pruner / image-offload）回到原始事件。
 - 组合层禁用 `compaction-basic` 与 `tool-result-pruner`；宿主级 `spill-policy`（超大工具输出落 spill 文件并附 locator）与 `image-offload`（图片预算错误兜底）仍独立存在。
+
 
 

@@ -37,11 +37,15 @@ dsh --profile headless --patch cordis.yml "你的任务"
 
 ## 关键配置
 
-配置分三层，优先级从高到低：
+配置按以下优先级合并（高 → 低）：
 
 1. **环境变量 `CLIP_LEDGER_*`**：用于真机回归/诊断，最高优先级。
-2. **Cordis 插件 config**：在 profile 的 `cordis.patch.yml` 里按 `id: context-clip-ledger` 覆盖；可用 `configFile` 指向另一个独立 YAML 文件。
-3. **包内独立配置文件 [`config.yml`](./config.yml)**：所有参数默认值与注释都在这里；插件启动时由 `ts-dsh/config-file.ts` 读取，经 zod schema 与 `assertConfigInvariants()` 校验。`ts-core/config.ts` 的 `CONFIG` 保留同值兜底与宿主无关类型。
+2. **Cordis 按模型覆盖 `models[modelId]`**：profile 的 `cordis.patch.yml` 里可按实际模型覆盖。
+3. **Cordis 插件全局 config**：profile 的 `cordis.patch.yml` 里按 `id: context-clip-ledger` 覆盖；可用 `configFile` 指向另一份独立 YAML。
+4. **`config.yml` 的 `models[modelId]`**：按模型覆盖共用配置。
+5. **`config.yml` 共用配置**：所有参数的默认值与注释都在这里；由 `ts-dsh/config-file.ts` 读取，经 zod schema 与 `assertConfigInvariants()` 校验。`ts-core/config.ts` 的 `CONFIG` 保留同值兜底与宿主无关类型。
+
+模型覆盖键按 `provider/modelId`（如 `deepseek-official/deepseek-flash`）优先于裸 `modelId`（如 `deepseek-flash`）匹配；运行时用当前会话实际路由到的模型解析，pre-step 日志会记录命中的 `model` / `modelConfig`。
 
 profile 覆盖示例（`~/.dsh/profiles/<profile>/cordis.patch.yml`）：
 
@@ -52,6 +56,22 @@ profile 覆盖示例（`~/.dsh/profiles/<profile>/cordis.patch.yml`）：
     thresholds:
       compact: { percent: 35, absolute: 0 }
     configFile: D:/path/to/my-context-clip-ledger.yml   # 可选：改用外部独立文件
+```
+
+在 `config.yml` 里按模型覆盖共用配置示例：
+
+```yaml
+models:
+  deepseek-flash:
+    contextWindow: 1048576
+    thresholds:
+      compact: { percent: 40, absolute: 0 }
+    protection:
+      reasoningReserve: 2048
+  deepseek-official/deepseek-v4-pro:
+    contextWindow: 200000
+    thresholds:
+      compact: { absolute: 50000, percent: 0 }
 ```
 
 `config.yml` 主要参数（1M 窗口默认值）：
@@ -90,6 +110,7 @@ cargo test --lib
 ```
 
 本地开发时 `@deepseek-ai/*` 通过 peerDependencies 由 DSH 宿主提供；本仓库的 `node_modules/@deepseek-ai` 用 junction 指向宿主安装（`node_modules` 不入库）。
+
 
 
 

@@ -10,6 +10,17 @@ modelId: deepseek-chat
 # null 表示从宿主模型/request header 解析
 contextWindow: null
 
+# 按模型覆盖共用配置（可选）：键支持 "modelId" 或 "provider/modelId"，只需写要覆盖的字段。
+# 匹配优先级：provider/modelId > modelId；环境变量仍最高。
+models: {}
+# models:
+#   deepseek-flash:
+#     contextWindow: 1048576
+#     thresholds:
+#       compact: { percent: 40, absolute: 0 }
+#     protection:
+#       reasoningReserve: 2048
+
 thresholds:
   compact: { percent: 40, absolute: 400000 }
   clip: { percent: 70, absolute: 700000 }

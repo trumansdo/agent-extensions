@@ -1,10 +1,12 @@
-// ts-dsh/config-file.ts —— 独立配置文件 config.yml 的加载、校验与覆盖合并
+// ts-dsh/config-file.ts —— 独立配置文件 config.yml 的加载、校验与按模型覆盖合并
 //
-// 默认读取包根目录 config.yml；优先级（高 → 低）：
-//   环境变量 CLIP_LEDGER_* > Cordis 插件 config（profile 覆盖）> config.yml
+// 默认读取包根目录 config.yml；配置优先级（高 → 低）：
+//   环境变量 CLIP_LEDGER_* > Cordis models[modelId] > Cordis 全局 config
+//   > config.yml models[modelId] > config.yml 共用配置
 //
-// Cordis config 仍保留兼容入口：旧扁平字段（protectedRounds / minGrowthTokens / ...）
-// 与嵌套字段（thresholds / protection / compaction / ratios / tokenizer）都可覆盖；
+// 模型键匹配顺序：provider/modelId（如 deepseek-official/deepseek-flash）优先于裸 modelId
+// （如 deepseek-flash）。Cordis config 仍保留旧扁平字段（protectedRounds / minGrowthTokens / ...）
+// 与嵌套字段（thresholds / protection / compaction / ratios / tokenizer）覆盖；
 // configFile 可让某个 profile 改用独立的外部 YAML 文件。
 
 import { readFileSync } from "node:fs";
@@ -59,6 +61,63 @@ const ratiosSchema = z
 
 const tokenizerSchema = z.object({ version: z.string().min(1) }).strict();
 
+const thresholdPatchSchema = z
+  .object({
+    absolute: z.number().finite().nonnegative().optional(),
+    percent: z.number().finite().nonnegative().max(100).optional(),
+  })
+  .strict();
+
+const thresholdsPatchSchema = z
+  .object({
+    compact: thresholdPatchSchema.optional(),
+    clip: thresholdPatchSchema.optional(),
+    force: thresholdPatchSchema.optional(),
+    reject: thresholdPatchSchema.optional(),
+  })
+  .strict();
+
+const protectionPatchSchema = z
+  .object({
+    recentRounds: z.number().int().positive().optional(),
+    visibleOutputFloor: z.number().int().positive().optional(),
+    reasoningReserve: z.number().int().nonnegative().optional(),
+    recallDefaultTokens: z.number().int().positive().optional(),
+  })
+  .strict();
+
+const compactionPatchSchema = z
+  .object({
+    baseMark: z.number().finite().gt(0).lt(1).optional(),
+    minGrowth: z.number().int().positive().optional(),
+    granularity: z.number().int().positive().optional(),
+    maxClipRounds: z.number().int().positive().optional(),
+    minSegmentTokens: z.number().int().positive().optional(),
+  })
+  .strict();
+
+const ratiosPatchSchema = z
+  .object({
+    compact: z.number().finite().gt(1).optional(),
+    clip: z.number().finite().gt(1).optional(),
+    rebase: z.number().finite().gt(1).optional(),
+    force: z.number().finite().gt(1).optional(),
+  })
+  .strict();
+
+const tokenizerPatchSchema = z.object({ version: z.string().min(1).optional() }).strict();
+
+const modelOverrideSchema = z
+  .object({
+    contextWindow: z.number().int().positive().nullable().optional(),
+    thresholds: thresholdsPatchSchema.optional(),
+    protection: protectionPatchSchema.optional(),
+    compaction: compactionPatchSchema.optional(),
+    ratios: ratiosPatchSchema.optional(),
+    tokenizer: tokenizerPatchSchema.optional(),
+  })
+  .strict();
+
 const fileConfigSchema = z
   .object({
     modelId: z.string().min(1).optional(),
@@ -75,42 +134,10 @@ const fileConfigSchema = z
     compaction: compactionSchema,
     ratios: ratiosSchema,
     tokenizer: tokenizerSchema,
+    models: z.record(z.string().min(1), modelOverrideSchema).optional(),
   })
   .strict();
 
-type FileConfig = z.infer<typeof fileConfigSchema>;
-type ThresholdPatch = Partial<RuntimeThresholds["compact"]>;
-
-export interface ClipLedgerConfig {
-  configFile?: string;
-  logDir?: string;
-  modelId?: string;
-  contextWindow?: number | null;
-  protectedRounds?: number;
-  minGrowthTokens?: number;
-  clipGranularityTokens?: number;
-  minSegmentTokens?: number;
-  maxClipRounds?: number;
-  reasoningReserveTokens?: number;
-  thresholds?: {
-    compact?: ThresholdPatch;
-    clip?: ThresholdPatch;
-    force?: ThresholdPatch;
-    reject?: ThresholdPatch;
-  };
-  protection?: Partial<RuntimeConfig["protection"]>;
-  compaction?: Partial<RuntimeConfig["compaction"]>;
-  ratios?: Partial<RuntimeConfig["ratios"]>;
-  tokenizer?: Partial<RuntimeConfig["tokenizer"]>;
-}
-
-export interface LoadedClipLedgerConfig {
-  readonly runtime: RuntimeConfig;
-  readonly modelId: string;
-  readonly contextWindow: number | null;
-  readonly configFile: string;
-  readonly logDir?: string;
-}
 const runtimeSchema = z
   .object({
     thresholds: z
@@ -129,6 +156,54 @@ const runtimeSchema = z
   })
   .strict();
 
+type FileConfig = z.infer<typeof fileConfigSchema>;
+type ThresholdPatch = Partial<RuntimeThresholds["compact"]>;
+
+export interface ModelOverride {
+  contextWindow?: number | null;
+  thresholds?: {
+    compact?: ThresholdPatch;
+    clip?: ThresholdPatch;
+    force?: ThresholdPatch;
+    reject?: ThresholdPatch;
+  };
+  protection?: Partial<RuntimeConfig["protection"]>;
+  compaction?: Partial<RuntimeConfig["compaction"]>;
+  ratios?: Partial<RuntimeConfig["ratios"]>;
+  tokenizer?: Partial<RuntimeConfig["tokenizer"]>;
+}
+
+export interface ClipLedgerConfig extends ModelOverride {
+  configFile?: string;
+  logDir?: string;
+  modelId?: string;
+  protectedRounds?: number;
+  minGrowthTokens?: number;
+  clipGranularityTokens?: number;
+  minSegmentTokens?: number;
+  maxClipRounds?: number;
+  reasoningReserveTokens?: number;
+  models?: Record<string, ModelOverride>;
+}
+
+export interface ResolvedModelConfig {
+  readonly modelId: string;
+  readonly modelKey: string | null;
+  readonly contextWindow: number | null;
+  readonly runtime: RuntimeConfig;
+  readonly configFile: string;
+  readonly logDir?: string;
+}
+
+export interface LoadedClipLedgerConfig {
+  /** 回退模型（config.yml modelId）解析后的有效配置，供启动日志/默认值使用。 */
+  readonly runtime: RuntimeConfig;
+  readonly modelId: string;
+  readonly contextWindow: number | null;
+  readonly configFile: string;
+  readonly logDir?: string;
+  resolveForModel(modelId?: string | null, provider?: string | null): ResolvedModelConfig;
+}
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -172,34 +247,61 @@ function runtimeFromFile(raw: FileConfig): RuntimeConfig {
   };
 }
 
-function applyCordisOverrides(runtime: RuntimeConfig, overrides: ClipLedgerConfig): void {
-  const t = overrides.thresholds;
-  if (t?.compact !== undefined) {
-    runtime.thresholds.compact = { ...runtime.thresholds.compact, ...t.compact };
+function cloneRuntime(runtime: RuntimeConfig): RuntimeConfig {
+  return {
+    thresholds: {
+      compact: { ...runtime.thresholds.compact },
+      clip: { ...runtime.thresholds.clip },
+      rebase: { ...runtime.thresholds.rebase },
+      force: { ...runtime.thresholds.force },
+      reject: { ...runtime.thresholds.reject },
+    },
+    protection: { ...runtime.protection },
+    compaction: { ...runtime.compaction },
+    ratios: { ...runtime.ratios },
+    tokenizer: { ...runtime.tokenizer },
+  };
+}
+
+function applyThresholdOverrides(
+  runtime: RuntimeConfig,
+  thresholds: ModelOverride["thresholds"],
+): void {
+  if (thresholds === undefined) return;
+  if (thresholds.compact !== undefined) {
+    runtime.thresholds.compact = { ...runtime.thresholds.compact, ...thresholds.compact };
   }
-  if (t?.clip !== undefined) {
-    runtime.thresholds.clip = { ...runtime.thresholds.clip, ...t.clip };
+  if (thresholds.clip !== undefined) {
+    runtime.thresholds.clip = { ...runtime.thresholds.clip, ...thresholds.clip };
     runtime.thresholds.rebase = { ...runtime.thresholds.clip };
   }
-  if (t?.force !== undefined) {
-    runtime.thresholds.force = { ...runtime.thresholds.force, ...t.force };
+  if (thresholds.force !== undefined) {
+    runtime.thresholds.force = { ...runtime.thresholds.force, ...thresholds.force };
   }
-  if (t?.reject !== undefined) {
-    runtime.thresholds.reject = { ...runtime.thresholds.reject, ...t.reject };
+  if (thresholds.reject !== undefined) {
+    runtime.thresholds.reject = { ...runtime.thresholds.reject, ...thresholds.reject };
   }
-  if (overrides.protection !== undefined) {
-    runtime.protection = { ...runtime.protection, ...overrides.protection };
+}
+
+function applyModelOverride(runtime: RuntimeConfig, override: ModelOverride): void {
+  applyThresholdOverrides(runtime, override.thresholds);
+  if (override.protection !== undefined) {
+    runtime.protection = { ...runtime.protection, ...override.protection };
   }
-  if (overrides.compaction !== undefined) {
-    runtime.compaction = { ...runtime.compaction, ...overrides.compaction };
+  if (override.compaction !== undefined) {
+    runtime.compaction = { ...runtime.compaction, ...override.compaction };
   }
-  if (overrides.ratios !== undefined) {
-    runtime.ratios = { ...runtime.ratios, ...overrides.ratios };
+  if (override.ratios !== undefined) {
+    runtime.ratios = { ...runtime.ratios, ...override.ratios };
   }
-  if (overrides.tokenizer !== undefined) {
-    runtime.tokenizer = { ...runtime.tokenizer, ...overrides.tokenizer };
+  if (override.tokenizer !== undefined) {
+    runtime.tokenizer = { ...runtime.tokenizer, ...override.tokenizer };
   }
-  // 旧扁平字段（兼容已有 profile / 测试夹具）；放在嵌套覆盖之后，语义更直观。
+}
+
+function applyCordisGlobalOverrides(runtime: RuntimeConfig, overrides: ClipLedgerConfig): void {
+  applyModelOverride(runtime, overrides);
+  // 旧扁平字段（兼容已有 profile / 测试夹具）；放在嵌套覆盖之后。
   if (overrides.protectedRounds !== undefined) {
     runtime.protection.recentRounds = overrides.protectedRounds;
   }
@@ -271,10 +373,48 @@ function applyEnvOverrides(runtime: RuntimeConfig, contextWindow: number | null)
   return contextWindow;
 }
 
+function normalizeWindow(value: number | null | undefined): number | null {
+  if (value === null || value === undefined) return null;
+  return Number.isFinite(value) && value > 0 ? Math.floor(value) : null;
+}
+
+function pickModelOverride(
+  map: Readonly<Record<string, ModelOverride>> | undefined,
+  modelId: string,
+  provider: string | null,
+): { key: string; override: ModelOverride } | null {
+  if (map === undefined) return null;
+  const keys: string[] = [];
+  if (provider !== null && provider.length > 0) keys.push(provider + "/" + modelId);
+  keys.push(modelId);
+  for (const key of keys) {
+    const override = map[key];
+    if (override !== undefined) return { key, override };
+  }
+  return null;
+}
+
+function validateRuntime(runtime: RuntimeConfig, configFile: string, label: string): RuntimeConfig {
+  const checked = runtimeSchema.safeParse(runtime);
+  if (!checked.success) {
+    const detail = checked.error.issues
+      .map((issue) => `${issue.path.join(".") || "<root>"}: ${issue.message}`)
+      .join("; ");
+    throw new Error(`config_effective_invalid: ${configFile} (${label}): ${detail}`);
+  }
+  assertConfigInvariants(checked.data);
+  return checked.data;
+}
+function splitModelKey(key: string): { provider: string | null; modelId: string } {
+  const split = key.indexOf("/");
+  if (split <= 0 || split === key.length - 1) return { provider: null, modelId: key };
+  return { provider: key.slice(0, split), modelId: key.slice(split + 1) };
+}
+
 /**
- * 加载独立配置文件并合并 Cordis 覆盖与环境变量，最后做 schema 与不变量校验。
- * @param overrides - Cordis 插件 config；可含 configFile 指向外部 YAML。
- * @returns 已校验的运行时配置、模型回退名、窗口覆盖与配置文件路径。
+ * 加载独立配置文件并返回按模型解析器。加载时会校验共用配置、所有配置的模型覆盖与回退模型。
+ * @param overrides - Cordis 插件 config；可含 configFile 指向外部 YAML、models 按模型覆盖。
+ * @returns 已校验配置与 `resolveForModel(modelId, provider)`。
  */
 export function loadClipLedgerConfig(overrides: ClipLedgerConfig = {}): LoadedClipLedgerConfig {
   const configFile =
@@ -282,30 +422,65 @@ export function loadClipLedgerConfig(overrides: ClipLedgerConfig = {}): LoadedCl
       ? resolve(process.cwd(), overrides.configFile)
       : DEFAULT_CONFIG_FILE;
   const raw = readFileConfig(configFile);
-  const runtime = runtimeFromFile(raw);
-  applyCordisOverrides(runtime, overrides);
+  const sharedRuntime = runtimeFromFile(raw);
+  const fileModels = raw.models ?? {};
+  const cordisModels = overrides.models ?? {};
+  const fallbackModelId = overrides.modelId ?? raw.modelId ?? "deepseek-chat";
 
-  let contextWindow: number | null =
-    overrides.contextWindow !== undefined ? overrides.contextWindow : raw.contextWindow ?? null;
-  if (contextWindow !== null && (!Number.isFinite(contextWindow) || contextWindow <= 0)) {
-    contextWindow = null;
-  }
-  contextWindow = applyEnvOverrides(runtime, contextWindow);
+  const resolveForModel = (
+    modelId?: string | null,
+    provider?: string | null,
+  ): ResolvedModelConfig => {
+    const targetModel = modelId !== undefined && modelId !== null && modelId.trim() !== ""
+      ? modelId.trim()
+      : fallbackModelId;
+    const runtime = cloneRuntime(sharedRuntime);
+    const fileMatch = pickModelOverride(fileModels, targetModel, provider ?? null);
+    if (fileMatch !== null) applyModelOverride(runtime, fileMatch.override);
 
-  const checked = runtimeSchema.safeParse(runtime);
-  if (!checked.success) {
-    const detail = checked.error.issues
-      .map((issue) => `${issue.path.join(".") || "<root>"}: ${issue.message}`)
-      .join("; ");
-    throw new Error(`config_effective_invalid: ${configFile}: ${detail}`);
+    // Cordis 全局覆盖高于 config.yml 的模型覆盖；Cordis models 覆盖又高于 Cordis 全局。
+    applyCordisGlobalOverrides(runtime, overrides);
+    const cordisMatch = pickModelOverride(cordisModels, targetModel, provider ?? null);
+    if (cordisMatch !== null) applyModelOverride(runtime, cordisMatch.override);
+
+    let contextWindow = normalizeWindow(raw.contextWindow);
+    if (fileMatch?.override.contextWindow !== undefined) {
+      contextWindow = normalizeWindow(fileMatch.override.contextWindow);
+    }
+    if (overrides.contextWindow !== undefined) {
+      contextWindow = normalizeWindow(overrides.contextWindow);
+    }
+    if (cordisMatch?.override.contextWindow !== undefined) {
+      contextWindow = normalizeWindow(cordisMatch.override.contextWindow);
+    }
+    contextWindow = applyEnvOverrides(runtime, contextWindow);
+
+    const checked = validateRuntime(runtime, configFile, `model=${targetModel}`);
+    const modelKey = cordisMatch?.key ?? fileMatch?.key ?? null;
+    return {
+      modelId: targetModel,
+      modelKey,
+      contextWindow,
+      runtime: checked,
+      configFile,
+      ...(overrides.logDir !== undefined ? { logDir: overrides.logDir } : {}),
+    };
+  };
+
+  // 启动即校验全部显式模型覆盖，避免坏配置拖到实际请求才爆。
+  const explicitKeys = new Set<string>([...Object.keys(fileModels), ...Object.keys(cordisModels)]);
+  for (const key of explicitKeys) {
+    const { provider, modelId } = splitModelKey(key);
+    resolveForModel(modelId, provider);
   }
-  assertConfigInvariants(checked.data);
+  const fallback = resolveForModel(fallbackModelId, null);
   return {
-    runtime: checked.data,
-    modelId: overrides.modelId ?? raw.modelId ?? "deepseek-chat",
-    contextWindow,
+    runtime: fallback.runtime,
+    modelId: fallbackModelId,
+    contextWindow: fallback.contextWindow,
     configFile,
     ...(overrides.logDir !== undefined ? { logDir: overrides.logDir } : {}),
+    resolveForModel,
   };
 }
 
