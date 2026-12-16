@@ -1,12 +1,12 @@
 {
-  "name": "@anthropic/context-clip-ledger",
+  "name": "@trumansdo/context-clip-ledger",
   "version": "0.3.0",
   "description": "ContextClipLedger — DSH 剪报式上下文压缩 backend（Rust NAPI + session log 投影）",
   "main": "./index.ts",
   "types": "./index.ts",
   "napi": {
     "binaryName": "clip_ledger",
-    "packageName": "@anthropic/context-clip-ledger",
+    "packageName": "@trumansdo/context-clip-ledger",
     "targets": [
       "x86_64-pc-windows-msvc",
       "x86_64-unknown-linux-gnu",
