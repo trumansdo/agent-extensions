@@ -182,6 +182,89 @@ function snippet(text: string, needle: string): string {
   return slice.length < normalized.length ? `${slice}…` : slice;
 }
 
+export interface ArchiveSearchDoc {
+  readonly ref: string;
+  readonly content: string;
+}
+
+/**
+ * 构造给 Rust Tantivy + cang-jie 排序的文档集：每页摘要 + 递归展开的原文节选。
+ * 只取最近 maxPages 页并截断，避免 ctx_index 单次调用输入过大。
+ */
+export function buildArchiveSearchDocs(
+  pages: readonly ArchivedPage[],
+  events: readonly SessionEvent[],
+  maxPages = 200,
+  maxCharsPerPage = 4000,
+): ArchiveSearchDoc[] {
+  const eventBySeq = new Map<number, SessionEvent>();
+  for (const event of events) eventBySeq.set(event.seq, event);
+  const docs: ArchiveSearchDoc[] = [];
+  for (const page of pages.slice(-maxPages)) {
+    const summaryPart = page.summary.slice(0, Math.min(maxCharsPerPage, 1200));
+    const remaining = Math.max(0, maxCharsPerPage - summaryPart.length - 1);
+    let originals = "";
+    if (remaining > 0) {
+      for (const seq of expandOriginalSeqs(eventBySeq, page.shadowedSeqs)) {
+        const event = eventBySeq.get(seq);
+        if (!event) continue;
+        const text = textOfEvent(event).replace(/\s+/g, " ").trim();
+        if (!text) continue;
+        const room = remaining - originals.length - 1;
+        if (room <= 0) break;
+        originals += (originals ? "\n" : "") + text.slice(0, room);
+      }
+    }
+    const content = [summaryPart, originals].filter((part) => part.trim().length > 0).join("\n");
+    if (content.trim().length > 0) docs.push({ ref: page.ref, content });
+  }
+  return docs;
+}
+
+/** 把 Tantivy 命中的 ref 还原为与线性检索相同结构的 ArchiveSearchHit。 */
+export function archiveSearchHitForPage(
+  page: ArchivedPage,
+  events: readonly SessionEvent[],
+  query: string,
+): ArchiveSearchHit {
+  const needle = query.trim();
+  const lower = needle.toLowerCase();
+  if (page.summary.toLowerCase().includes(lower)) {
+    return {
+      ref: page.ref,
+      kind: clipKindLabel(page.kind),
+      preview: snippet(page.summary, needle),
+      tokens: page.shadowedTokenCount,
+      active: page.active,
+      matched: "summary",
+    };
+  }
+  const eventBySeq = new Map<number, SessionEvent>();
+  for (const event of events) eventBySeq.set(event.seq, event);
+  for (const seq of expandOriginalSeqs(eventBySeq, page.shadowedSeqs)) {
+    const event = eventBySeq.get(seq);
+    if (!event) continue;
+    const text = textOfEvent(event);
+    if (!text.toLowerCase().includes(lower)) continue;
+    return {
+      ref: page.ref,
+      kind: clipKindLabel(page.kind),
+      preview: snippet(text, needle),
+      tokens: page.shadowedTokenCount,
+      active: page.active,
+      matched: "original",
+    };
+  }
+  return {
+    ref: page.ref,
+    kind: clipKindLabel(page.kind),
+    preview: snippet(page.summary, needle),
+    tokens: page.shadowedTokenCount,
+    active: page.active,
+    matched: "summary",
+  };
+}
+
 export function searchArchivedPages(
   pages: readonly ArchivedPage[],
   events: readonly SessionEvent[],

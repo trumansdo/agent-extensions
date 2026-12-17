@@ -1164,3 +1164,22 @@ node scripts/build-native.mjs -> clip_ledger.win32-x64-msvc.node (9,530,880 byte
 - 模型可见面：系统提示改写为「插件自动装订，模型只读剪报册，必要时走档案馆；只有最后重编提示才调用 ctx_rebase」；工具定义由 6 个减为 4 个；工具回执/状态文案同步。
 - 文档：设计文档、规格、技术实现文档、README 同步到 v3.0；如实写明 Desktop/TUI preset 隔离域仍挂宿主 compaction-basic/pruner，真正唯一 backend 需 DSH host-level 覆盖点（不绑定自定义 preset）。
 - 测试：新增 deterministic-clip.test.ts（4）与 boundary-fallback.test.ts（2）；更新 dsh-engine / dsh-nudges / tool-definitions / system-prompt / model-surface-language / config 测试；当前 21 files / 105 tests passed；tsc 0 error；Rust 37 passed（未改 Rust ABI；Desktop 占用 .node 无法原地重建，生成器暂放 ts-core）。
+### 13. 锁定 Rust 依赖矩阵与全部确定性库接入（2026-12-17）
+
+- 版本核对：Qwen 文档多处版本有误/偏旧。`tiktoken` 实际最新 5.9.2（当前 5.9.0 就是同一 crate，3.0.0 是错的；已升 5.9.2 并改用 `encoding_for_model` / `model_to_encoding`，DeepSeek/Qwen 使用 `deepseek_v3/v4`、`qwen2/qwen3_5`，不再一律映射 `cl100k_base`）。
+- 兼容冲突：`tantivy-jieba 0.20/0.21` 依赖 `tantivy ^0.26.0` 与 `jieba-rs ^0.10/0.11`，不能配 `tantivy 0.27.0`；改用 `cang-jie 0.22.0`（`tantivy ^0.27` + `jieba-rs ^0.11`）。`jieba-rs` 最新 0.12.1，但与 cang-jie 对齐 pin 0.11.0（并启用 `tfidf` feature）。`chunk 0.10.2` 自带 `text-splitter ^0.18`，与 0.33.6 并存。树语法 crate 对 `tree-sitter` 只是 dev-dependency，`tree-sitter 0.27.3` 可用。
+- 最终锁定矩阵（全部 `=`）：tiktoken 5.9.2；text-splitter 0.33.6；chunk 0.10.2；jieba-rs 0.11.0；opencc-jieba-rs 0.9.1；tree-sitter 0.27.3 + rust 0.24.2 / typescript 0.23.2 / javascript 0.25.0 / python 0.25.0 / json 0.24.8；regex 1.13.2；strsim 0.11.1；txtfp 0.3.2；petgraph 0.8.3；tantivy 0.27.0；cang-jie 0.22.0。**不引入 ort / candle**：语义 embedding 层对确定性剪报非必需，Qwen 文档也说默认关闭；去掉避免额外模型/运行时。
+- 新增 `src/clip.rs`（`clip-rules-v2-rust`）：Rust 确定性剪报生成器，真实使用上述全部库：
+  - `chunk` + `text-splitter`：语义切块与句子/长度切分（原文子串）；
+  - `jieba-rs` TF-IDF 关键词 + `opencc-jieba-rs` 繁简归一：只用于打分/去重/关键词，展示保留原文；
+  - `tree-sitter` + 5 个 grammar：抽取代码签名/导入/JSON key；
+  - `regex`：约束/路径/版本/错误线索；
+  - `strsim` + `txtfp` SimHash：近重复折叠；
+  - `petgraph::algo::page_rank`：剩余散文 TextRank 兜底加权；
+  - `tiktoken`：逐候选预算与最终页 token 计价。
+  - 输出契约保持：报头 +「留着的话」+「只留指针」+ 调阅指引；每消息最多 3 个保留片段；同输入字节一致；无时间戳/随机数。
+- 新增 `src/archive_rank.rs`：`rankArchive` NAPI，内存 Tantivy 索引 + cang-jie（`TokenizerOption::ForSearch`，否则长中文实体整段成一个 token 会查不到）+ BM25；返回按 score/ref 稳定排序的命中。`ctx_index` 优先调用它，旧 `.node` 或失败时回退原有线性子串检索。
+- TS 接线：`ts-core/engine.ts` 增加可选 `generateClip?` / `rankArchive?`；`compaction-engine.ts` 优先走 native，失败/旧二进制回退 TS 生成器与子串检索；`archive.ts` 增加 `buildArchiveSearchDocs` / `archiveSearchHitForPage`；`native.ts` 支持 `CLIP_LEDGER_NATIVE_PATH` 临时指定二进制；`test/setup-env.ts` 清环境变量后自动指向 `.dev.node`（若存在）。
+- 本机构建坑修复：全局 cargo dev profile `debug=1` 时 cc-rs 给 MSVC cl.exe 加 `/Z7`，长路径触发 `D8050`；项目 `.cargo/config.toml` 增加 `[profile.dev] debug=0`。`cc 1.13.0` 在 MSVC 分批归档出现 `LNK1104`，升级锁到 1.14.0 后正常。
+- 测试：Rust 新增 clip.rs 3 例 + archive_rank.rs 2 例，共 **42 passed**；TS 新增 `native-clip-archive.test.ts`（2 例），全量 **22 files / 107 tests passed**（使用新 `.dev.node` 真实调用 native generateClip/rankArchive）；`tsc --noEmit` 0 error。
+- 待用户操作：当前 Desktop 进程仍锁根目录 `clip_ledger.win32-x64-msvc.node`；新 release 二进制已构建到 `target/release/clip_ledger.dll` 并复制为 `clip_ledger.win32-x64-msvc.dev.node` 供测试。关闭 DSH 后运行 `node scripts/build-native.mjs` 即可替换正式 `.node`。

@@ -3,8 +3,10 @@
 // 所有 #[napi] 入口必须 catch_unwind，panic 转 JS 异常，不拖垮宿主。
 // Rust 侧不持有权威状态——只持有可重建派生缓存。
 
+mod archive_rank;
 mod cache_registry;
 mod capacity;
+mod clip;
 mod compactor;
 mod config;
 mod planner;
@@ -12,7 +14,7 @@ mod tokenizer;
 
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Mutex;
 
 use cache_registry::CacheRegistry;
@@ -104,6 +106,30 @@ impl ClipLedger {
                 )))
             }
         }
+    }
+
+    /// 档案馆 Tantivy + cang-jie BM25 排序：输入查询与文档，输出稳定命中的 JSON。
+    #[napi]
+    pub fn rank_archive(&self, input_json: String) -> Result<String> {
+        unwrap_catch(
+            catch_unwind(AssertUnwindSafe(|| archive_rank::rank_archive(&input_json))),
+            "rank_archive",
+        )
+    }
+
+    /// 确定性剪报生成（零模型）：输入消息区间与预算，输出稳定剪报页正文 JSON。
+    #[napi]
+    pub fn generate_clip(&self, input_json: String) -> Result<String> {
+        let inner = self
+            .inner
+            .lock()
+            .map_err(|e| Error::from_reason(e.to_string()))?;
+        unwrap_catch(
+            catch_unwind(AssertUnwindSafe(|| {
+                clip::generate_clip(&inner.tokenizer, &input_json)
+            })),
+            "generate_clip",
+        )
     }
 
     /// 容量联合计算：分词 + 窗口解析 + 密度校准 + 幻影计算。

@@ -36,7 +36,7 @@ import {
 } from "@deepseek-ai/dsh-llm";
 import type { ContentBlock, LlmResolvedModelInfo } from "@deepseek-ai/dsh-llm";
 import { SessionSeq } from "@deepseek-ai/dsh-session";
-import type { Session, UserMessage } from "@deepseek-ai/dsh-session";
+import type { Session, SessionEvent, UserMessage } from "@deepseek-ai/dsh-session";
 import type {} from "@deepseek-ai/dsh-session-data";
 import type {} from "@deepseek-ai/dsh-system-prompt";
 import type {} from "@deepseek-ai/dsh-tools";
@@ -52,7 +52,12 @@ import { loadNativeEngine } from "../ts-core/native.ts";
 import { MESSAGE_OVERHEAD_TOKENS } from "../ts-core/token-count.ts";
 import { CLIP_LEDGER_SECTION_NAME, CLIP_LEDGER_SYSTEM_SECTION } from "../ts-core/system-prompt.ts";
 import { frameCheckpointContent } from "../ts-core/checkpoint-frame.ts";
-import { CLIP_GENERATOR_VERSION, generateDeterministicClip } from "../ts-core/deterministic-clip.ts";
+import {
+  CLIP_GENERATOR_VERSION,
+  generateDeterministicClip,
+  type ClipSourceMessage,
+  type GeneratedClip,
+} from "../ts-core/deterministic-clip.ts";
 import {
   RangeValidationError,
   appendProjectedNodes,
@@ -79,9 +84,14 @@ import {
   type GatePolicy,
 } from "../ts-core/gate.ts";
 import {
+  archiveSearchHitForPage,
+  buildArchiveSearchDocs,
   buildArchivedPages,
+  findArchivedPage,
   recallArchivedContent,
   searchArchivedPages,
+  type ArchiveSearchHit,
+  type ArchivedPage,
 } from "./archive.ts";
 import {
   NUDGE_SOURCE_KIND,
@@ -1063,6 +1073,52 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
     }
   }
 
+  private generateClipPage(input: {
+    readonly kind: ClipKind;
+    readonly ref: string;
+    readonly rangeStartSeq: number;
+    readonly rangeEndSeq: number;
+    readonly originalTokens: number;
+    readonly targetTokens: number;
+    readonly modelId: string;
+    readonly messages: readonly ClipSourceMessage[];
+  }): (GeneratedClip & { readonly generatorVersion?: string }) | null {
+    const nativeGenerate = this.native.generateClip;
+    if (typeof nativeGenerate === "function") {
+      try {
+        const raw = nativeGenerate.call(this.native, JSON.stringify(input));
+        const parsed = raw
+          ? (JSON.parse(raw) as Partial<GeneratedClip> & { generatorVersion?: unknown })
+          : null;
+        if (
+          parsed &&
+          typeof parsed.text === "string" &&
+          typeof parsed.tokens === "number" &&
+          typeof parsed.keptFragments === "number" &&
+          typeof parsed.pointerLines === "number"
+        ) {
+          return {
+            text: parsed.text,
+            tokens: parsed.tokens,
+            keptFragments: parsed.keptFragments,
+            pointerLines: parsed.pointerLines,
+            ...(typeof parsed.generatorVersion === "string"
+              ? { generatorVersion: parsed.generatorVersion }
+              : {}),
+          };
+        }
+      } catch (error) {
+        this.log.warn("CompactionEngine", "Rust 剪报生成失败，回退 TS 确定性生成器", {
+          error: errorText(error),
+        });
+      }
+    }
+    return generateDeterministicClip({
+      ...input,
+      countTokens: (text) => this.native.countTokens(input.modelId, text),
+    });
+  }
+
   private async autoCompactRange(args: AutoCompactArgs): Promise<CompactionResult> {
     const nodes = args.read.snapshot.nodes;
     const startIdx = nodes.findIndex((node) => node.seq === args.startSeq);
@@ -1110,7 +1166,7 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
     let lastError: unknown;
     for (const target of targets) {
       args.signal?.throwIfAborted();
-      const generated = generateDeterministicClip({
+      const generated = this.generateClipPage({
         kind: args.kind,
         ref: args.ref,
         rangeStartSeq: first.seq,
@@ -1119,7 +1175,6 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
         targetTokens: target,
         modelId: args.route.modelId,
         messages,
-        countTokens: (text) => this.native.countTokens(args.route.modelId, text),
       });
       if (generated === null) continue;
       try {
@@ -1135,7 +1190,7 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
           turnMode: args.turnMode,
           sourceCommandId: args.sourceCommandId,
           summaryProvider: "context-clip-ledger",
-          summaryModel: CLIP_GENERATOR_VERSION,
+          summaryModel: generated.generatorVersion ?? CLIP_GENERATOR_VERSION,
           flush: args.flush,
         });
         this.log.info("CompactionEngine", "确定性剪报生成完成", {
@@ -1552,6 +1607,42 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
     };
   }
 
+  private rankArchiveMatches(
+    query: string,
+    pages: readonly ArchivedPage[],
+    events: readonly SessionEvent[],
+  ): ArchiveSearchHit[] {
+    const needle = query.trim();
+    if (!needle) return [];
+    const nativeRank = this.native.rankArchive;
+    if (typeof nativeRank === "function") {
+      try {
+        const docs = buildArchiveSearchDocs(pages, events);
+        if (docs.length > 0) {
+          const raw = nativeRank.call(this.native, JSON.stringify({ query: needle, docs }));
+          const parsed = raw ? (JSON.parse(raw) as { hits?: Array<{ ref?: unknown }> }) : null;
+          const refs = Array.isArray(parsed?.hits)
+            ? parsed.hits
+                .map((hit) => hit?.ref)
+                .filter((ref): ref is string => typeof ref === "string")
+            : [];
+          const ranked: ArchiveSearchHit[] = [];
+          for (const ref of refs) {
+            if (ranked.length >= 5) break;
+            const page = findArchivedPage(pages, ref);
+            if (page) ranked.push(archiveSearchHitForPage(page, events, needle));
+          }
+          if (ranked.length > 0) return ranked;
+        }
+      } catch (error) {
+        this.log.warn("CompactionEngine", "Rust 档案馆排序失败，回退线性检索", {
+          error: errorText(error),
+        });
+      }
+    }
+    return searchArchivedPages(pages, events, needle, 5);
+  }
+
   private async runIndexTool(
     agent: Agent,
     args: unknown,
@@ -1563,7 +1654,7 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
     const session = agent.session;
     const events = await session.readEvents();
     const pages = buildArchivedPages(session, events);
-    const matches = searchArchivedPages(pages, events, query, 5);
+    const matches = this.rankArchiveMatches(query, pages, events);
     return { status: "ok", query, matches };
   }
 

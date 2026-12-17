@@ -9,11 +9,13 @@ DSH 0.3.0-rc.1 / rc.2 的剪报式上下文压缩 backend：常规 compact / cli
   - 成批装订（compact）：旧桌面一次剪成 seg{N} 页；
   - 日常补页（clip）：新增够了自动剪成一批 c{N} 页；
   - 整本重编（rebase）：底座顶到 ceiling 时自动重编成 R{N}；
-  - 以上全部由 ts-core/deterministic-clip.ts 确定性生成，不调用模型、不发 nudge。
+  - 以上全部由 Rust `src/clip.rs` 确定性生成（旧 `.node` 才回退到 `ts-core/deterministic-clip.ts`），不调用模型、不发 nudge。
+  - Rust 生成器锁定栈：text-splitter / chunk / jieba-rs / opencc-jieba-rs / tree-sitter（Rust/TS/JS/Python/JSON）/ regex / strsim / txtfp / petgraph / tiktoken 5.9.2。
 - 剪报页正文只含：原文片段 + 指针 + 省略标记 + 调阅指引，不生成摘要叙事；同输入字节一致；不截断原文。
 - 每次落页写紧邻四事件：compaction/start → compaction/summary（unmarked）→ user/message replace → compaction/end；被剪原文永不删除。
 - 模型可见文本一律剪报语言：报头、剪报册、桌上、档案馆；审计词只留在代码、事件、日志、规格。
 - 重启后从 session log + sessionData 状态 clip-ledger 重建；档案馆（ctx_index / ctx_recall）按需扫日志还原历史原文。
+- ctx_index 优先走 Rust `rankArchive`：Tantivy 0.27 内存索引 + cang-jie（jieba-rs 0.11 ForSearch 分词）BM25 排序；旧 `.node` 或排序失败时回退线性子串检索。未引入 ort/candle 语义 embedding 层。
 - 模型只保留一个写入口 ctx_rebase：必须先收到剪报机的「最后重编」边界提示，按提示范围连续覆盖；其它情况调用会被拒绝。
 ## 宿主已知限制（重要）
 
@@ -60,7 +62,7 @@ cordis.yml 仅用于 --patch 临时加载（并启用 headless 的 credentials �
 |---|---|
 | ctx_rebase | 仅在边界提示后使用的最后重编入口；按插件提示范围提交 R{N} |
 | ctx_status | 查看报头 / 剪报册 / 桌上厚度、保护区与剪报机下一步自动动作 |
-| ctx_index | 在档案馆检索旧页或原文预览 |
+| ctx_index | 在档案馆检索旧页或原文预览（Rust Tantivy + cang-jie BM25；旧二进制回退子串） |
 | ctx_recall | 按剪报页 ref 或 m{N} 调阅原文（硬预算，不切片） |
 
 常规 ctx_clip / ctx_compact 写摘要工具已移除。工具均按 DSH 规则串行调度（未声明 concurrency-safe）。
@@ -108,7 +110,7 @@ ratios.compact/clip/rebase/force 现在作为确定性生成器的目标压缩�
 - config.yml：独立配置文件（全部参数默认值与注释）。
 - ts-core/：确定性剪报生成器、规划、闸门、剪报框定、工具契约、系统提示、配置类型与兜底。
 - ts-dsh/：DSH backend、sessionData 状态、surface 快照、档案馆、工具适配、配置加载与覆盖合并。
-- src/：Rust NAPI 引擎（tiktoken 分词与宿主无关容量/抽取端口）。
+- src/：Rust NAPI 引擎（tiktoken 分词、容量/抽取端口、`clip.rs` 确定性剪报、`archive_rank.rs` 档案馆排序）。
 - test/：Vitest；test/helpers/dsh-harness.ts 使用真实 DSH SessionStore / SessionData / TokenMeter / SystemPrompt / ToolsService / NativeToolRegistry。
 - docs/ 与 PROGRESS.md：设计、规格、技术实现与迭代记录。
 
@@ -120,3 +122,7 @@ ratios.compact/clip/rebase/force 现在作为确定性生成器的目标压缩�
     cargo test --lib
 
 本地开发时 @deepseek-ai/* 通过 peerDependencies 由 DSH 宿主提供；node_modules 不入库。
+
+原生依赖锁定矩阵见 `Cargo.toml`（全部 `=` 精确版本）：tiktoken 5.9.2、text-splitter 0.33.6、chunk 0.10.2、jieba-rs 0.11.0（+tfidf）、opencc-jieba-rs 0.9.1、tree-sitter 0.27.3、regex 1.13.2、strsim 0.11.1、txtfp 0.3.2、petgraph 0.8.3、tantivy 0.27.0、cang-jie 0.22.0。注意 tantivy-jieba 0.20/0.21 依赖 tantivy ^0.26，不能与 tantivy 0.27 混用，因此用 cang-jie 替代。
+
+构建注意：本项目 `.cargo/config.toml` 把 dev/test 的 `debug` 设为 0，避免 MSVC `cl.exe /Z7` 在长命令/路径下触发 D8050；`Cargo.lock` 需要 `cc >= 1.14.0`（1.13.0 在 MSVC 分批归档时可能出现 LNK1104）。如果 DSH 正在运行，正式 `clip_ledger.win32-x64-msvc.node` 会被进程锁住；先关闭 DSH 再执行 `node scripts/build-native.mjs`，或临时用 `CLIP_LEDGER_NATIVE_PATH` 指向新产品做验证。

@@ -66,6 +66,10 @@ export interface ClipLedgerEngine {
     toolsSchemaJson?: string | null,
     configOverridesJson?: string | null,
   ): string;
+  /** 确定性剪报页生成（Rust 侧；旧 .node 无此方法时由 TS 兜底）。 */
+  generateClip?(inputJson: string): string;
+  /** 档案馆 Tantivy + cang-jie BM25 检索排序。 */
+  rankArchive?(inputJson: string): string;
   /** 直接走 Rust tiktoken 计数（摘要、单条消息、召回预算）。 */
   countTokens(modelId: string, text: string): number;
   gateCheck(capacityResultJson: string, checkpointsJson: string): string;

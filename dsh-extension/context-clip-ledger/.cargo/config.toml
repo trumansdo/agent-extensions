@@ -2,3 +2,9 @@
 # （CRYPT_E_REVOCATION_OFFLINE），这里只对本项目关闭该检查。
 [http]
 check-revoke = false
+
+# 本项目包含多个 C/C++ 依赖（tree-sitter / zstd / jieba / opencc / tantivy）。
+# 全局 cargo 配置打开了 debug=1，cc-rs 会给 MSVC cl.exe 加 /Z7；命令/路径较长时
+# 触发 D8050（无法执行 c1.dll / 调试记录过长）。本项目 dev/test 不需要 C 调试信息。
+[profile.dev]
+debug = 0

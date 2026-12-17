@@ -37,17 +37,21 @@ export function loadNativeEngine(configJson: string): ClipLedgerEngine {
   const tried: string[] = [];
   let reason = "no_candidate_file";
 
+  const explicit = process.env.CLIP_LEDGER_NATIVE_PATH?.trim();
+  const candidates: string[] = [];
+  if (explicit) candidates.push(explicit);
   for (const name of candidateNames()) {
-    for (const root of roots) {
-      const p = join(root, name);
-      tried.push(p);
-      if (!existsSync(p)) continue;
-      try {
-        const mod = req(p) as { ClipLedger: new (configJson: string) => ClipLedgerEngine };
-        return new mod.ClipLedger(configJson);
-      } catch (err) {
-        reason = `${p}: ${String(err)}`;
-      }
+    for (const root of roots) candidates.push(join(root, name));
+  }
+
+  for (const p of candidates) {
+    tried.push(p);
+    if (!existsSync(p)) continue;
+    try {
+      const mod = req(p) as { ClipLedger: new (configJson: string) => ClipLedgerEngine };
+      return new mod.ClipLedger(configJson);
+    } catch (err) {
+      reason = `${p}: ${String(err)}`;
     }
   }
 
