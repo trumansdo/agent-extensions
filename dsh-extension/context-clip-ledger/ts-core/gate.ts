@@ -2,12 +2,12 @@
 //
 // 决策顺序（规格 §3.2 / 终版实施引导 §5.2）：
 //   0. I4 硬不变量：输入 + 输出预留 > 窗口；本回合未兜底过 → force，否则 reject。
-//   1. floor >= ceiling → nudge_rebase（整本重编）。
-//   2. total > compactAt 且本 epoch 尚未 compact → nudge_compact（成批装订）。
-//   3. floor < ceiling 且自上次 clip 后增长 >= minGrowth → nudge_clip（日常减速）。
+//   1. floor >= ceiling → 自动 rebase（整本重编）。
+//   2. total > compactAt 且本 epoch 尚未 compact → 自动 compact（成批装订）。
+//   3. floor < ceiling 且自上次 clip 后增长 >= minGrowth → 自动 clip（日常补页）。
 //   4. 否则 pass。
 //
-// 这里只做判定，不改会话。token 数一律由调用方从宿主 tokenMeter 与 native 计数取得。
+// 这里只做判定，不改会话；动作枚举保留 nudge_* 作为内部历史名，实际由 pre-step 自动执行，只有边界兜底才提示模型。
 
 import { CONFIG, resolveThreshold, type RuntimeConfig } from "./config.ts";
 import {
@@ -15,6 +15,7 @@ import {
   type SurfaceSnapshot,
 } from "./surface-plan.ts";
 
+// 动作值保留 nudge_* 历史命名，避免破坏持久日志/测试兼容性；语义已是插件自动动作。
 export type GateAction =
   | "pass"
   | "force"

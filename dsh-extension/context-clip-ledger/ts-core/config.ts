@@ -52,6 +52,11 @@ export interface RuntimeTokenizer {
   version: string;
 }
 
+export interface RuntimeBoundary {
+  /** 仅在确定性 rebase 到达压缩上限时，允许一次模型边界兜底。 */
+  modelFallback: boolean;
+}
+
 /** 一份完整的运行时配置；生产由 config.yml 加载并校验，CONFIG 为同值兜底。 */
 export interface RuntimeConfig {
   thresholds: RuntimeThresholds;
@@ -59,12 +64,13 @@ export interface RuntimeConfig {
   compaction: RuntimeCompaction;
   ratios: RuntimeRatios;
   tokenizer: RuntimeTokenizer;
+  boundary: RuntimeBoundary;
 }
 export const CONFIG: RuntimeConfig = {
   thresholds: {
-    /** Total > compactAt 且本 epoch 未 compact → nudge_compact（40%） */
+    /** Total > compactAt 且本 epoch 未 compact → 自动 compact（40%） */
     compact: { absolute: 400_000, percent: 40 } as Threshold,
-    /** Floor >= ceiling → nudge_rebase；同时是剪报册厚度上限（70%） */
+    /** Floor >= ceiling → 自动 rebase；同时是剪报册厚度上限（70%） */
     clip: { absolute: 700_000, percent: 70 } as Threshold,
     /** 兼容别名 */
     rebase: { absolute: 700_000, percent: 70 } as Threshold,
@@ -109,6 +115,11 @@ export const CONFIG: RuntimeConfig = {
   tokenizer: {
     /** tiktoken 版本；进入 Rust 缓存键 */
     version: "5.9.0",
+  },
+
+  boundary: {
+    /** 常规 compact/clip/rebase 零模型；仅 rebase 压到上限时允许一次模型兜底 */
+    modelFallback: true,
   },
 };
 
@@ -155,6 +166,21 @@ export function checkConfigInvariants(cfg: RuntimeConfig = CONFIG): ConfigInvari
   }
   if (rejectPct > 0 && !(rejectPct < 100)) {
     push("reject_ge_100", `reject(${rejectPct}%) 必须 < 100%`);
+  }
+
+  // 纯绝对值阈值（percent=0）时也要保证顺序，避免 *_TOKENS 把阈值倒置。
+  const cAbs = cfg.thresholds.compact.absolute;
+  const lAbs = cfg.thresholds.clip.absolute;
+  const fAbs = cfg.thresholds.force.absolute;
+  const rAbs = cfg.thresholds.reject.absolute;
+  if (compactPct === 0 && ceilingPct === 0 && cAbs > 0 && lAbs > 0 && !(cAbs < lAbs)) {
+    push("compact_ge_ceiling_absolute", `compactAt(${cAbs}) 必须 < ceiling(${lAbs})`);
+  }
+  if (ceilingPct === 0 && forcePct === 0 && lAbs > 0 && fAbs > 0 && !(lAbs < fAbs)) {
+    push("ceiling_ge_force_absolute", `ceiling(${lAbs}) 必须 < force(${fAbs})`);
+  }
+  if (forcePct === 0 && rejectPct === 0 && fAbs > 0 && rAbs > 0 && !(fAbs < rAbs)) {
+    push("force_ge_reject_absolute", `force(${fAbs}) 必须 < reject(${rAbs})`);
   }
 
   const { compact: rc, clip: rl, rebase: rr } = cfg.ratios;

@@ -41,7 +41,7 @@ function renderStatus(result: ClipToolResultValue): string {
     "- 当前总厚度：约 " + String(result.total_weight ?? 0) + " token",
   ];
   if (layout !== null && layout.length > 0) {
-    lines.push("待写版面：");
+    lines.push("剪报机自动安排：");
     for (const item of layout) {
       lines.push(
         "  " + String(item.ref ?? "") + "：" + String(item.range ?? "") +
@@ -106,19 +106,9 @@ function renderOutcome(toolName: string, value: unknown): Array<{ type: "text"; 
   }
 
   switch (toolName) {
-    case "ctx_clip":
-      return textBlock(
-        `剪报已贴好：${(result.refs ?? []).join("、") || "（无）"}；` +
-          `本次约省下 ${Number(result.tokens_reclaimed ?? 0)} token。`,
-      );
-    case "ctx_compact":
-      return textBlock(
-        `成批装订完成：${(result.refs ?? []).join("、") || "（无）"}；` +
-          `本次约省下 ${Number(result.tokens_reclaimed ?? 0)} token。`,
-      );
     case "ctx_rebase":
       return textBlock(
-        `整本重编完成，新页：${(result.refs ?? []).join("、") || "（无）"}；` +
+        `最后重编完成，新页：${(result.refs ?? []).join("、") || "（无）"}；` +
           `本次约省下 ${Number(result.tokens_reclaimed ?? 0)} token。`,
       );
     case "ctx_status":

@@ -1148,3 +1148,19 @@ node scripts/build-native.mjs -> clip_ledger.win32-x64-msvc.node (9,530,880 byte
 - 引擎不再在构造时固定一份阈值：`resolveRoute()` 按当前会话实际路由模型解析 `ResolvedRoute`（含有效 `RuntimeConfig`），`readView/evaluatePreStepView/forceCompact/runClipTool/runCompactTool/runRebaseTool/runStatusTool/runRecallTool` 都改用该模型的有效配置；pre-step 日志新增 `model` / `modelConfig`。
 - 新增测试：`test/config-file.test.ts` 增加 2 例（modelId/provider-modelId 覆盖与完整优先级）；`test/dsh-nudges.test.ts` 增加真实 waterfall 例，验证同一会话不同 `models["test-model"].thresholds.compact` 会改变 `nudge_compact` 判定。
 - 验证：tsc 0 error；Vitest **18 files / 96 tests**；Rust 37 passed。`n
+
+### 12. 零模型确定性剪报改造（2026-12-17）
+
+- 目标：保留原 S/C/R/T 闭环（gate、epoch、baseMark、保护区、工具配对、四事件事务、sessionData fold、archive/recall、config），把 compact / clip / rebase 的常规生成器从模型换成确定性剪报；模型只在确定性 rebase 到压缩上限时做一次边界兜底。
+- 新增 `ts-core/deterministic-clip.ts`（CLIP_GENERATOR_VERSION=clip-rules-v1）：句子/长行切分、按角色与约束/路径/数字线索打分、精确去重、每消息限 3 个保留片段、工具结果/旧剪报指针化、预算裁剪、固定顺序渲染；输出含「留着的话」「只留指针」「调阅指引」，同输入字节一致；无时间戳/随机数。
+- 引擎改造：
+  - pre-step 门控判定后直接在真实 surface 上执行 `runAutoClipStep`：compact/clip/rebase 自动落页，常规路径不再发 nudge、不再等模型调工具；
+  - claimed 消息只进入 planning snapshot 供门控/保护区规划，不进入真实事务；
+  - 一次 pre-step 至多自动执行一轮动作，随后重评门控并处理 force/reject；
+  - `ctx_clip` / `ctx_compact` 写摘要工具从模型工具面移除；`ctx_rebase` 保留为唯一边界兜底入口，必须先由插件发一次边界提示（同一 epoch 一次），否则返回 no_pending_plan；
+  - 确定性 rebase 失败且 floor - rebaseTokens < ceiling、boundary.modelFallback=true 时才进入边界兜底；失败不假成功；
+  - 修复：modelInfoFor 临时失败不再永久缓存 null；compactNow 保留 ManualCompactionError 真实语义；纯 absolute 阈值倒置校验。
+- 配置：新增 boundary.modelFallback（默认 true，支持 CLIP_LEDGER_BOUNDARY_MODEL_FALLBACK=0/1，及 Cordis nested/flat 覆盖）；config.yml、config-file schema 与默认 CONFIG 同步。
+- 模型可见面：系统提示改写为「插件自动装订，模型只读剪报册，必要时走档案馆；只有最后重编提示才调用 ctx_rebase」；工具定义由 6 个减为 4 个；工具回执/状态文案同步。
+- 文档：设计文档、规格、技术实现文档、README 同步到 v3.0；如实写明 Desktop/TUI preset 隔离域仍挂宿主 compaction-basic/pruner，真正唯一 backend 需 DSH host-level 覆盖点（不绑定自定义 preset）。
+- 测试：新增 deterministic-clip.test.ts（4）与 boundary-fallback.test.ts（2）；更新 dsh-engine / dsh-nudges / tool-definitions / system-prompt / model-surface-language / config 测试；当前 21 files / 105 tests passed；tsc 0 error；Rust 37 passed（未改 Rust ABI；Desktop 占用 .node 无法原地重建，生成器暂放 ts-core）。

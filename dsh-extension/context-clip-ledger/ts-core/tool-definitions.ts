@@ -1,8 +1,9 @@
 // ts-core/tool-definitions.ts —— 工具契约的唯一来源（宿主无关）
 //
-// DSH / PI 适配器都从这里取定义，禁止各自维护一份 schema。
-// 描述只写"怎么调用"，概念模型统一放在系统提示的 ContextClipLedger 一节，
-// 这样 tool 描述和 nudge 都能引用同一份权威说明。
+// 常规 compact / clip / rebase 已由插件自动完成，不再向模型暴露写摘要的剪报工具。
+// 仅保留：
+//   - ctx_rebase：确定性重编到达压缩上限时的最后模型兜底（受插件提示控制）；
+//   - ctx_status / ctx_index / ctx_recall：只读状态与档案馆调阅。
 // 措辞一律用剪报语言（剪报 / 版面 / 档案 / 档案馆），不用内部等式。
 
 export interface ToolDefinition {
@@ -11,21 +12,21 @@ export interface ToolDefinition {
   parameters: Record<string, unknown>;
 }
 
-const RANGE_SEGMENTS = {
+const REBASE_SEGMENTS = {
   type: "array",
-  description: "必须连续覆盖插件指定的整段桌面报纸，不能留缺口",
+  description: "必须连续覆盖插件在最后重编提示中给出的整段旧报纸，不能留缺口",
   items: {
     type: "object",
     properties: {
       range: {
         type: "object",
         properties: {
-          start: { type: "string", description: "起始消息 ref，如 m2" },
-          end: { type: "string", description: "结束消息 ref，如 m18" },
+          start: { type: "string", description: "起始消息编号，如 m2" },
+          end: { type: "string", description: "结束消息编号，如 m18" },
         },
         required: ["start", "end"],
       },
-      summary: { type: "string", description: "该格剪报上的字（写给下一轮的自己）" },
+      summary: { type: "string", description: "该格最后重编后的剪报内容（写给下一轮的自己）" },
     },
     required: ["range", "summary"],
   },
@@ -34,42 +35,18 @@ const RANGE_SEGMENTS = {
 export function toolDefinitions(): ToolDefinition[] {
   return [
     {
-      name: "ctx_clip",
+      name: "ctx_rebase",
       description:
-        "日常剪报：按插件给的格子编号（ref）逐格写字，一格都不能少、不能改名、不能与其他工具并行。剪报规矩见系统提示的 ContextClipLedger 一节。",
+        "最后重编（只在压缩上限的边界兜底使用）：只有剪报机发出最后重编提示时才调用；按提示给出的范围连续覆盖，不能自己发起、不能漏期、不能越界。",
       parameters: {
         type: "object",
-        properties: {
-          segments: {
-            type: "array",
-            items: {
-              type: "object",
-              properties: {
-                ref: { type: "string", description: "插件预分配的剪报页编号，如 c17" },
-                summary: { type: "string", description: "该格剪报上的字" },
-              },
-              required: ["ref", "summary"],
-            },
-          },
-        },
+        properties: { segments: REBASE_SEGMENTS },
         required: ["segments"],
       },
     },
     {
-      name: "ctx_compact",
-      description:
-        "成批装订：把插件指定的整段旧报纸一次剪完，segments 必须连续覆盖、不留缺口；每册成批装订一次，整本重编后才能再装订。剪报规矩见系统提示的 ContextClipLedger 一节。",
-      parameters: { type: "object", properties: { segments: RANGE_SEGMENTS }, required: ["segments"] },
-    },
-    {
-      name: "ctx_rebase",
-      description:
-        "整本重编：册子太厚时用 R{N} 换掉全部旧页，segments 必须连续覆盖插件指定的整段历史。剪报规矩见系统提示的 ContextClipLedger 一节。",
-      parameters: { type: "object", properties: { segments: RANGE_SEGMENTS }, required: ["segments"] },
-    },
-    {
       name: "ctx_status",
-      description: "查看剪报机当前状态：报头/剪报册/桌上几期各占多厚、保护中的最近几期、待写的版面。",
+      description: "查看剪报机当前状态：报头/剪报册/桌上几期各占多厚、保护中的最近几期、剪报机下一步会做什么。",
       parameters: { type: "object", properties: {} },
     },
     {
@@ -88,8 +65,8 @@ export function toolDefinitions(): ToolDefinition[] {
       parameters: {
         type: "object",
         properties: {
-          refs: { type: "array", items: { type: "string" }, description: "要召回的 ref 列表" },
-          max_tokens: { type: "number", description: "本次召回的 token 预算" },
+          refs: { type: "array", items: { type: "string" }, description: "要调阅的编号列表（剪报页编号或 m 编号）" },
+          max_tokens: { type: "number", description: "本次调阅的 token 预算" },
         },
         required: ["refs"],
       },
@@ -103,5 +80,3 @@ export const TOOL_NAMES = toolDefinitions().map((t) => t.name);
 export function registerTools(registry: { register: (def: unknown) => void }): void {
   for (const def of toolDefinitions()) registry.register(def);
 }
-
-

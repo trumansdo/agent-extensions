@@ -11,15 +11,15 @@ function obj(value: unknown): Record<string, unknown> {
 }
 
 describe("工具定义：单一来源与真实 schema 形状", () => {
-  it("6 个工具，名字稳定", () => {
+  it("4 个工具，名字稳定（常规剪报自动执行，不再向模型暴露写摘要工具）", () => {
     expect(TOOL_NAMES).toEqual([
-      "ctx_clip",
-      "ctx_compact",
       "ctx_rebase",
       "ctx_status",
       "ctx_index",
       "ctx_recall",
     ]);
+    expect(TOOL_NAMES).not.toContain("ctx_clip");
+    expect(TOOL_NAMES).not.toContain("ctx_compact");
   });
 
   it("PI 直接复用同一函数；DSH 适配器不改变 schema/描述", () => {
@@ -43,21 +43,12 @@ describe("工具定义：单一来源与真实 schema 形状", () => {
   it("每个工具的参数 schema 与必填项正确", () => {
     const byName = new Map(toolDefinitions().map((tool) => [tool.name, tool]));
 
-    const clip = obj(byName.get("ctx_clip")!.parameters);
-    expect(clip.type).toBe("object");
-    const clipSegments = obj(obj(clip.properties).segments);
-    expect(clipSegments.type).toBe("array");
-    const clipItem = obj(clipSegments.items);
-    expect(clipItem.required).toEqual(["ref", "summary"]);
-
-    for (const name of ["ctx_compact", "ctx_rebase"] as const) {
-      const params = obj(byName.get(name)!.parameters);
-      const segments = obj(obj(params.properties).segments);
-      const item = obj(segments.items);
-      expect(item.required).toEqual(["range", "summary"]);
-      const range = obj(obj(item.properties).range);
-      expect(range.required).toEqual(["start", "end"]);
-    }
+    const rebase = obj(byName.get("ctx_rebase")!.parameters);
+    const segments = obj(obj(rebase.properties).segments);
+    const item = obj(segments.items);
+    expect(item.required).toEqual(["range", "summary"]);
+    const range = obj(obj(item.properties).range);
+    expect(range.required).toEqual(["start", "end"]);
 
     const index = obj(byName.get("ctx_index")!.parameters);
     expect(index.required).toEqual(["query"]);
@@ -71,11 +62,11 @@ describe("工具定义：单一来源与真实 schema 形状", () => {
     expect(obj(status.properties ?? {})).toEqual({});
   });
 
-  it("三个剪报工具的描述指向系统提示同一节", () => {
-    for (const name of ["ctx_clip", "ctx_compact", "ctx_rebase"] as const) {
-      const tool = toolDefinitions().find((item) => item.name === name)!;
-      expect(tool.description).toContain("ContextClipLedger");
-      expect(tool.description.length).toBeGreaterThan(20);
-    }
+  it("ctx_rebase 是边界兜底工具，描述明确只在插件提示时调用", () => {
+    const tool = toolDefinitions().find((item) => item.name === "ctx_rebase")!;
+    expect(tool.description).toContain("最后重编");
+    expect(tool.description).toContain("只在压缩上限");
+    expect(tool.description).toContain("不能自己发起");
+    expect(tool.description.length).toBeGreaterThan(20);
   });
 });

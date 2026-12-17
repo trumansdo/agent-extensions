@@ -23,10 +23,8 @@ function rendererOf(name: string): (value: unknown) => string {
 }
 
 describe("模型可见输出：剪报行为模型语言边界", () => {
-  it("六个工具的回执/渲染文本只用剪报语言，不泄漏内部账本/协议词", () => {
+  it("四个工具的回执/渲染文本只用剪报语言，不泄漏内部账本/协议词", () => {
     const values: Record<string, unknown> = {
-      ctx_clip: { status: "ok", refs: ["c1", "c5"], tokens_reclaimed: 1200 },
-      ctx_compact: { status: "ok", refs: ["seg5"], tokens_reclaimed: 4000 },
       ctx_rebase: { status: "ok", refs: ["R2"], tokens_reclaimed: 9000 },
       ctx_status: {
         status: "ok",
@@ -38,7 +36,7 @@ describe("模型可见输出：剪报行为模型语言边界", () => {
         tail_weight: 900,
         total_weight: 12000,
         pending_layout: [{ ref: "c1", range: "m2–m5", tokens: 600 }],
-        next_action: "按待写版面调用 ctx_clip，每格都写、一格不少。",
+        next_action: "剪报机会在下一步自动补页，无需操作。",
       },
       ctx_index: {
         status: "ok",
@@ -53,12 +51,9 @@ describe("模型可见输出：剪报行为模型语言边界", () => {
       },
     };
 
-    const clip = rendererOf("ctx_clip")(values.ctx_clip);
-    expect(clip).toContain("剪报已贴好");
-    expect(rendererOf("ctx_compact")(values.ctx_compact)).toContain("成批装订完成");
-    expect(rendererOf("ctx_rebase")(values.ctx_rebase)).toContain("整本重编完成");
+    expect(rendererOf("ctx_rebase")(values.ctx_rebase)).toContain("最后重编完成");
     const status = rendererOf("ctx_status")(values.ctx_status);
-    for (const word of ["剪报机状态", "桌上", "剪报册", "待写版面", "厚度"]) {
+    for (const word of ["剪报机状态", "桌上", "剪报册", "剪报机自动安排", "厚度"]) {
       expect(status).toContain(word);
     }
     expect(rendererOf("ctx_index")(values.ctx_index)).toContain("档案馆匹配结果");
@@ -73,7 +68,7 @@ describe("模型可见输出：剪报行为模型语言边界", () => {
   });
 
   it("工具错误只向模型显示剪报语言 message，不暴露稳定错误码", () => {
-    const error = rendererOf("ctx_clip")({
+    const error = rendererOf("ctx_rebase")({
       status: "error",
       code: "plan_mismatch",
       message: "多出不存在的格子：c999",

@@ -48,3 +48,7 @@ ratios:
 
 tokenizer:
   version: "5.9.0"
+
+boundary:
+  # 常规 compact/clip/rebase 全部零模型；仅当确定性 rebase 到达压缩上限仍压不动时，允许一次受控模型兜底。
+  modelFallback: true

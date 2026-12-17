@@ -52,6 +52,7 @@ import { loadNativeEngine } from "../ts-core/native.ts";
 import { MESSAGE_OVERHEAD_TOKENS } from "../ts-core/token-count.ts";
 import { CLIP_LEDGER_SECTION_NAME, CLIP_LEDGER_SYSTEM_SECTION } from "../ts-core/system-prompt.ts";
 import { frameCheckpointContent } from "../ts-core/checkpoint-frame.ts";
+import { CLIP_GENERATOR_VERSION, generateDeterministicClip } from "../ts-core/deterministic-clip.ts";
 import {
   RangeValidationError,
   appendProjectedNodes,
@@ -62,7 +63,6 @@ import {
   rangeLabel,
   selectRawRange,
   selectRebaseRange,
-  validateClipReply,
   validateSegmentCoverage,
   type ClipKind,
   type ClipPlan,
@@ -85,7 +85,7 @@ import {
 } from "./archive.ts";
 import {
   NUDGE_SOURCE_KIND,
-  extractiveMessagesForSeqs,
+  clipSourceMessagesForSeqs,
   readSurfaceSnapshot,
   textOfContent,
   type SessionRouteInfo,
@@ -94,7 +94,6 @@ import {
 import {
   readClipLedgerState,
   registerClipLedgerState,
-  isEpochCompactLocked,
   type ClipLedgerState,
 } from "./state.ts";
 import { buildDshTools, type ClipToolExecutor } from "./tools.ts";
@@ -115,6 +114,7 @@ interface EngineOptions {
   readonly minSegmentTokens: number;
   readonly maxClipRounds: number;
   readonly reasoningReserve: number;
+  readonly modelFallback: boolean;
 }
 
 interface ResolvedRoute extends SessionRouteInfo {
@@ -127,7 +127,9 @@ interface SessionTrack {
   turn: number | null;
   forceAttempted: boolean;
   lastClipTotal: number;
-  nudgedTurn: number | null;
+  /** 确定性 rebase 压到上限时记下当前 epoch；模型只在这次边界兜底一次。 */
+  boundaryFallbackEpoch: number | null;
+  boundaryAskedEpoch: number | null;
 }
 
 interface ReadView {
@@ -161,8 +163,10 @@ interface AutoCompactArgs {
   readonly agent: CompactionAgentContext;
   readonly read: SnapshotRead;
   readonly route: SessionRouteInfo;
-  readonly range: IndexedRange;
-  readonly kind: "force" | "compact";
+  readonly startSeq: SessionSeq;
+  readonly endSeq: SessionSeq;
+  readonly originalTokens: number;
+  readonly kind: ClipKind;
   readonly ref: string;
   readonly targetTokens: number;
   readonly turnMode: "current" | "standalone";
@@ -200,6 +204,7 @@ function resolveEngineOptions(runtime: RuntimeConfig): EngineOptions {
     minSegmentTokens: Math.max(1, Math.floor(runtime.compaction.minSegmentTokens)),
     maxClipRounds: Math.max(1, Math.floor(runtime.compaction.maxClipRounds)),
     reasoningReserve: Math.max(0, Math.floor(runtime.protection.reasoningReserve)),
+    modelFallback: runtime.boundary.modelFallback,
   };
 }
 
@@ -256,7 +261,7 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
   private readonly log = getLogger();
   private readonly defaultOptions: EngineOptions;
   private readonly tracks = new WeakMap<Session, SessionTrack>();
-  private readonly modelInfoCache = new Map<string, LlmResolvedModelInfo | null>();
+  private readonly modelInfoCache = new Map<string, LlmResolvedModelInfo>();
   private readonly overflowRetries = new WeakMap<Session, number>();
 
   constructor(ctx: Context, config: ClipLedgerConfig = {}) {
@@ -370,7 +375,7 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
   private trackOf(session: Session): SessionTrack {
     let track = this.tracks.get(session);
     if (!track) {
-      track = { turn: null, forceAttempted: false, lastClipTotal: 0, nudgedTurn: null };
+      track = { turn: null, forceAttempted: false, lastClipTotal: 0, boundaryFallbackEpoch: null, boundaryAskedEpoch: null };
       this.tracks.set(session, track);
     }
     return track;
@@ -381,7 +386,6 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
     if (track.turn === turn) return;
     track.turn = turn;
     track.forceAttempted = false;
-    track.nudgedTurn = null;
   }
 
   private async modelInfoFor(
@@ -390,18 +394,19 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
     signal?: AbortSignal,
   ): Promise<LlmResolvedModelInfo | null> {
     const key = provider + "/" + model;
-    if (this.modelInfoCache.has(key)) return this.modelInfoCache.get(key) ?? null;
+    const cached = this.modelInfoCache.get(key);
+    if (cached !== undefined) return cached;
     try {
       const info = await this.ctx.llm.resolveModelInfo(provider, model, signal);
-      this.modelInfoCache.set(key, info);
-      return info;
+      if (info !== null && info !== undefined) this.modelInfoCache.set(key, info);
+      return info ?? null;
     } catch (error) {
       this.log.warn("CompactionEngine", "宿主未解析模型窗口，本次仅禁用自动闸门", {
         provider,
         model,
         error: errorText(error),
       });
-      this.modelInfoCache.set(key, null);
+      // 临时失败不得永久缓存；下一次路由解析会重新尝试。
       return null;
     }
   }
@@ -539,8 +544,10 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
     const session = agent.session;
     this.beginTurn(session, payload.turn);
     const track = this.trackOf(session);
+    let autoAttempted = false;
 
-    for (let attempt = 0; attempt < 2; attempt += 1) {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      if (payload.signal.aborted) return { reject: false };
       const evaluated = await this.evaluatePreStepView(
         session,
         payload.messages,
@@ -561,9 +568,7 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
         window: evaluated.route.contextWindow,
         reservedOutput: evaluated.route.reservedOutput,
         nodes: evaluated.read.snapshot.nodes.length,
-        rawNodes: evaluated.rawRange
-          ? evaluated.rawRange.endIdx - evaluated.rawRange.startIdx + 1
-          : 0,
+        rawNodes: evaluated.rawRange ? evaluated.rawRange.endIdx - evaluated.rawRange.startIdx + 1 : 0,
         activePages: evaluated.state.checkpoints.length,
         rebaseEpoch: evaluated.state.rebaseEpoch,
         compactedAtEpoch: evaluated.state.compactedAtEpoch,
@@ -571,48 +576,203 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
       });
 
       if (evaluated.gate.action === "reject") return { reject: true };
-      if (evaluated.gate.action !== "force") return { reject: false };
-      if (track.forceAttempted) return { reject: true };
 
-      track.forceAttempted = true;
-      try {
-        const before = evaluated.effectiveTotal;
-        const result = await this.forceCompact(agent, payload.signal, evaluated);
-        if (result !== null) {
-          const after = this.ctx.tokenMeter.measure(session).totalTokens;
-          this.rememberBaseline(session);
-          this.log.warn("CompactionEngine", "强制收桌完成", {
+      if (evaluated.gate.action === "force") {
+        if (track.forceAttempted) return { reject: true };
+        track.forceAttempted = true;
+        try {
+          const before = evaluated.effectiveTotal;
+          const result = await this.forceCompact(agent, payload.signal, evaluated);
+          if (result !== null) {
+            const after = this.ctx.tokenMeter.measure(session).totalTokens;
+            this.rememberBaseline(session);
+            this.log.warn("CompactionEngine", "强制收桌完成", {
+              sessionId: session.id,
+              compactionId: result.compactionId,
+              ref: "fc-range",
+              shadowed: result.shadowedSeqs.length,
+              shadowedTokenCount: result.shadowedTokenCount,
+              totalBefore: before,
+              totalAfter: after,
+            });
+          } else {
+            this.log.warn("CompactionEngine", "强制收桌找不到可剪区间", { sessionId: session.id });
+          }
+        } catch (error) {
+          this.log.error("CompactionEngine", "强制收桌失败", {
             sessionId: session.id,
-            compactionId: result.compactionId,
-            ref: "fc-range",
-            shadowed: result.shadowedSeqs.length,
-            shadowedTokenCount: result.shadowedTokenCount,
-            totalBefore: before,
-            totalAfter: after,
+            error: errorText(error),
           });
-        } else {
-          this.log.warn("CompactionEngine", "强制收桌找不到可剪区间", { sessionId: session.id });
         }
-      } catch (error) {
-        this.log.error("CompactionEngine", "强制收桌失败", {
-          sessionId: session.id,
-          error: errorText(error),
-        });
+        continue;
       }
+
+      if (
+        evaluated.gate.action === "nudge_compact" ||
+        evaluated.gate.action === "nudge_clip" ||
+        evaluated.gate.action === "nudge_rebase"
+      ) {
+        if (autoAttempted) break;
+        autoAttempted = true;
+        const outcome = await this.runAutoClipStep(agent, payload, evaluated);
+        if (outcome === "performed") continue;
+        break;
+      }
+      break;
     }
-    return { reject: track.forceAttempted };
+    return { reject: false };
   }
 
-  private latestNudgeText(read: SnapshotRead): string | null {
-    const surface = new Set<number>(read.snapshot.nodes.map((node) => node.seq));
-    for (let i = read.events.length - 1; i >= 0; i -= 1) {
-      const event = read.events[i];
-      if (!event || event.type !== "user/message") continue;
-      if (!surface.has(event.seq)) continue;
-      if (event.data.source.kind !== NUDGE_SOURCE_KIND) continue;
-      return textOfContent(event.data.content);
+  /**
+   * 零模型自动剪报：按门控动作在真实 surface 上直接生成确定性剪报页。
+   * performed 表示已落页并应重新评估；boundary 表示确定性 rebase 到上限；
+   * skipped 表示本轮没有可执行区间。
+   */
+  private async runAutoClipStep(
+    agent: Agent,
+    payload: PreStepPayloadLike,
+    evaluated: GateView,
+  ): Promise<"performed" | "boundary" | "skipped"> {
+    const session = agent.session;
+    const actual = await this.readView(session, agent.options, payload.modelSelection, payload.signal);
+    const turnMode = actual.state.openTurn !== null ? "current" : "standalone";
+    const action = evaluated.gate.action;
+
+    if (action === "nudge_compact") {
+      if (actual.state.compactedAtEpoch >= actual.state.rebaseEpoch) return "skipped";
+      if (actual.rawRange === null) return "skipped";
+      const tokens = sumRangeTokens(actual.read.snapshot, actual.rawRange);
+      if (tokens < actual.options.minSegmentTokens) return "skipped";
+      const first = actual.read.snapshot.nodes[actual.rawRange.startIdx];
+      const last = actual.read.snapshot.nodes[actual.rawRange.endIdx];
+      if (!first || !last) return "skipped";
+      const result = await this.autoCompactRange({
+        session,
+        agent,
+        read: actual.read,
+        route: actual.route,
+        startSeq: SessionSeq(first.seq),
+        endSeq: SessionSeq(last.seq),
+        originalTokens: tokens,
+        kind: "compact",
+        ref: "seg" + first.seq,
+        targetTokens: Math.max(24, Math.floor(tokens / Math.max(2, actual.route.runtime.ratios.compact))),
+        turnMode,
+        signal: payload.signal,
+      });
+      this.rememberBaseline(session);
+      this.log.info("CompactionEngine", "自动成批装订完成", {
+        sessionId: session.id,
+        ref: "seg" + first.seq,
+        compactionId: result.compactionId,
+        shadowed: result.shadowedSeqs.length,
+        shadowedTokenCount: result.shadowedTokenCount,
+      });
+      return "performed";
     }
-    return null;
+
+    if (action === "nudge_clip") {
+      const plan = actual.clipPlan;
+      if (plan === null || plan.segments.length === 0) return "skipped";
+      let performed = false;
+      for (const segment of plan.segments) {
+        payload.signal.throwIfAborted();
+        const result = await this.autoCompactRange({
+          session,
+          agent,
+          read: actual.read,
+          route: actual.route,
+          startSeq: SessionSeq(segment.startSeq),
+          endSeq: SessionSeq(segment.endSeq),
+          originalTokens: segment.tokens,
+          kind: "clip",
+          ref: segment.ref,
+          targetTokens: Math.max(24, Math.floor(segment.tokens / Math.max(2, actual.route.runtime.ratios.clip))),
+          turnMode,
+          signal: payload.signal,
+        });
+        performed = true;
+        this.log.info("CompactionEngine", "自动日常补页落页", {
+          sessionId: session.id,
+          ref: segment.ref,
+          compactionId: result.compactionId,
+          shadowed: result.shadowedSeqs.length,
+          rangeTokens: segment.tokens,
+        });
+      }
+      if (performed) this.rememberBaseline(session);
+      return performed ? "performed" : "skipped";
+    }
+
+    if (action === "nudge_rebase") {
+      if (actual.rebaseRange === null) return "skipped";
+      const tokens = sumRangeTokens(actual.read.snapshot, actual.rebaseRange);
+      if (tokens < actual.options.minSegmentTokens) return "skipped";
+      const first = actual.read.snapshot.nodes[actual.rebaseRange.startIdx];
+      const last = actual.read.snapshot.nodes[actual.rebaseRange.endIdx];
+      if (!first || !last) return "skipped";
+      const nextEpoch = actual.state.rebaseEpoch + 1;
+      try {
+        const result = await this.autoCompactRange({
+          session,
+          agent,
+          read: actual.read,
+          route: actual.route,
+          startSeq: SessionSeq(first.seq),
+          endSeq: SessionSeq(last.seq),
+          originalTokens: tokens,
+          kind: "rebase",
+          ref: "R" + nextEpoch,
+          targetTokens: Math.max(24, Math.floor(tokens / Math.max(2, actual.route.runtime.ratios.rebase))),
+          turnMode,
+          signal: payload.signal,
+        });
+        this.rememberBaseline(session);
+        const track = this.trackOf(session);
+        track.boundaryFallbackEpoch = null;
+        track.boundaryAskedEpoch = null;
+        this.log.info("CompactionEngine", "自动整本重编完成", {
+          sessionId: session.id,
+          ref: "R" + nextEpoch,
+          compactionId: result.compactionId,
+          shadowed: result.shadowedSeqs.length,
+          shadowedTokenCount: result.shadowedTokenCount,
+        });
+        return "performed";
+      } catch (error) {
+        if (!(error instanceof ManualCompactionError) || error.code !== "summary") throw error;
+        // 保护区/系统本身已把底座顶到 ceiling 时，rebase 再怎么压也救不回来，不能误请模型兜底。
+        if (evaluated.effectiveFloor - tokens >= actual.policy.ceiling) {
+          this.log.warn("CompactionEngine", "rebase 无法降低底座，跳过边界模型兜底", {
+            sessionId: session.id,
+            floor: evaluated.effectiveFloor,
+            rebaseTokens: tokens,
+            ceiling: actual.policy.ceiling,
+            error: errorText(error),
+          });
+          return "skipped";
+        }
+        if (!actual.options.modelFallback) {
+          this.log.warn("CompactionEngine", "确定性重编到达上限，模型兜底已关闭", {
+            sessionId: session.id,
+            error: errorText(error),
+          });
+          return "skipped";
+        }
+        const track = this.trackOf(session);
+        const alreadyPending = track.boundaryFallbackEpoch === actual.state.rebaseEpoch;
+        track.boundaryFallbackEpoch = actual.state.rebaseEpoch;
+        this.log.warn("CompactionEngine", "确定性重编压到上限，转入边界模型兜底", {
+          sessionId: session.id,
+          rebaseEpoch: actual.state.rebaseEpoch,
+          alreadyPending,
+          error: errorText(error),
+        });
+        return "boundary";
+      }
+    }
+
+    return "skipped";
   }
 
   private async buildNudge(
@@ -623,8 +783,7 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
     if (decision.kind !== "enter" || payload.signal.aborted) return null;
     const session = agent.session;
     const track = this.trackOf(session);
-    if (track.nudgedTurn === payload.turn) return null;
-
+    if (track.boundaryFallbackEpoch === null) return null;
     const view = await this.evaluatePreStepView(
       session,
       payload.messages,
@@ -632,75 +791,38 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
       payload.modelSelection,
       payload.signal,
     );
-    if (
-      view.gate.action !== "nudge_compact" &&
-      view.gate.action !== "nudge_clip" &&
-      view.gate.action !== "nudge_rebase"
-    ) {
+    if (!view.options.modelFallback) return null;
+    if (track.boundaryFallbackEpoch !== view.state.rebaseEpoch) return null;
+    if (track.boundaryAskedEpoch === view.state.rebaseEpoch) return null;
+    if (view.rebaseRange === null) return null;
+    const floor = computeFloorTokens(view.planningSnapshot, view.options.protectedRounds);
+    const rebaseTokens = sumRangeTokens(view.planningSnapshot, view.rebaseRange);
+    if (floor - rebaseTokens >= view.policy.ceiling) {
+      track.boundaryFallbackEpoch = null;
       return null;
     }
-
     const nodes = view.planningSnapshot.nodes;
-    let text: string | null = null;
-
-    if (view.gate.action === "nudge_compact") {
-      if (view.rawRange === null) return null;
-      const first = nodes[view.rawRange.startIdx];
-      const last = nodes[view.rawRange.endIdx];
-      if (!first || !last) return null;
-      const tokens = sumRangeTokens(view.planningSnapshot, view.rawRange);
-      text = [
-        "桌面上 " + rangeLabel(first.seq, last.seq) + " 这一段旧报纸该成批装订了（约 " + tokens + " token）。",
-        "请调用 ctx_compact({\"segments\":[{\"range\":{\"start\":\"" + modelRef(first.seq) +
-          "\",\"end\":\"" + modelRef(last.seq) + "\"},\"summary\":\"...\"}]})；",
-        "可以切成连续的几格，但必须覆盖整段，不能漏期、不能越界、不能碰最近几轮。",
-      ].join("\n");
-    } else if (view.gate.action === "nudge_clip") {
-      const plan = view.clipPlan;
-      if (!plan || plan.segments.some((segment) => segment.startSeq < 0)) return null;
-      const lines = plan.segments.map(
-        (segment) =>
-          segment.ref + ": " + rangeLabel(segment.startSeq, segment.endSeq) +
-          "（约 " + segment.tokens + " token）",
-      );
-      text = [
-        "剪报册该补页了。请按下面的格子逐格写字，调用 ctx_clip({\"segments\":[{\"ref\":\"...\",\"summary\":\"...\"}]})：",
-        ...lines,
-        "一格都不能少、不能改名、不能留空；没列出的期不要动。",
-      ].join("\n");
-    } else {
-      if (view.rebaseRange === null) return null;
-      const first = nodes[view.rebaseRange.startIdx];
-      const last = nodes[view.rebaseRange.endIdx];
-      if (!first || !last) return null;
-      const tokens = sumRangeTokens(view.planningSnapshot, view.rebaseRange);
-      text = [
-        "剪报册和桌面已经太厚（约 " + tokens + " token 的旧页堆在一起），该整本重编了。",
-        "请调用 ctx_rebase({\"segments\":[{\"range\":{\"start\":\"" + modelRef(first.seq) +
-          "\",\"end\":\"" + modelRef(last.seq) + "\"},\"summary\":\"...\"}]})；",
-        "把 " + rangeLabel(first.seq, last.seq) + " 的旧页和旧剪报一次换掉，segments 必须连续覆盖整段；旧页会作废。",
-      ].join("\n");
-    }
-
-    if (!text) return null;
-    const existing = this.latestNudgeText(view.read);
-    if (existing === text) {
-      track.nudgedTurn = payload.turn;
-      return null;
-    }
-
-    track.nudgedTurn = payload.turn;
-    this.log.info("CompactionEngine", "生成剪报版面提示", {
+    const first = nodes[view.rebaseRange.startIdx];
+    const last = nodes[view.rebaseRange.endIdx];
+    if (!first || !last) return null;
+    const tokens = sumRangeTokens(view.planningSnapshot, view.rebaseRange);
+    const text = [
+      "剪报册已经到压缩上限，普通剪报和确定性重编都压不动了（这一段约 " + tokens + " token）。",
+      "请做最后一次重编：调用 ctx_rebase({\"segments\":[{\"range\":{\"start\":\"" + modelRef(first.seq) +
+        "\",\"end\":\"" + modelRef(last.seq) + "\"},\"summary\":\"...\"}]})；",
+      "segments 必须连续覆盖 " + rangeLabel(first.seq, last.seq) + "，不能漏期、不能越界、不能碰最近几轮。",
+    ].join("\n");
+    this.trackOf(session).boundaryAskedEpoch = view.state.rebaseEpoch;
+    this.log.info("CompactionEngine", "生成边界重编提示", {
       sessionId: session.id,
-      action: view.gate.action,
-      nudgeText: text,
+      rebaseEpoch: view.state.rebaseEpoch,
+      range: rangeLabel(first.seq, last.seq),
     });
     return createUserMessage({
       content: [{ type: "text", text }],
       source: { kind: NUDGE_SOURCE_KIND },
     });
   }
-
   private assertRangeBoundaries(
     session: Session,
     startSeq: SessionSeq,
@@ -943,22 +1065,44 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
 
   private async autoCompactRange(args: AutoCompactArgs): Promise<CompactionResult> {
     const nodes = args.read.snapshot.nodes;
-    const first = nodes[args.range.startIdx];
-    const last = nodes[args.range.endIdx];
+    const startIdx = nodes.findIndex((node) => node.seq === args.startSeq);
+    const endIdx = nodes.findIndex((node) => node.seq === args.endSeq);
+    if (startIdx === -1 || endIdx === -1 || startIdx > endIdx) {
+      throw new ManualCompactionError("changed", "compaction range is no longer on the surface");
+    }
+    const first = nodes[startIdx];
+    const last = nodes[endIdx];
     if (!first || !last) {
       throw new ManualCompactionError("changed", "compaction range is no longer on the surface");
     }
     const seqs: number[] = [];
-    for (let i = args.range.startIdx; i <= args.range.endIdx; i += 1) {
+    const tokensBySeq = new Map<number, number>();
+    for (let i = startIdx; i <= endIdx; i += 1) {
       const node = nodes[i];
-      if (node) seqs.push(node.seq);
+      if (!node) continue;
+      seqs.push(node.seq);
+      tokensBySeq.set(node.seq, Math.max(0, node.tokens));
+    }
+    const originalTokens =
+      args.originalTokens > 0
+        ? args.originalTokens
+        : sumRangeTokens(args.read.snapshot, { startIdx, endIdx });
+    const messages = clipSourceMessagesForSeqs(
+      args.read.events,
+      seqs,
+      args.session,
+      tokensBySeq,
+    );
+    if (messages.length === 0) {
+      throw new ManualCompactionError("summary", "compaction range contains no readable text");
     }
 
     const targets = [
       Math.floor(args.targetTokens),
       Math.floor(args.targetTokens / 2),
+      96,
+      48,
       24,
-      16,
     ]
       .map((value) => Math.max(16, value))
       .filter((value, index, all) => all.indexOf(value) === index);
@@ -966,36 +1110,44 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
     let lastError: unknown;
     for (const target of targets) {
       args.signal?.throwIfAborted();
-      const messages = extractiveMessagesForSeqs(args.read.events, seqs, args.session);
-      if (messages.length === 0) {
-        throw new ManualCompactionError("summary", "compaction range contains no readable text");
-      }
-      const raw = this.native.extractiveSummarize(
-        args.route.modelId,
-        JSON.stringify(messages),
-        target,
-      );
-      const parsed = asRecord(JSON.parse(raw) as unknown);
-      const summaryText = typeof parsed.summary === "string" ? parsed.summary.trim() : "";
-      if (!summaryText) {
-        throw new ManualCompactionError("summary", "extractive summary produced no text");
-      }
+      const generated = generateDeterministicClip({
+        kind: args.kind,
+        ref: args.ref,
+        rangeStartSeq: first.seq,
+        rangeEndSeq: last.seq,
+        originalTokens,
+        targetTokens: target,
+        modelId: args.route.modelId,
+        messages,
+        countTokens: (text) => this.native.countTokens(args.route.modelId, text),
+      });
+      if (generated === null) continue;
       try {
-        return await this.replaceRegion({
+        const result = await this.replaceRegion({
           session: args.session,
           startSeq: SessionSeq(first.seq),
           endSeq: SessionSeq(last.seq),
           ref: args.ref,
           kind: args.kind,
-          summaryText,
+          summaryText: generated.text,
           agent: args.agent,
           signal: args.signal,
           turnMode: args.turnMode,
           sourceCommandId: args.sourceCommandId,
           summaryProvider: "context-clip-ledger",
-          summaryModel: "extractive-v1",
+          summaryModel: CLIP_GENERATOR_VERSION,
           flush: args.flush,
         });
+        this.log.info("CompactionEngine", "确定性剪报生成完成", {
+          sessionId: args.session.id,
+          kind: args.kind,
+          ref: args.ref,
+          targetTokens: target,
+          generatorTokens: generated.tokens,
+          keptFragments: generated.keptFragments,
+          pointerLines: generated.pointerLines,
+        });
+        return result;
       } catch (error) {
         lastError = error;
         if (args.signal?.aborted) throw error;
@@ -1004,7 +1156,10 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
       }
     }
     if (lastError instanceof Error) throw lastError;
-    throw new ManualCompactionError("summary", "extractive summary could not shrink the selected range");
+    throw new ManualCompactionError(
+      "summary",
+      "deterministic clip could not shrink the selected range",
+    );
   }
 
   private async forceCompact(
@@ -1027,21 +1182,23 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
       });
     if (range === null) return null;
     const first = actual.nodes[range.startIdx];
-    if (!first) return null;
+    const last = actual.nodes[range.endIdx];
+    if (!first || !last) return null;
     const rangeTokens = sumRangeTokens(actual, range);
-    const target = Math.max(
-      24,
-      Math.floor(rangeTokens / Math.max(2, view.route.runtime.ratios.force)),
-    );
     return this.autoCompactRange({
       session,
       agent,
       read: view.read,
       route: view.route,
-      range,
+      startSeq: SessionSeq(first.seq),
+      endSeq: SessionSeq(last.seq),
+      originalTokens: rangeTokens,
       kind: "force",
       ref: "fc" + first.seq,
-      targetTokens: target,
+      targetTokens: Math.max(
+        24,
+        Math.floor(rangeTokens / Math.max(2, view.route.runtime.ratios.force)),
+      ),
       turnMode: "current",
       signal,
     });
@@ -1088,14 +1245,17 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
           }
           if (view.rawRange === null) return null;
           const first = view.read.snapshot.nodes[view.rawRange.startIdx];
-          if (!first) return null;
+          const last = view.read.snapshot.nodes[view.rawRange.endIdx];
+          if (!first || !last) return null;
           const rangeTokens = sumRangeTokens(view.read.snapshot, view.rawRange);
           const result = await this.autoCompactRange({
             session,
             agent,
             read: view.read,
             route: view.route,
-            range: view.rawRange,
+            startSeq: SessionSeq(first.seq),
+            endSeq: SessionSeq(last.seq),
+            originalTokens: rangeTokens,
             kind: "compact",
             ref: "seg" + first.seq,
             targetTokens: Math.max(
@@ -1122,6 +1282,9 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
         }
       });
     } catch (error) {
+      // 保留内部 summary / commit / persistence / cancelled 的真实语义，只有真正拿不到空闲
+      // maintenance 通道时才归类为 busy。
+      if (error instanceof ManualCompactionError) throw error;
       throw new ManualCompactionError(
         "busy",
         "manual compaction requires an idle agent with no waking queued work",
@@ -1159,7 +1322,9 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
       agent,
       read: view.read,
       route: view.route,
-      range: { startIdx, endIdx },
+      startSeq: start,
+      endSeq: end,
+      originalTokens: rangeTokens,
       kind: "force",
       ref: "fc" + start,
       targetTokens: Math.max(
@@ -1170,7 +1335,6 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
       signal,
     });
   }
-
   async executeTool(
     toolName: string,
     args: unknown,
@@ -1182,10 +1346,6 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
     }
     try {
       switch (toolName) {
-        case "ctx_clip":
-          return await this.runClipTool(agent, args, signal);
-        case "ctx_compact":
-          return await this.runCompactTool(agent, args, signal);
         case "ctx_rebase":
           return await this.runRebaseTool(agent, args, signal);
         case "ctx_status":
@@ -1213,172 +1373,6 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
       model: config?.model ?? agent.options.model ?? route.modelId,
     };
   }
-
-  private async runClipTool(
-    agent: Agent,
-    args: unknown,
-    signal: AbortSignal,
-  ): Promise<Record<string, unknown>> {
-    const session = agent.session;
-    const view = await this.readView(session, agent.options, undefined, signal);
-    if (view.rawRange === null) {
-      throw new RangeValidationError("no_pending_plan", "桌面上没有可剪的旧页。");
-    }
-    const plan = planClipLayout(view.read.snapshot, view.rawRange, view.options.granularity, view.options.minSegmentTokens, view.options.maxClipRounds);
-    if (plan === null) {
-      throw new RangeValidationError("no_pending_plan", "桌面上排不出待写的剪报版面。");
-    }
-
-    const record = asRecord(args);
-    const reply = Array.isArray(record.segments)
-      ? (record.segments as Array<{ ref?: unknown; summary?: unknown }>)
-      : [];
-    const summaries = validateClipReply(plan, reply);
-    for (const segment of plan.segments) {
-      const summary = summaries.get(segment.ref) ?? "";
-      this.assertSummaryShrinks(
-        view.read.snapshot,
-        segment.ref,
-        segment.startIdx,
-        segment.endIdx,
-        summary,
-      );
-    }
-
-    const origin = this.modelOrigin(session, agent, view.route);
-    const refs: string[] = [];
-    let rawTokens = 0;
-    let summaryTokens = 0;
-
-    for (const segment of plan.segments) {
-      const summary = summaries.get(segment.ref) ?? "";
-      const result = await this.replaceRegion({
-        session,
-        startSeq: SessionSeq(segment.startSeq),
-        endSeq: SessionSeq(segment.endSeq),
-        ref: segment.ref,
-        kind: "clip",
-        summaryText: summary,
-        agent,
-        signal,
-        turnMode: "current",
-        summaryProvider: origin.provider,
-        summaryModel: origin.model,
-      });
-      refs.push(segment.ref);
-      rawTokens += segment.tokens;
-      summaryTokens += this.native.countTokens(view.route.modelId, summary);
-      this.log.info("CompactionEngine", "日常剪报落页", {
-        sessionId: session.id,
-        ref: segment.ref,
-        compactionId: result.compactionId,
-        shadowed: result.shadowedSeqs.length,
-        rangeTokens: segment.tokens,
-      });
-    }
-
-    this.rememberBaseline(session);
-    this.log.info("CompactionEngine", "ctx_clip 完成", {
-      sessionId: session.id,
-      refs,
-      rawTokens,
-      summaryTokens,
-      tokensReclaimed: Math.max(0, rawTokens - summaryTokens),
-    });
-    return {
-      status: "ok",
-      refs,
-      tokens_reclaimed: Math.max(0, rawTokens - summaryTokens),
-      raw_tokens: rawTokens,
-      summary_tokens: summaryTokens,
-    };
-  }
-
-  private async runCompactTool(
-    agent: Agent,
-    args: unknown,
-    signal: AbortSignal,
-  ): Promise<Record<string, unknown>> {
-    const session = agent.session;
-    const view = await this.readView(session, agent.options, undefined, signal);
-    if (isEpochCompactLocked(view.state)) {
-      throw new RangeValidationError(
-        "epoch_not_allowed",
-        "这一册已经成批装订过一次；等整本重编后再装订。",
-      );
-    }
-    if (view.rawRange === null) {
-      throw new RangeValidationError("invalid_range", "桌面上没有可成批装订的旧页。");
-    }
-    if (sumRangeTokens(view.read.snapshot, view.rawRange) < view.options.minSegmentTokens) {
-      throw new RangeValidationError("invalid_range", "这一段原文太薄，成批装订后不会更小。");
-    }
-
-    const requested = parseRequestedSegments(args);
-    const validated = validateSegmentCoverage(
-      view.read.snapshot,
-      view.rawRange,
-      requested,
-      "compact",
-    );
-    const refs = validated.map((segment) => "seg" + segment.startSeq);
-    for (let i = 0; i < validated.length; i += 1) {
-      const segment = validated[i]!;
-      this.assertSummaryShrinks(
-        view.read.snapshot,
-        refs[i]!,
-        segment.startIdx,
-        segment.endIdx,
-        segment.summary,
-      );
-    }
-
-    const origin = this.modelOrigin(session, agent, view.route);
-    let rawTokens = 0;
-    let summaryTokens = 0;
-    for (let i = 0; i < validated.length; i += 1) {
-      const segment = validated[i]!;
-      const result = await this.replaceRegion({
-        session,
-        startSeq: SessionSeq(segment.startSeq),
-        endSeq: SessionSeq(segment.endSeq),
-        ref: refs[i]!,
-        kind: "compact",
-        summaryText: segment.summary,
-        agent,
-        signal,
-        turnMode: "current",
-        summaryProvider: origin.provider,
-        summaryModel: origin.model,
-      });
-      rawTokens += segment.tokens;
-      summaryTokens += this.native.countTokens(view.route.modelId, segment.summary);
-      this.log.info("CompactionEngine", "成批装订落页", {
-        sessionId: session.id,
-        ref: refs[i],
-        compactionId: result.compactionId,
-        shadowed: result.shadowedSeqs.length,
-        rangeTokens: segment.tokens,
-      });
-    }
-
-    this.rememberBaseline(session);
-    this.log.info("CompactionEngine", "ctx_compact 完成", {
-      sessionId: session.id,
-      refs,
-      rawTokens,
-      summaryTokens,
-      tokensReclaimed: Math.max(0, rawTokens - summaryTokens),
-    });
-    return {
-      status: "ok",
-      refs,
-      tokens_reclaimed: Math.max(0, rawTokens - summaryTokens),
-      raw_tokens: rawTokens,
-      summary_tokens: summaryTokens,
-    };
-  }
-
   private async runRebaseTool(
     agent: Agent,
     args: unknown,
@@ -1386,6 +1380,18 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
   ): Promise<Record<string, unknown>> {
     const session = agent.session;
     const view = await this.readView(session, agent.options, undefined, signal);
+    const track = this.trackOf(session);
+    if (
+      !view.options.modelFallback ||
+      track.boundaryFallbackEpoch === null ||
+      track.boundaryFallbackEpoch !== view.state.rebaseEpoch ||
+      track.boundaryAskedEpoch !== view.state.rebaseEpoch
+    ) {
+      throw new RangeValidationError(
+        "no_pending_plan",
+        "还没到必须做最后重编的边界；等剪报机给出提示再动手。",
+      );
+    }
     if (view.rebaseRange === null) {
       throw new RangeValidationError("invalid_range", "桌面上没有可整本重编的旧页。");
     }
@@ -1445,7 +1451,9 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
     }
 
     this.rememberBaseline(session);
-    this.log.info("CompactionEngine", "ctx_rebase 完成", {
+    track.boundaryFallbackEpoch = null;
+    track.boundaryAskedEpoch = null;
+    this.log.info("CompactionEngine", "边界模型重编完成", {
       sessionId: session.id,
       refs,
       rebaseEpoch: nextEpoch,
@@ -1506,15 +1514,18 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
 
     let nextAction = "正常干活，不需要剪报。";
     if (gate.action === "nudge_compact") {
-      nextAction = "按桌面上的区间调用 ctx_compact 成批装订。";
+      nextAction = "剪报机会在下一步自动成批装订，无需操作。";
     } else if (gate.action === "nudge_clip") {
-      nextAction = "按待写版面调用 ctx_clip，每格都写、一格不少。";
+      nextAction = "剪报机会在下一步自动补页，无需操作。";
     } else if (gate.action === "nudge_rebase") {
-      nextAction = "调用 ctx_rebase 整本重编，把旧页和旧剪报换掉。";
+      nextAction =
+        track.boundaryFallbackEpoch === view.state.rebaseEpoch
+          ? "已经到压缩上限，等待边界兜底的最后重编。"
+          : "剪报机会在下一步自动整本重编，无需操作。";
     } else if (gate.action === "force") {
-      nextAction = "马上按版面剪报；再不动手，剪报机会强制收桌。";
+      nextAction = "剪报机正在强制收桌。";
     } else if (gate.action === "reject") {
-      nextAction = "剪报册太厚，先整本重编腾出空间。";
+      nextAction = "剪报册太厚，已超出当前窗口的硬预算。";
     }
 
     const pendingLayout = view.clipPlan
@@ -1609,7 +1620,7 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
         busy: "剪报机正在装订上一批，请稍后再试。",
         cancelled: "这次剪报被取消了。",
         changed: "桌面在你写字时变了，这张版面作废；请等下一轮新版面。",
-        summary: "这一页剪下来没有比原文薄；写短一点再试。",
+        summary: "这一页没能比原文更薄，剪报机没有落页。",
         commit: "装订时出了岔子，这一页没有落好；请稍后重试。",
         persistence: "这一页写好了，但还没能存稳；请稍后重试。",
       };

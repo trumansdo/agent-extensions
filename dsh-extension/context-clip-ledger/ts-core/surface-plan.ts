@@ -458,7 +458,7 @@ export function classifyCheckpointRef(ref: string): { kind: ClipKind; epoch: num
   return { kind: "clip", epoch: null };
 }
 
-/** 预投影一条即将入 surface 的 user 消息（pre-step nudge 规划与工具执行时保持一致）。 */
+/** 预投影一条即将入 surface 的 user 消息（pre-step 门控规划与自动执行保持保护区一致）。 */
 export interface IncomingNodeProjection {
   readonly role: string;
   readonly sourceKind: string;
@@ -470,7 +470,7 @@ export interface IncomingNodeProjection {
 /**
  * 把本轮 claimed 但尚未 append 的消息投影到 surface 尾部。
  *
- * pre-step 里 nudge 规划必须看到本轮用户消息：它入 surface 后保护区会整体后移
+ * pre-step 里门控规划必须看到本轮用户消息：它入 surface 后保护区会整体后移
  * 一轮；不投影就会让 nudge 给出的区间/ref 在模型调工具时立刻失效。
  */
 export function appendProjectedNodes(

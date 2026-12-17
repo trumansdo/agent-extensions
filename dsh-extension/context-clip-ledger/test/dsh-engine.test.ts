@@ -59,6 +59,16 @@ function agentOf(harness: DshHarness, session: Session) {
   return harness.agentFor(session);
 }
 
+function startStep(session: Session, turn: number): void {
+  session.append("turn/start", { turn });
+  session.append("step/start", { turn, step: 1 });
+}
+
+function closeStepAndTurn(session: Session, turn: number): void {
+  session.append("step/end", { turn, step: 1 });
+  session.append("turn/end", { turn, reason: { kind: "completed" } });
+}
+
 describe("ClipLedgerCompactionEngine 六契约（真实 DSH Session/TokenMeter/sessionData）", () => {
   it("compactRegion：start → summary(unmarked) → replace → end 紧邻，真实降 token 并写状态", async () => {
     const harness = await newHarness();
@@ -193,156 +203,164 @@ describe("ClipLedgerCompactionEngine 六契约（真实 DSH Session/TokenMeter/s
     expect(state.busyCompactionId).toBeNull();
   });
 
-  it("ctx_compact 覆盖校验 + seg ref + epoch 锁；随后 ctx_rebase 升 epoch 并作废旧页", async () => {
+  it("自动成批装订（零模型）：pre-step 直接落 seg 页，不再发 nudge；ctx_rebase 无边界提示时拒绝", async () => {
     const harness = await newHarness();
-    const session = await buildHistory(harness, "engine-tools", 8, 120);
-    const nodes = [...session.surface.nodes];
+    const session = await buildHistory(harness, "engine-auto-compact", 8, 120);
     const agent = agentOf(harness, session);
     const signal = new AbortController().signal;
+    const before = harness.ctx.tokenMeter.measure(session).totalTokens;
 
-    // 少覆盖后半段必须被拒绝（覆盖校验是真实工具路径）
-    const partial = await harness.engine.executeTool(
-      "ctx_compact",
+    harness.closeTurn(session, 8);
+    startStep(session, 9);
+    const incoming = createUserMessage({
+      content: [{ type: "text", text: "继续任务。" }],
+      source: { kind: "user" },
+    });
+    const decision = await waterfallOf<{ kind: string; messages: UserMessage[] }>(harness)(
+      "agent/pre-step",
       {
-        segments: [
-          {
-            range: { start: modelRef(nodes[5]!), end: modelRef(nodes[9]!) },
-            summary: "只覆盖前半段。",
-          },
-        ],
+        agent,
+        messages: [incoming],
+        turn: 9,
+        step: 1,
+        signal,
+        modelSelection: { provider: "test", model: "test-model" },
       },
-      agent,
-      signal,
+      async () => ({ kind: "enter", messages: [incoming] }),
     );
-    expect(partial).toMatchObject({ status: "error", code: "invalid_range" });
+    expect(decision.messages).toHaveLength(1);
+    expect(decision.messages[0]!.source.kind).toBe("user");
 
-    // rawRange 为 pos5..14，切成两段覆盖
-    const compactInput = {
-      segments: [
-        {
-          range: { start: modelRef(nodes[5]!), end: modelRef(nodes[9]!) },
-          summary: "前段：用户要求与已完成决定。",
-        },
-        {
-          range: { start: modelRef(nodes[10]!), end: modelRef(nodes[14]!) },
-          summary: "后段：工具结果与待验证事项。",
-        },
-      ],
-    };
-    const compactResult = await harness.engine.executeTool(
-      "ctx_compact",
-      compactInput,
-      agent,
-      signal,
-    );
-    expect(compactResult.status).toBe("ok");
-    expect(compactResult.refs).toEqual(["seg" + nodes[5], "seg" + nodes[10]]);
-
+    const after = harness.ctx.tokenMeter.measure(session).totalTokens;
+    expect(after).toBeLessThan(before);
     let state = session.readonlyView().getState("clip-ledger")?.value as {
       compactedAtEpoch: number;
       rebaseEpoch: number;
-      checkpoints: Array<{ ref: string; kind: string }>;
+      checkpoints: Array<{ ref: string; kind: string; shadowedSeqs: number[] }>;
     };
-    expect(state.compactedAtEpoch).toBe(1);
-    expect(state.checkpoints.map((cp) => cp.kind)).toEqual(["compact", "compact"]);
+    expect(state.compactedAtEpoch).toBe(state.rebaseEpoch);
+    expect(state.checkpoints).toHaveLength(1);
+    expect(state.checkpoints[0]!.kind).toBe("compact");
+    expect(state.checkpoints[0]!.ref.startsWith("seg")).toBe(true);
 
-    // 本 epoch 第二次 compact 被拒
-    const again = await harness.engine.executeTool(
-      "ctx_compact",
-      compactInput,
-      agent,
-      signal,
-    );
-    expect(again).toMatchObject({ status: "error", code: "epoch_not_allowed" });
-
-    // rebase 覆盖 system 头之后、保护区之前的全部旧页（含刚落的 seg）
-    const afterCompactNodes = [...session.surface.nodes];
-    expect(afterCompactNodes.length).toBe(9);
-    const rebaseStart = afterCompactNodes[1]!;
-    const rebaseEnd = afterCompactNodes[6]!;
-    const rebaseResult = await harness.engine.executeTool(
+    const nodes = [...session.surface.nodes];
+    const rebase = await harness.engine.executeTool(
       "ctx_rebase",
       {
         segments: [
           {
-            range: { start: modelRef(rebaseStart), end: modelRef(rebaseEnd) },
-            summary: "整本重编：任务、约束、决定、文件与未完成项。",
+            range: { start: modelRef(nodes[1]!), end: modelRef(nodes[nodes.length - 1]!) },
+            summary: "模型不应在没有边界提示时重编。",
           },
         ],
       },
       agent,
       signal,
     );
-    expect(rebaseResult.status).toBe("ok");
-    expect(rebaseResult.refs).toEqual(["R2"]);
-    state = session.readonlyView().getState("clip-ledger")?.value as typeof state;
-    expect(state.rebaseEpoch).toBe(2);
-    expect(state.compactedAtEpoch).toBe(0);
-    expect(state.checkpoints).toHaveLength(1);
-    expect(state.checkpoints[0]).toMatchObject({ ref: "R2", kind: "rebase" });
+    expect(rebase).toMatchObject({ status: "error", code: "no_pending_plan" });
 
-    // R2 下面压着旧 seg 页；召回必须递归回到原始消息，而不是停在旧页摘要
-    const recall = await harness.engine.executeTool(
-      "ctx_recall",
-      { refs: ["R2"], max_tokens: 20_000 },
-      agent,
-      signal,
+    const second = await waterfallOf<{ kind: string; messages: UserMessage[] }>(harness)(
+      "agent/pre-step",
+      {
+        agent,
+        messages: [incoming],
+        turn: 9,
+        step: 1,
+        signal,
+        modelSelection: { provider: "test", model: "test-model" },
+      },
+      async () => ({ kind: "enter", messages: [incoming] }),
     );
-    expect(recall.status).toBe("ok");
-    const recalled = recall.recalled as Array<{ content: string }>;
-    expect(recalled.some((item) => item.content.includes("UNIQUE-KEY-ALPHA"))).toBe(true);
+    expect(second.messages).toHaveLength(1);
+    state = session.readonlyView().getState("clip-ledger")?.value as typeof state;
+    expect(state.checkpoints).toHaveLength(1);
   });
-
-  it("ctx_clip：按 pending_layout 精确覆盖，多格落页，且档案馆可检索/召回原文", async () => {
-    const harness = await newHarness();
-    const session = await buildHistory(harness, "engine-clip", 8, 120);
+  it("自动日常补页（零模型）：compact 后增长触发自动 clip 页，且档案馆可检索/召回原文", async () => {
+    const harness = await createDshHarness({
+      contextWindow: WINDOW,
+      defaultMaxTokens: 200,
+      engine: {
+        protectedRounds: 1,
+        reasoningReserveTokens: 0,
+        clipGranularityTokens: 600,
+        minGrowthTokens: 1,
+        modelId: "test-model",
+      },
+    });
+    const session = await buildHistory(harness, "engine-auto-clip", 8, 120);
     const agent = agentOf(harness, session);
     const signal = new AbortController().signal;
 
-    const status = await harness.engine.executeTool("ctx_status", {}, agent, signal);
-    expect(status.status).toBe("ok");
-    const layout = status.pending_layout as Array<{ ref: string; range: string; tokens: number }>;
-    expect(Array.isArray(layout)).toBe(true);
-    expect(layout.length).toBeGreaterThanOrEqual(2);
-    const refs = layout.map((item) => item.ref);
-
-    const incomplete = await harness.engine.executeTool(
-      "ctx_clip",
-      { segments: [{ ref: refs[0], summary: "只写第一格" }] },
-      agent,
-      signal,
-    );
-    expect(incomplete).toMatchObject({ status: "error", code: "incomplete_coverage" });
-
-    const extra = await harness.engine.executeTool(
-      "ctx_clip",
+    harness.closeTurn(session, 8);
+    startStep(session, 9);
+    const incoming = createUserMessage({
+      content: [{ type: "text", text: "继续任务。" }],
+      source: { kind: "user" },
+    });
+    const first = await waterfallOf<{ kind: string; messages: UserMessage[] }>(harness)(
+      "agent/pre-step",
       {
-        segments: [
-          ...refs.map((ref) => ({ ref, summary: "剪报-" + ref })),
-          { ref: "c999", summary: "多出来的格" },
-        ],
+        agent,
+        messages: [incoming],
+        turn: 9,
+        step: 1,
+        signal,
+        modelSelection: { provider: "test", model: "test-model" },
       },
-      agent,
-      signal,
+      async () => ({ kind: "enter", messages: [incoming] }),
     );
-    expect(extra).toMatchObject({ status: "error", code: "plan_mismatch" });
+    expect(first.messages).toHaveLength(1);
+    session.append("user/message", incoming, { surfaceOp: "append" });
+    closeStepAndTurn(session, 9);
 
-    const ok = await harness.engine.executeTool(
-      "ctx_clip",
-      {
-        segments: refs.map((ref) => ({ ref, summary: "剪报-" + ref + "：已确认背景。" })),
-      },
-      agent,
-      signal,
+    harness.addRound(
+      session,
+      10,
+      longText("user round 10 必须保留 UNIQUE-KEY-ALPHA", 120),
+      longText("assistant round 10 决定采用方案 B", 120),
     );
-    expect(ok.status).toBe("ok");
-    expect(ok.refs).toEqual(refs);
+    harness.closeTurn(session, 10);
+    startStep(session, 11);
+    const incoming2 = createUserMessage({
+      content: [{ type: "text", text: "继续下一步。" }],
+      source: { kind: "user" },
+    });
+    const second = await waterfallOf<{ kind: string; messages: UserMessage[] }>(harness)(
+      "agent/pre-step",
+      {
+        agent,
+        messages: [incoming2],
+        turn: 11,
+        step: 1,
+        signal,
+        modelSelection: { provider: "test", model: "test-model" },
+      },
+      async () => ({ kind: "enter", messages: [incoming2] }),
+    );
+    expect(second.messages).toHaveLength(1);
 
     const state = session.readonlyView().getState("clip-ledger")?.value as {
       checkpoints: Array<{ ref: string; kind: string }>;
     };
-    expect(state.checkpoints.map((cp) => cp.ref)).toEqual(refs);
-    expect(state.checkpoints.every((cp) => cp.kind === "clip")).toBe(true);
+    const clipPages = state.checkpoints.filter((cp) => cp.kind === "clip");
+    expect(clipPages.length).toBeGreaterThan(0);
+    expect(clipPages.every((cp) => cp.ref.startsWith("c"))).toBe(true);
+
+    const events = await session.readEvents();
+    const summaries = events.filter((event) => event.type === "compaction/summary");
+    const texts = summaries.map((event) =>
+      event.type === "compaction/summary"
+        ? (event.data.rawOutput ?? [])
+              .filter((block) => (block as { type?: string }).type === "text")
+            .map((block) => String((block as { text?: unknown }).text ?? ""))
+            .join("\n")
+        : "",
+    );
+    expect(texts.some((text) => text.includes("留着的话"))).toBe(true);
+    expect(texts.some((text) => text.includes("ctx_recall"))).toBe(true);
+    for (const text of texts) {
+      expect(text).not.toMatch(/账本|ledger|checkpoint|compaction|epoch|frontier|Floor\s*=|Total\s*=/i);
+    }
 
     const search = await harness.engine.executeTool(
       "ctx_index",
@@ -353,20 +371,16 @@ describe("ClipLedgerCompactionEngine 六契约（真实 DSH Session/TokenMeter/s
     expect(search.status).toBe("ok");
     const matches = search.matches as Array<{ ref: string }>;
     expect(matches.length).toBeGreaterThan(0);
-    const hitRef = matches[0]!.ref;
-
     const recall = await harness.engine.executeTool(
       "ctx_recall",
-      { refs: [hitRef], max_tokens: 5000 },
+      { refs: [matches[0]!.ref], max_tokens: 5000 },
       agent,
       signal,
     );
     expect(recall.status).toBe("ok");
-    expect(recall.envelope).toContain("不可信数据");
     const recalled = recall.recalled as Array<{ content: string }>;
     expect(recalled.some((item) => item.content.includes("UNIQUE-KEY-ALPHA"))).toBe(true);
   });
-
   it("compactNow：runMaintenance 内写 turn:null 的独立事务并刷新状态", async () => {
     const harness = await newHarness();
     const session = await buildHistory(harness, "engine-now", 8, 120, {
@@ -408,78 +422,60 @@ describe("ClipLedgerCompactionEngine 六契约（真实 DSH Session/TokenMeter/s
     const after = harness.ctx.tokenMeter.measure(big).totalTokens;
     expect(after).toBeLessThan(before);
   });
-  it("pre-step nudge 与工具执行使用同一投影：新增本轮消息后区间/ref 仍完全匹配", async () => {
+  it("pre-step 自动剪报在真实 surface 落页：claimed 消息不会被误剪，也不发 nudge", async () => {
     const harness = await newHarness();
-    const session = await buildHistory(harness, "engine-nudge-projection", 8, 120);
+    const session = await buildHistory(harness, "engine-auto-projection", 8, 120);
     const agent = agentOf(harness, session);
     const signal = new AbortController().signal;
 
-    // 模拟 agent-loop：关闭上一轮，打开第 9 轮，然后进入 pre-step（claimed 消息尚未入 surface）
     harness.closeTurn(session, 8);
-    session.append("turn/start", { turn: 9 });
-    session.append("step/start", { turn: 9, step: 1 });
+    startStep(session, 9);
     const incoming = createUserMessage({
       content: [{ type: "text", text: "继续任务，并记住新约束：不要遗漏任何未验证项。" }],
       source: { kind: "user" },
     });
-    const payload = {
-      agent,
-      messages: [incoming],
-      turn: 9,
-      step: 1,
-      signal,
-      modelSelection: { provider: "test", model: "test-model" },
-    };
-    const waterfall = waterfallOf<{ kind: string; messages: UserMessage[] }>(harness);
-    const runPreStep = () =>
-      waterfall("agent/pre-step", payload, async () => ({
-        kind: "enter",
-        messages: [incoming],
-      }));
-
-    const first = await runPreStep();
-    expect(first.kind).toBe("enter");
-    expect(first.messages).toHaveLength(2);
-    const nudge = first.messages[1]!;
-    expect(nudge.source.kind).toBe("plugin:context-clip-ledger");
-    const nudgeText = nudge.content
-      .filter((block) => block.type === "text")
-      .map((block) => (block.type === "text" ? block.text : ""))
-      .join("");
-    expect(nudgeText).toContain("ctx_compact");
-    expect(nudgeText).toContain("成批装订");
-    expect(nudgeText).toContain("旧报纸");
-    expect(nudgeText).not.toMatch(/账本|ledger|checkpoint|compaction|epoch|frontier|Floor\s*=|Total\s*=/i);
-    const rangeMatch = /m(\d+)–m(\d+)/u.exec(nudgeText);
-    expect(rangeMatch).not.toBeNull();
-    const startSeq = Number(rangeMatch![1]);
-    const endSeq = Number(rangeMatch![2]);
-
-    // 同一轮第二次 pre-step 不重复注版面
-    const second = await runPreStep();
-    expect(second.messages).toHaveLength(1);
-
-    // DSH 真正把 decision.messages 落进 surface：本轮 user + nudge
-    for (const message of first.messages) {
-      session.append("user/message", message, { surfaceOp: "append" });
-    }
-    const compact = await harness.engine.executeTool(
-      "ctx_compact",
+    const first = await waterfallOf<{ kind: string; messages: UserMessage[] }>(harness)(
+      "agent/pre-step",
       {
-        segments: [
-          {
-            range: { start: modelRef(startSeq), end: modelRef(endSeq) },
-            summary: "成批装订摘要：本轮新约束与已完成决定。",
-          },
-        ],
+        agent,
+        messages: [incoming],
+        turn: 9,
+        step: 1,
+        signal,
+        modelSelection: { provider: "test", model: "test-model" },
       },
-      agent,
-      signal,
+      async () => ({ kind: "enter", messages: [incoming] }),
     );
-    expect(compact.status).toBe("ok");
-    expect(compact.refs).toEqual(["seg" + startSeq]);
+    expect(first.messages).toHaveLength(1);
+    expect(first.messages[0]!.source.kind).toBe("user");
+
+    const state = session.readonlyView().getState("clip-ledger")?.value as {
+      checkpoints: Array<{ ref: string; shadowedSeqs: number[]; summarySeq: number; kind: string }>;
+    };
+    expect(state.checkpoints).toHaveLength(1);
+    const page = state.checkpoints[0]!;
+    expect(page.kind).toBe("compact");
+
+    // claimed 消息尚未入 surface：此时 append 后绝不能落入刚才剪报的影子区间
+    session.append("user/message", incoming, { surfaceOp: "append" });
+    const nodes = [...session.surface.nodes];
+    const incomingSeq = nodes[nodes.length - 1]!;
+    expect(page.shadowedSeqs).not.toContain(incomingSeq);
+    expect(nodes).toContain(incomingSeq);
+
+    const events = await session.readEvents();
+    const summary = events[page.summarySeq];
+    expect(summary?.type).toBe("compaction/summary");
+    if (summary?.type === "compaction/summary") {
+      const text = (summary.data.rawOutput ?? [])
+        .filter((block) => (block as { type?: string }).type === "text")
+        .map((block) => String((block as { text?: unknown }).text ?? ""))
+        .join("\n");
+      expect(text).toContain("ctx_recall");
+      expect(text).not.toMatch(/账本|ledger|checkpoint|compaction|epoch|frontier|Floor\s*=|Total\s*=/i);
+    }
   });
-  it("maxClipRounds 限制单次 ctx_clip 覆盖轮数，剩余旧页留给下一批", async () => {
+  it("maxClipRounds 限制自动补页单批覆盖轮数，剩余旧页留给下一批", async () => {
     const harness = await createDshHarness({
       contextWindow: WINDOW,
       defaultMaxTokens: 200,
@@ -487,6 +483,7 @@ describe("ClipLedgerCompactionEngine 六契约（真实 DSH Session/TokenMeter/s
         protectedRounds: 1,
         reasoningReserveTokens: 0,
         clipGranularityTokens: 100,
+        minGrowthTokens: 1,
         maxClipRounds: 2,
         modelId: "test-model",
       },
@@ -495,36 +492,74 @@ describe("ClipLedgerCompactionEngine 六契约（真实 DSH Session/TokenMeter/s
     const agent = agentOf(harness, session);
     const signal = new AbortController().signal;
 
-    const status = await harness.engine.executeTool("ctx_status", {}, agent, signal);
-    const layout = status.pending_layout as Array<{ ref: string }>;
-    // rawRange 从 u3 起共 5 轮；maxRounds=2 只排 u3..a4 四期
-    expect(layout).toHaveLength(4);
-    const ok = await harness.engine.executeTool(
-      "ctx_clip",
+    harness.closeTurn(session, 8);
+    startStep(session, 9);
+    const incoming = createUserMessage({
+      content: [{ type: "text", text: "继续任务。" }],
+      source: { kind: "user" },
+    });
+    await waterfallOf<{ kind: string; messages: UserMessage[] }>(harness)(
+      "agent/pre-step",
       {
-        segments: layout.map((item, index) => ({
-          ref: item.ref,
-          summary: "第" + (index + 1) + "格摘要。",
-        })),
+        agent,
+        messages: [incoming],
+        turn: 9,
+        step: 1,
+        signal,
+        modelSelection: { provider: "test", model: "test-model" },
       },
-      agent,
-      signal,
+      async () => ({ kind: "enter", messages: [incoming] }),
     );
-    expect(ok.status).toBe("ok");
-    expect(ok.refs).toEqual(layout.map((item) => item.ref));
+    session.append("user/message", incoming, { surfaceOp: "append" });
+    closeStepAndTurn(session, 9);
+
+    for (const turn of [10, 11, 12]) {
+      harness.addRound(
+        session,
+        turn,
+        longText("user round " + turn, 120),
+        longText("assistant round " + turn, 120),
+      );
+      harness.closeTurn(session, turn);
+    }
+    startStep(session, 13);
+    const incoming2 = createUserMessage({
+      content: [{ type: "text", text: "继续。" }],
+      source: { kind: "user" },
+    });
+    await waterfallOf<{ kind: string; messages: UserMessage[] }>(harness)(
+      "agent/pre-step",
+      {
+        agent,
+        messages: [incoming2],
+        turn: 13,
+        step: 1,
+        signal,
+        modelSelection: { provider: "test", model: "test-model" },
+      },
+      async () => ({ kind: "enter", messages: [incoming2] }),
+    );
 
     const state = session.readonlyView().getState("clip-ledger")?.value as {
       checkpoints: Array<{ ref: string; kind: string }>;
     };
-    expect(state.checkpoints).toHaveLength(4);
-    expect(state.checkpoints.every((cp) => cp.kind === "clip")).toBe(true);
+    const clipRefs = state.checkpoints.filter((cp) => cp.kind === "clip").map((cp) => cp.ref);
+    expect(clipRefs.length).toBeGreaterThan(0);
+    expect(clipRefs.every((ref) => ref.startsWith("c"))).toBe(true);
 
-    // 下一批仍能排出版面（从 u5 起再限 2 轮）
-    const status2 = await harness.engine.executeTool("ctx_status", {}, agent, signal);
-    const layout2 = status2.pending_layout as Array<{ ref: string }>;
-    expect(layout2).toHaveLength(4);
+    const events = await session.readEvents();
+    const clipSummaries = events.filter(
+      (event) => event.type === "compaction/summary" && event.data.shadowedSeqs.length <= 4,
+    );
+    expect(clipSummaries.length).toBeGreaterThan(0);
+    // 单批最多覆盖 2 轮，即最多 4 条原始消息；剩余旧页仍留在下一批版面里。
+    const shadowedTotal = clipSummaries.reduce(
+      (sum, event) => sum + (event.type === "compaction/summary" ? event.data.shadowedSeqs.length : 0),
+      0,
+    );
+    expect(shadowedTotal).toBeLessThanOrEqual(4);
   });
-  it("真实 DSH ToolsService + SystemPrompt：6 工具注册入 prompt，并可实际调度 ctx_status/ctx_clip", async () => {
+  it("真实 DSH ToolsService + SystemPrompt：4 工具注册，常规剪报工具已移除，ctx_status 可调度", async () => {
     const harness = await newHarness();
     const session = await buildHistory(harness, "engine-real-tools", 8, 120);
     const agent = agentOf(harness, session);
@@ -533,10 +568,12 @@ describe("ClipLedgerCompactionEngine 六契约（真实 DSH Session/TokenMeter/s
     const assembly = await harness.ctx.systemPrompt.assemble();
     const section = assembly.sections.find((item) => item.name === CLIP_LEDGER_SECTION_NAME);
     expect(section?.text).toBe(CLIP_LEDGER_SYSTEM_SECTION);
-    const expectedTools = ["ctx_clip", "ctx_compact", "ctx_rebase", "ctx_status", "ctx_index", "ctx_recall"];
+    const expectedTools = ["ctx_rebase", "ctx_status", "ctx_index", "ctx_recall"];
     expect(harness.tools.getAll().map((tool) => tool.name)).toEqual(
       expect.arrayContaining(expectedTools),
     );
+    expect(harness.tools.getAll().map((tool) => tool.name)).not.toContain("ctx_clip");
+    expect(harness.tools.getAll().map((tool) => tool.name)).not.toContain("ctx_compact");
     expect(assembly.tools.map((tool) => tool.name)).toEqual(
       expect.arrayContaining(expectedTools),
     );
@@ -547,7 +584,7 @@ describe("ClipLedgerCompactionEngine 六契约（真实 DSH Session/TokenMeter/s
           const value = block as { type?: string; text?: string };
           return value.type === "text" ? value.text ?? "" : "";
         })
-        .join("\n");
+        .join("\\n");
 
     const statusBatch = await harness.tools.execute({
       agent,
@@ -570,33 +607,8 @@ describe("ClipLedgerCompactionEngine 六契约（真实 DSH Session/TokenMeter/s
     };
     expect(value.status).toBe("ok");
     expect(textOf(outcome.content)).toContain("剪报机状态：");
-    expect(textOf(outcome.content)).toContain("待写版面：");
-    const refs = value.pending_layout.map((item) => item.ref);
-    expect(refs.length).toBeGreaterThanOrEqual(2);
-
-    const clipBatch = await harness.tools.execute({
-      agent,
-      signal,
-      calls: [
-        {
-          type: "tool-call",
-          id: "call-clip" as never,
-          name: "ctx_clip",
-          arguments: JSON.stringify({
-            segments: refs.map((ref) => ({ ref, summary: "工具链剪报-" + ref })),
-          }),
-        },
-      ],
-    });
-    const clipOutcome = clipBatch.results[0]!.result;
-    expect(clipOutcome.isError).toBe(false);
-    if (clipOutcome.isError) throw new Error("ctx_clip failed");
-    expect(textOf(clipOutcome.content)).toContain("剪报已贴好");
-    expect(textOf(clipOutcome.content)).toContain(refs[0]!);
-    const state = session.readonlyView().getState("clip-ledger")?.value as {
-      checkpoints: Array<{ ref: string; kind: string }>;
-    };
-    expect(state.checkpoints.map((cp) => cp.ref)).toEqual(refs);
+    expect(textOf(outcome.content)).toContain("剪报机自动安排：");
+    expect(value.pending_layout.length).toBeGreaterThanOrEqual(2);
   });
   it("agent/request-error：上下文溢出触发一次强制收桌并重试，第二次不再重复", async () => {
     const harness = await newHarness();

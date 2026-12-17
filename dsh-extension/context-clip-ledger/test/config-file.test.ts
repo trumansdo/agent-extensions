@@ -22,6 +22,7 @@ describe("独立 config.yml 加载与覆盖优先级", () => {
     expect(loaded.runtime.compaction).toEqual(CONFIG.compaction);
     expect(loaded.runtime.ratios).toEqual(CONFIG.ratios);
     expect(loaded.runtime.tokenizer).toEqual(CONFIG.tokenizer);
+    expect(loaded.runtime.boundary).toEqual(CONFIG.boundary);
     expect(resolveGatePolicy(1_000_000, loaded.runtime)).toMatchObject({
       compactAt: 400_000,
       ceiling: 700_000,
@@ -76,6 +77,27 @@ describe("独立 config.yml 加载与覆盖优先级", () => {
         if (value === undefined) delete process.env[key];
         else process.env[key] = value;
       }
+    }
+  });
+
+  it("边界模型兜底可配置、可被环境变量关闭", () => {
+    const previous = process.env.CLIP_LEDGER_BOUNDARY_MODEL_FALLBACK;
+    try {
+      const nested = loadClipLedgerConfig({ boundary: { modelFallback: false } });
+      expect(nested.runtime.boundary.modelFallback).toBe(false);
+      const flat = loadClipLedgerConfig({ modelFallback: false });
+      expect(flat.runtime.boundary.modelFallback).toBe(false);
+
+      process.env.CLIP_LEDGER_BOUNDARY_MODEL_FALLBACK = "0";
+      const off = loadClipLedgerConfig({ boundary: { modelFallback: true } });
+      expect(off.runtime.boundary.modelFallback).toBe(false);
+
+      process.env.CLIP_LEDGER_BOUNDARY_MODEL_FALLBACK = "1";
+      const on = loadClipLedgerConfig({ modelFallback: false });
+      expect(on.runtime.boundary.modelFallback).toBe(true);
+    } finally {
+      if (previous === undefined) delete process.env.CLIP_LEDGER_BOUNDARY_MODEL_FALLBACK;
+      else process.env.CLIP_LEDGER_BOUNDARY_MODEL_FALLBACK = previous;
     }
   });
 

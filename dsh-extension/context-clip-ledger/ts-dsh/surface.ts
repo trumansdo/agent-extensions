@@ -19,6 +19,7 @@ import {
   type SurfaceSnapshot,
 } from "../ts-core/surface-plan.ts";
 import type { ClipLedgerState } from "./state.ts";
+import type { ClipSourceMessage } from "../ts-core/deterministic-clip.ts";
 
 /** 插件注入给模型的剪报提示使用独立的 source.kind，后续轮次可识别并跳过它。 */
 export const NUDGE_SOURCE_KIND = "plugin:context-clip-ledger" as const;
@@ -211,6 +212,67 @@ export async function readSurfaceSnapshot(
     events,
     measurement,
   };
+}
+
+
+/**
+ * 从选区 surface 节点构造给确定性剪报生成器的原文列表。
+ * 旧剪报页标记为 clip 并保留其 ref；套用 NUDGE_SOURCE_KIND 的版面提示不进入剪报。
+ */
+export function clipSourceMessagesForSeqs(
+  events: readonly SessionEvent[],
+  seqs: readonly number[],
+  session?: Session,
+  tokensBySeq?: ReadonlyMap<number, number>,
+): ClipSourceMessage[] {
+  const eventBySeq = new Map<number, SessionEvent>();
+  const toolNames = new Map<string, string>();
+  for (const event of events) {
+    eventBySeq.set(event.seq, event);
+    if (event.type === "tool/call") toolNames.set(event.data.callId, event.data.name);
+  }
+
+  const out: ClipSourceMessage[] = [];
+  for (const seq of seqs) {
+    const event = eventBySeq.get(seq);
+    if (!event) continue;
+    if (event.type === "user/message" && event.data.source.kind === NUDGE_SOURCE_KIND) continue;
+    const role = roleOf(event);
+    if (!role) continue;
+    const tokens = tokensBySeq?.get(seq);
+    if (event.type === "user/message" && isCompactCheckpointSource(event.data.source)) {
+      const content = textOfContent(event.data.content);
+      if (!content.trim()) continue;
+      const checkpointRef = parseCheckpointRefFromText(content) ?? undefined;
+      out.push({
+        seq,
+        role: "clip",
+        content,
+        ...(checkpointRef === undefined ? {} : { checkpointRef }),
+        ...(tokens === undefined ? {} : { tokens }),
+      });
+      continue;
+    }
+    const content = session
+      ? textOfEvent(event, session.deriveEventMessage(event))
+      : textOfEvent(event);
+    if (!content.trim()) continue;
+    const item: ClipSourceMessage = {
+      seq,
+      role,
+      content,
+      ...(tokens === undefined ? {} : { tokens }),
+    };
+    if (event.type === "tool/result") {
+      const callId = event.data.message.source.callId;
+      const name = toolNames.get(callId);
+      if (name) out.push({ ...item, role: "tool", toolName: name });
+      else out.push({ ...item, role: "tool" });
+    } else {
+      out.push(item);
+    }
+  }
+  return out;
 }
 
 /** 从选区 surface 节点构造给 Rust 抽取式摘要的 {role, content, toolName?} 列表。 */

@@ -61,6 +61,12 @@ const ratiosSchema = z
 
 const tokenizerSchema = z.object({ version: z.string().min(1) }).strict();
 
+const boundarySchema = z
+  .object({
+    modelFallback: z.boolean(),
+  })
+  .strict();
+
 const thresholdPatchSchema = z
   .object({
     absolute: z.number().finite().nonnegative().optional(),
@@ -107,6 +113,12 @@ const ratiosPatchSchema = z
 
 const tokenizerPatchSchema = z.object({ version: z.string().min(1).optional() }).strict();
 
+const boundaryPatchSchema = z
+  .object({
+    modelFallback: z.boolean().optional(),
+  })
+  .strict();
+
 const modelOverrideSchema = z
   .object({
     contextWindow: z.number().int().positive().nullable().optional(),
@@ -115,6 +127,7 @@ const modelOverrideSchema = z
     compaction: compactionPatchSchema.optional(),
     ratios: ratiosPatchSchema.optional(),
     tokenizer: tokenizerPatchSchema.optional(),
+    boundary: boundaryPatchSchema.optional(),
   })
   .strict();
 
@@ -134,6 +147,7 @@ const fileConfigSchema = z
     compaction: compactionSchema,
     ratios: ratiosSchema,
     tokenizer: tokenizerSchema,
+    boundary: boundarySchema.optional(),
     models: z.record(z.string().min(1), modelOverrideSchema).optional(),
   })
   .strict();
@@ -153,6 +167,7 @@ const runtimeSchema = z
     compaction: compactionSchema,
     ratios: ratiosSchema,
     tokenizer: tokenizerSchema,
+    boundary: boundarySchema,
   })
   .strict();
 
@@ -171,6 +186,7 @@ export interface ModelOverride {
   compaction?: Partial<RuntimeConfig["compaction"]>;
   ratios?: Partial<RuntimeConfig["ratios"]>;
   tokenizer?: Partial<RuntimeConfig["tokenizer"]>;
+  boundary?: Partial<RuntimeConfig["boundary"]>;
 }
 
 export interface ClipLedgerConfig extends ModelOverride {
@@ -183,6 +199,7 @@ export interface ClipLedgerConfig extends ModelOverride {
   minSegmentTokens?: number;
   maxClipRounds?: number;
   reasoningReserveTokens?: number;
+  modelFallback?: boolean;
   models?: Record<string, ModelOverride>;
 }
 
@@ -244,6 +261,7 @@ function runtimeFromFile(raw: FileConfig): RuntimeConfig {
     compaction: { ...raw.compaction },
     ratios: { ...raw.ratios },
     tokenizer: { ...raw.tokenizer },
+    boundary: raw.boundary ? { ...raw.boundary } : { ...CONFIG.boundary },
   };
 }
 
@@ -260,6 +278,7 @@ function cloneRuntime(runtime: RuntimeConfig): RuntimeConfig {
     compaction: { ...runtime.compaction },
     ratios: { ...runtime.ratios },
     tokenizer: { ...runtime.tokenizer },
+    boundary: { ...runtime.boundary },
   };
 }
 
@@ -297,6 +316,9 @@ function applyModelOverride(runtime: RuntimeConfig, override: ModelOverride): vo
   if (override.tokenizer !== undefined) {
     runtime.tokenizer = { ...runtime.tokenizer, ...override.tokenizer };
   }
+  if (override.boundary !== undefined) {
+    runtime.boundary = { ...runtime.boundary, ...override.boundary };
+  }
 }
 
 function applyCordisGlobalOverrides(runtime: RuntimeConfig, overrides: ClipLedgerConfig): void {
@@ -319,6 +341,9 @@ function applyCordisGlobalOverrides(runtime: RuntimeConfig, overrides: ClipLedge
   }
   if (overrides.maxClipRounds !== undefined) {
     runtime.compaction.maxClipRounds = overrides.maxClipRounds;
+  }
+  if (overrides.modelFallback !== undefined) {
+    runtime.boundary.modelFallback = overrides.modelFallback;
   }
 }
 
@@ -364,6 +389,11 @@ function applyEnvOverrides(runtime: RuntimeConfig, contextWindow: number | null)
   runtime.thresholds.rebase = { ...runtime.thresholds.clip };
   envThreshold("force", "CLIP_LEDGER_FORCE_PERCENT", "CLIP_LEDGER_FORCE_TOKENS");
   envThreshold("reject", "CLIP_LEDGER_REJECT_PERCENT", "CLIP_LEDGER_REJECT_TOKENS");
+
+  const rawModelFallback = process.env.CLIP_LEDGER_BOUNDARY_MODEL_FALLBACK;
+  if (rawModelFallback !== undefined && rawModelFallback.trim() !== "") {
+    runtime.boundary.modelFallback = !["0", "false", "off", "no"].includes(rawModelFallback.trim().toLowerCase());
+  }
 
   const baseMarkPercent = envNumber("CLIP_LEDGER_BASE_MARK_PERCENT");
   if (baseMarkPercent !== null) runtime.compaction.baseMark = baseMarkPercent / 100;

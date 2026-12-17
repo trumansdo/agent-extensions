@@ -48,14 +48,21 @@ class MemorySessionDataService extends SessionDataService {
 interface StubLlmConfig {
   contextWindow?: number;
   defaultMaxTokens?: number;
+  failFirst?: number;
 }
 
 class StubLlmService extends Service {
+  private failed = 0;
+
   constructor(ctx: Context, private readonly config: StubLlmConfig = {}) {
     super(ctx, "llm");
   }
 
   async resolveModelInfo(provider: string, model: string) {
+    if (this.config.failFirst !== undefined && this.failed < this.config.failFirst) {
+      this.failed += 1;
+      throw new Error("transient resolveModelInfo failure");
+    }
     return {
       provider,
       id: model,
@@ -73,6 +80,7 @@ class StubLlmService extends Service {
 export interface DshHarnessOptions {
   contextWindow?: number;
   defaultMaxTokens?: number;
+  llmFailures?: number;
   engine?: ClipLedgerConfig;
 }
 
@@ -96,6 +104,7 @@ export async function createDshHarness(options: DshHarnessOptions = {}): Promise
   ctx.plugin(StubLlmService, {
     ...(options.contextWindow === undefined ? {} : { contextWindow: options.contextWindow }),
     ...(options.defaultMaxTokens === undefined ? {} : { defaultMaxTokens: options.defaultMaxTokens }),
+    ...(options.llmFailures === undefined ? {} : { failFirst: options.llmFailures }),
   });
   ctx.plugin(SystemPrompt);
   ctx.plugin(ToolsService);
@@ -118,7 +127,7 @@ export async function createDshHarness(options: DshHarnessOptions = {}): Promise
   if (tools === undefined) throw new Error("DSH ToolsService did not activate");
   tools.setRoot(new NativeToolRegistry());
   for (let i = 0; i < 100; i += 1) {
-    if (tools.getAll().length >= 6) break;
+    if (tools.getAll().length >= 4) break;
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
   const engine = ctx.get("compaction") as ClipLedgerCompactionEngine | undefined;

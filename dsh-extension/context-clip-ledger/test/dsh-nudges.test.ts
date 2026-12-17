@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { UserMessage } from "@deepseek-ai/dsh-session";
+import type { Session, UserMessage } from "@deepseek-ai/dsh-session";
 import { createUserMessage } from "@deepseek-ai/dsh-llm";
 import { createDshHarness, type DshHarness } from "./helpers/dsh-harness.ts";
 
@@ -18,15 +18,28 @@ function waterfallOf<T>(harness: DshHarness) {
     api.waterfall(name, data, next);
 }
 
-function userText(message: UserMessage): string {
-  return message.content
-    .filter((block) => block.type === "text")
-    .map((block) => (block.type === "text" ? block.text : ""))
-    .join("");
+function startStep(session: Session, turn: number): void {
+  session.append("turn/start", { turn });
+  session.append("step/start", { turn, step: 1 });
 }
 
-describe("pre-step 剪报版面提示（真实 DSH waterfall + tokenMeter）", () => {
-  it("nudge_clip：成批装订后的日常补页版面使用剪报语言", async () => {
+function closeStepAndTurn(session: Session, turn: number): void {
+  session.append("step/end", { turn, step: 1 });
+  session.append("turn/end", { turn, reason: { kind: "completed" } });
+}
+
+function appendRound(harness: DshHarness, session: Session, turn: number, repeat = 120): void {
+  harness.addRound(
+    session,
+    turn,
+    longText("user round " + turn, repeat),
+    longText("assistant round " + turn, repeat),
+  );
+  harness.closeTurn(session, turn);
+}
+
+describe("pre-step 自动剪报（零模型 + 边界模型兜底）", () => {
+  it("自动 compact 后的日常补页：无 nudge、直接落确定性剪报页", async () => {
     const harness = await createDshHarness({
       contextWindow: WINDOW,
       defaultMaxTokens: 200,
@@ -38,63 +51,76 @@ describe("pre-step 剪报版面提示（真实 DSH waterfall + tokenMeter）", (
         modelId: "test-model",
       },
     });
-    const session = await harness.createSession("engine-nudge-clip");
+    const session = await harness.createSession("engine-auto-clip");
     harness.appendSystemHead(session);
-    for (let turn = 1; turn <= 8; turn += 1) {
-      harness.addRound(
-        session,
-        turn,
-        longText("user round " + turn, 120),
-        longText("assistant round " + turn, 120),
-      );
-    }
+    for (let turn = 1; turn <= 8; turn += 1) appendRound(harness, session, turn);
     const agent = harness.agentFor(session);
     const signal = new AbortController().signal;
-    const status = await harness.engine.executeTool("ctx_status", {}, agent, signal);
-    const layout = status.pending_layout as Array<{ range: string }>;
-    expect(layout.length).toBeGreaterThan(0);
-    const parseRange = (range: string) => {
-      const match = /^m(\d+)–m(\d+)$/u.exec(range);
-      if (!match) throw new Error("unexpected range label: " + range);
-      return { start: "m" + match[1], end: "m" + match[2] };
-    };
-    const compact = await harness.engine.executeTool(
-      "ctx_compact",
-      { segments: layout.map((item) => ({ range: parseRange(item.range), summary: "成批装订摘要。" })) },
-      agent,
-      signal,
-    );
-    expect(compact.status).toBe("ok");
 
-    harness.addRound(session, 9, longText("user round 9", 120), longText("assistant round 9", 120));
-    harness.closeTurn(session, 9);
-    session.append("turn/start", { turn: 10 });
-    session.append("step/start", { turn: 10, step: 1 });
+    startStep(session, 9);
     const incoming = createUserMessage({
       content: [{ type: "text", text: "继续任务。" }],
       source: { kind: "user" },
     });
-    const result = await waterfallOf<{ kind: string; messages: UserMessage[] }>(harness)(
+    const compactStep = await waterfallOf<{ kind: string; messages: UserMessage[] }>(harness)(
       "agent/pre-step",
       {
         agent,
         messages: [incoming],
-        turn: 10,
+        turn: 9,
         step: 1,
         signal,
         modelSelection: { provider: "test", model: "test-model" },
       },
       async () => ({ kind: "enter", messages: [incoming] }),
     );
-    expect(result.kind).toBe("enter");
-    expect(result.messages).toHaveLength(2);
-    const nudgeText = userText(result.messages[1]!);
-    expect(nudgeText).toContain("剪报册该补页了");
-    expect(nudgeText).toContain("ctx_clip");
-    expect(nudgeText).not.toMatch(INTERNAL);
+    expect(compactStep.kind).toBe("enter");
+    expect(compactStep.messages).toHaveLength(1);
+    session.append("user/message", incoming, { surfaceOp: "append" });
+    closeStepAndTurn(session, 9);
+
+    appendRound(harness, session, 10);
+    startStep(session, 11);
+    const incoming2 = createUserMessage({
+      content: [{ type: "text", text: "继续下一步。" }],
+      source: { kind: "user" },
+    });
+    const clipStep = await waterfallOf<{ kind: string; messages: UserMessage[] }>(harness)(
+      "agent/pre-step",
+      {
+        agent,
+        messages: [incoming2],
+        turn: 11,
+        step: 1,
+        signal,
+        modelSelection: { provider: "test", model: "test-model" },
+      },
+      async () => ({ kind: "enter", messages: [incoming2] }),
+    );
+    expect(clipStep.kind).toBe("enter");
+    expect(clipStep.messages).toHaveLength(1);
+    expect(clipStep.messages[0]!.source.kind).toBe("user");
+
+    const state = session.readonlyView().getState("clip-ledger")?.value as {
+      checkpoints: Array<{ ref: string; kind: string; summarySeq: number }>;
+    };
+    const clipPages = state.checkpoints.filter((cp) => cp.kind === "clip");
+    expect(clipPages.length).toBeGreaterThan(0);
+    expect(clipPages.every((cp) => cp.ref.startsWith("c"))).toBe(true);
+
+    const events = await session.readEvents();
+    const lastSummary = events[clipPages[clipPages.length - 1]!.summarySeq]!;
+    expect(lastSummary.type).toBe("compaction/summary");
+    if (lastSummary.type === "compaction/summary") {
+      const text = (lastSummary.data.rawOutput ?? [])
+        .map((block) => String((block as { text?: unknown }).text ?? ""))
+        .join("\n");
+      expect(text).toContain("ctx_recall");
+      expect(text).not.toMatch(INTERNAL);
+    }
   });
 
-  it("nudge_rebase：底座顶到上限时的整本重编提示与真实 floor 判定一致", async () => {
+  it("底座顶到上限时自动确定性 rebase，不发 nudge、下一页为 R 新纪元", async () => {
     const harness = await createDshHarness({
       contextWindow: WINDOW,
       defaultMaxTokens: 200,
@@ -105,15 +131,14 @@ describe("pre-step 剪报版面提示（真实 DSH waterfall + tokenMeter）", (
         modelId: "test-model",
       },
     });
-    const session = await harness.createSession("engine-nudge-rebase");
+    const session = await harness.createSession("engine-auto-rebase");
     harness.appendSystemHead(session);
     harness.addRound(session, 1, longText("user old", 30), longText("assistant old", 30));
     harness.addRound(session, 2, longText("user old", 30), longText("assistant old", 30));
     harness.addRound(session, 3, longText("user huge", 420), longText("assistant huge", 420));
     harness.addRound(session, 4, longText("user huge", 420), longText("assistant huge", 420));
     harness.closeTurn(session, 4);
-    session.append("turn/start", { turn: 5 });
-    session.append("step/start", { turn: 5, step: 1 });
+    startStep(session, 5);
     const agent = harness.agentFor(session);
     const incoming = createUserMessage({
       content: [{ type: "text", text: "继续任务。" }],
@@ -132,17 +157,21 @@ describe("pre-step 剪报版面提示（真实 DSH waterfall + tokenMeter）", (
       async () => ({ kind: "enter", messages: [incoming] }),
     );
     expect(result.kind).toBe("enter");
-    expect(result.messages).toHaveLength(2);
-    const nudgeText = userText(result.messages[1]!);
-    expect(nudgeText).toContain("整本重编");
-    expect(nudgeText).toContain("ctx_rebase");
-    expect(nudgeText).not.toMatch(INTERNAL);
+    expect(result.messages).toHaveLength(1);
+
+    const state = session.readonlyView().getState("clip-ledger")?.value as {
+      rebaseEpoch: number;
+      checkpoints: Array<{ ref: string; kind: string }>;
+    };
+    expect(state.rebaseEpoch).toBe(2);
+    expect(state.checkpoints).toHaveLength(1);
+    expect(state.checkpoints[0]).toMatchObject({ ref: "R2", kind: "rebase" });
   });
 
-  it("按实际路由 modelId 应用 models 覆盖（阈值随模型变化）", async () => {
+  it("按实际路由 modelId 应用 models 覆盖（阈值随模型变化，触发自动装订）", async () => {
     const run = async (index: number, engineExtra: Record<string, unknown>) => {
       const harness = await createDshHarness({
-        contextWindow: WINDOW,
+        contextWindow: 12_000,
         defaultMaxTokens: 200,
         engine: {
           protectedRounds: 1,
@@ -155,48 +184,42 @@ describe("pre-step 剪报版面提示（真实 DSH waterfall + tokenMeter）", (
       });
       const session = await harness.createSession("engine-model-config-" + index);
       harness.appendSystemHead(session);
-      for (let turn = 1; turn <= 3; turn += 1) {
-        harness.addRound(
-          session,
-          turn,
-          longText("user round " + turn, 120),
-          longText("assistant round " + turn, 120),
-        );
-      }
-      harness.closeTurn(session, 3);
-      session.append("turn/start", { turn: 4 });
-      session.append("step/start", { turn: 4, step: 1 });
+      for (let turn = 1; turn <= 4; turn += 1) appendRound(harness, session, turn);
+      startStep(session, 5);
       const incoming = createUserMessage({
         content: [{ type: "text", text: "继续任务。" }],
         source: { kind: "user" },
       });
-      return await waterfallOf<{ kind: string; messages: UserMessage[] }>(harness)(
+      const result = await waterfallOf<{ kind: string; messages: UserMessage[] }>(harness)(
         "agent/pre-step",
         {
           agent: harness.agentFor(session),
           messages: [incoming],
-          turn: 4,
+          turn: 5,
           step: 1,
           signal: new AbortController().signal,
           modelSelection: { provider: "test", model: "test-model" },
         },
         async () => ({ kind: "enter", messages: [incoming] }),
       );
+      const state = session.readonlyView().getState("clip-ledger")?.value as {
+        checkpoints: Array<{ kind: string }>;
+      };
+      return { result, checkpoints: state.checkpoints };
     };
 
     const defaultRun = await run(0, {});
-    expect(defaultRun.messages).toHaveLength(1);
+    expect(defaultRun.result.messages).toHaveLength(1);
+    expect(defaultRun.checkpoints).toHaveLength(0);
+
     const modelRun = await run(1, {
       models: {
         "test-model": {
-          thresholds: { compact: { percent: 25, absolute: 0 } },
+          thresholds: { compact: { percent: 30, absolute: 0 } },
         },
       },
     });
-    expect(modelRun.messages).toHaveLength(2);
-    expect(userText(modelRun.messages[1]!)).toContain("ctx_compact");
+    expect(modelRun.result.messages).toHaveLength(1);
+    expect(modelRun.checkpoints.some((cp) => cp.kind === "compact")).toBe(true);
   });
 });
-
-
-

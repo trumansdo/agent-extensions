@@ -31,6 +31,24 @@ describe("CONFIG 参数不变量（规格 §8）", () => {
     expect(v.map((x) => x.code)).toContain("compact_ratio_ge_clip");
   });
 
+  it("纯绝对阈值（percent=0）也必须保持 monotonic 顺序", () => {
+    const bad = {
+      ...CONFIG,
+      thresholds: {
+        ...CONFIG.thresholds,
+        compact: { absolute: 500_000, percent: 0 },
+        clip: { absolute: 400_000, percent: 0 },
+        rebase: { absolute: 400_000, percent: 0 },
+        force: { absolute: 300_000, percent: 0 },
+        reject: { absolute: 200_000, percent: 0 },
+      },
+    };
+    const codes = checkConfigInvariants(bad as typeof CONFIG).map((x) => x.code);
+    expect(codes).toContain("compact_ge_ceiling_absolute");
+    expect(codes).toContain("ceiling_ge_force_absolute");
+    expect(codes).toContain("force_ge_reject_absolute");
+  });
+
   it("违规时抛错且带可定位的错误码", () => {
     const bad = { ...CONFIG, compaction: { ...CONFIG.compaction, minGrowth: 0 } };
     expect(() => assertConfigInvariants(bad as typeof CONFIG)).toThrow(/config_invariant.*min_growth_nonpositive/);
