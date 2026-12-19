@@ -249,17 +249,37 @@ fn score_fragment(
     if has_number {
         score += 50;
     }
-    if !has_signal && (role == "user" || role == "assistant") {
+    if !has_signal && !is_code && (role == "user" || role == "assistant") {
         score -= 60;
     }
     if is_code {
-        score += 120;
+        score += 180;
     }
     score += jieba_boost(text, keywords);
     score += (message_index as i32 * 2).min(40);
     score
 }
 
+/// 保护标识符/路径/版本里的内嵌点号（src/core.ts、1.2.3），避免句子切分器
+/// 在点号处把原文片段截成两半。占位符为单字节且不属于切分符，切片后再还原。
+fn protect_inline_periods(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    for (index, ch) in chars.iter().enumerate() {
+        if *ch == '.' {
+            let previous = index.checked_sub(1).and_then(|i| chars.get(i)).copied();
+            let next = chars.get(index + 1).copied();
+            if previous.is_some_and(|c| c.is_ascii_alphanumeric())
+                && next.is_some_and(|c| c.is_ascii_alphanumeric())
+            {
+                out.push('\u{001F}');
+                continue;
+            }
+        }
+        out.push(*ch);
+    }
+    out
+}
 /// 语义切块（chunk）加句子/长度切分（text-splitter），输出逐字子串。
 fn split_fragments(content: &str, max_chars: usize) -> Vec<String> {
     let text = content.replace("\r\n", "\n").replace('\r', "\n");
@@ -278,18 +298,31 @@ fn split_fragments(content: &str, max_chars: usize) -> Vec<String> {
         return Vec::new();
     }
 
+    let protected = protect_inline_periods(&buffer);
     let chunk_target = (max_chars * 4).max(512);
-    let chunked: Vec<Vec<u8>> = chunk::chunk(buffer.as_bytes())
+    let raw_chunks: Vec<Vec<u8>> = chunk::chunk(protected.as_bytes())
         .size(chunk_target)
         .map(|slice| slice.to_vec())
         .collect();
+    // chunk 按字节窗口切分，可能落在多字节 UTF-8 字符中间；此时退回整段交给
+    // text-splitter（按字符边界切分），保证输出永远是原文逐字子串。
+    let chunked: Vec<Vec<u8>> = if raw_chunks
+        .iter()
+        .all(|chunk| std::str::from_utf8(chunk).is_ok())
+    {
+        raw_chunks
+    } else {
+        vec![protected.as_bytes().to_vec()]
+    };
+
 
     let splitter = TextSplitter::new(max_chars);
     let mut out = Vec::new();
     for bytes in chunked {
         let text = String::from_utf8_lossy(&bytes);
         for piece in splitter.chunks(text.as_ref()) {
-            let cleaned = clean_line(piece);
+            let restored = piece.replace('\u{001F}', ".");
+            let cleaned = clean_line(&restored);
             if !cleaned.is_empty() && cleaned.chars().count() <= max_chars * 2 {
                 out.push(cleaned);
             }
@@ -1068,7 +1101,7 @@ mod tests {
                 {
                     "seq": 10,
                     "role": "user",
-                    "content": "必须保留：不要改测试；目标文件 src/core.ts。",
+                    "content": "必须保留：不要改测试；目标文件 src/core.ts；目标版本 1.2.3。",
                     "tokens": 100
                 },
                 {
@@ -1109,6 +1142,7 @@ mod tests {
         let text = parsed["text"].as_str().expect("text");
         assert!(text.contains("不要改测试"));
         assert!(text.contains("src/core.ts"));
+        assert!(text.contains("1.2.3"));
         assert!(text.contains("决定采用方案 B"));
         assert!(
             text.contains("pub fn build_ledger"),
@@ -1145,6 +1179,69 @@ mod tests {
         assert!(parsed["tokens"].as_u64().unwrap_or(9999) <= 80);
     }
 
+    #[test]
+    fn code_signature_survives_tight_budget_against_repetitive_user_text() {
+        let tokenizer = Tokenizer::new(&EngineConfig::default());
+        let long_user = format!(
+            "必须保留：不要动 src/core.ts；南京长江大桥；{}",
+            "alpha beta gamma ".repeat(80)
+        );
+        let long_assistant = format!(
+            "决定采用方案 B。\n```rust\npub fn clip_page(input: &str) -> usize {{ input.len() }}\nstruct ClipPage {{ pages: usize }}\n```\n中文约束：档案馆必须能召回原文。{}",
+            "delta epsilon ".repeat(60)
+        );
+        let payload = serde_json::json!({
+            "kind": "force",
+            "ref": "fc3",
+            "rangeStartSeq": 3,
+            "rangeEndSeq": 15,
+            "originalTokens": 1360,
+            "targetTokens": 340,
+            "modelId": "test-model",
+            "messages": [
+                { "seq": 3, "role": "user", "content": long_user, "tokens": 100 },
+                { "seq": 4, "role": "assistant", "content": long_assistant, "tokens": 100 },
+                { "seq": 9, "role": "user", "content": format!("round2 user {}", "alpha beta ".repeat(80)), "tokens": 100 }
+            ]
+        });
+        let parsed: Value = serde_json::from_str(
+            &generate_clip(&tokenizer, &payload.to_string()).expect("clip"),
+        )
+        .expect("json");
+        let text = parsed["text"].as_str().expect("text");
+        assert!(text.contains("src/core.ts"), "path must stay intact: {}", text);
+        assert!(text.contains("pub fn clip_page"), "code signature must survive tight budget: {}", text);
+        assert!(text.contains("ctx_recall"));
+        assert!(parsed["tokens"].as_u64().unwrap_or(9999) <= 340);
+    }
+    #[test]
+    fn long_cjk_without_delimiters_stays_verbatim() {
+        let tokenizer = Tokenizer::new(&EngineConfig::default());
+        let content = "中文内容".repeat(400);
+        let payload = serde_json::json!({
+            "kind": "clip",
+            "ref": "c1",
+            "rangeStartSeq": 1,
+            "rangeEndSeq": 1,
+            "originalTokens": 5000,
+            "targetTokens": 300,
+            "modelId": "qwen3",
+            "messages": [{ "seq": 1, "role": "user", "content": content, "tokens": 5000 }]
+        });
+        let parsed: Value = serde_json::from_str(
+            &generate_clip(&tokenizer, &payload.to_string()).expect("clip"),
+        )
+        .expect("json");
+        let text = parsed["text"].as_str().expect("text");
+        assert!(!text.contains('\u{FFFD}'), "must not contain replacement chars: {}", text);
+        let mut user_fragments = 0usize;
+        for line in text.lines().filter(|line| line.starts_with("- m1（用户）")) {
+            let (_, fragment) = line.split_once('：').expect("fragment separator");
+            assert!(content.contains(fragment), "fragment is not verbatim: {}", fragment);
+            user_fragments += 1;
+        }
+        assert!(user_fragments > 0, "should keep at least one user fragment: {}", text);
+    }
     #[test]
     fn empty_messages_return_null_json() {
         let tokenizer = Tokenizer::new(&EngineConfig::default());

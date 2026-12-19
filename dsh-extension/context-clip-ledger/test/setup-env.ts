@@ -2,7 +2,7 @@
 //
 // 真机 E2E 会临时压低阈值；若残留在持久 shell 里，会污染闸门与规划器测试。
 // 清理后再指向新构建的 .dev.node（当 DSH 进程锁住正式 .node 时，测试仍可验证新 Rust 代码）。
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -19,7 +19,11 @@ const tag =
       ? `darwin-${arch}`
       : `linux-${arch}-gnu`;
 const root = fileURLToPath(new URL("..", import.meta.url));
+const rootBinary = join(root, `clip_ledger.${tag}.node`);
 const devBinary = join(root, `clip_ledger.${tag}.dev.node`);
-if (existsSync(devBinary)) {
+if (
+  existsSync(devBinary) &&
+  (!existsSync(rootBinary) || statSync(devBinary).mtimeMs > statSync(rootBinary).mtimeMs)
+) {
   process.env.CLIP_LEDGER_NATIVE_PATH = devBinary;
 }
