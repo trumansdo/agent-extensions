@@ -1203,3 +1203,14 @@ node scripts/build-native.mjs -> clip_ledger.win32-x64-msvc.node (9,530,880 byte
 - 反馈：压缩输出里编号列表/待办被压成一整行，感觉换行丢了。根因不是技术限制，而是 split_fragments 在 text-splitter 切片后对整个片段调用 clean_line（split_whitespace().join(" ")），把行间换行也折成空格。
 - 修复：新增 clean_fragment，只折叠每行内的连续空格/制表符并去掉空行，保留行间换行；旧剪报页再次剪报时用 pending block 把续行接回同一片段，避免多行块被拆散或丢失。
 - 回归：新增 preserves_newlines_inside_fragments 与 multiline_old_clip_fragment_survives_reclip 两条 Rust 测试；Rust 46 passed；Vitest 22 files / 107 tests；tsc 0 error。- 重建正式 .node：32,889,344 bytes / SHA-256 F53DF8D59D6C9DD2CAB34369B017FA710252EDCF17DDD1986384233C609264F9；重新生成 target/clip-quality-sample.txt（2182 -> 687 tokens，3.18:1，10 个保留片段，0 指针行，编号列表与待办按行保留，两次生成字节一致）。
+### 17. 压缩比与内容质量平衡优化（clip-rules-v3-rust，2026-12-19）
+
+- 针对质量评审发现的 4 个问题做确定性改进（仍零模型、同输入字节一致）：
+  1. 指针预算预留：先保证页面级旧报指针，再在 total_budget/5 额度内保留工具/旧页指针；页面指针在最终裁剪时最后才移除。
+  2. 代码声明与散文分别限流：每条消息最多 4 个代码签名 + 3 个散文片段（原统一 3 条）；代码加权到 200，struct/enum/trait/interface/class/type 额外 +45，函数 +20。
+  3. 多信号命中计分 + 助手权重提升：约束/路径/数字按命中次数递增计分，助手基础分 200（原 140），避免决策块输给重复用户文本；TextRank 后对跨消息重复路径/版本实体降权（55%）。
+  4. 预算选择改为贪心 + 有上限的交换修正（最多替换 2 个低优先级已选片段），优先保留高价值大块，再用较小片段填充剩余预算。- 同一份样例（2182 tokens，target 727，m3–m8）改进对比：
+  - v2（上一版）：687 tokens / 10 片段 / 0 指针；m6 实现决定块被挤掉，m4 struct ClipCandidate 被限流掉，无指针区。
+  - v3（本版）：702 tokens / 11 片段 / 2 指针（工具结果指针 + 本页旧报指针），压缩比 3.11:1；保留 m4 的 protect_inline_periods / struct ClipCandidate / impl / is_code 四个代码签名，保留 m6 的实现决定与下一步两段，保留 m5 错误行与工具指针。
+- 仍存在的质量边界（诚实记录）：m7 的重复确认仍被保留（虽已降权），m3 背景段与 m4 根因段仍未进入预算；当前是确定性启发式，不是全局最优。新增 Rust 测试：cross_message_duplicate_entities_are_demoted、balanced_budget_reserves_pointers_and_keeps_declarations_and_decisions；Rust 48 passed，Vitest 22 files / 107 tests，tsc 0 error。
+- 生成器版本升级为 clip-rules-v3-rust；正式 .node 重建为 32,943,104 bytes / SHA-256 65D6CF99EDD80427D62EE393217D4ABBA7503C3663ED8BF33BAC7C329B3A0707；target/clip-quality-sample.txt 已按 v3 重新生成。

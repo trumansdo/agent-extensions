@@ -29,7 +29,7 @@ use txtfp::{Canonicalizer, WordTokenizer};
 
 use crate::tokenizer::Tokenizer;
 
-pub const CLIP_GENERATOR_VERSION: &str = "clip-rules-v2-rust";
+pub const CLIP_GENERATOR_VERSION: &str = "clip-rules-v3-rust";
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -85,6 +85,7 @@ struct Candidate {
     line: String,
     text: String,
     is_code: bool,
+    is_page_pointer: bool,
 }
 
 static JIEBA: OnceLock<Jieba> = OnceLock::new();
@@ -94,6 +95,7 @@ static CONSTRAINT_RE: OnceLock<Regex> = OnceLock::new();
 static PATH_RE: OnceLock<Regex> = OnceLock::new();
 static NUMBER_RE: OnceLock<Regex> = OnceLock::new();
 static OLD_FRAGMENT_PREFIX_RE: OnceLock<Regex> = OnceLock::new();
+static VERSION_RE: OnceLock<Regex> = OnceLock::new();
 
 fn jieba() -> &'static Jieba {
     JIEBA.get_or_init(Jieba::new)
@@ -129,6 +131,11 @@ fn old_fragment_prefix_re() -> &'static Regex {
     OLD_FRAGMENT_PREFIX_RE
         .get_or_init(|| Regex::new(r"^-\s*m\d+[^：:]*[：:]\s*").expect("fragment prefix regex"))
 }
+fn version_re() -> &'static Regex {
+    VERSION_RE
+        .get_or_init(|| Regex::new(r"\b\d+\.\d+(?:\.\d+)?\b").expect("version regex"))
+}
+
 fn clean_line(raw: &str) -> String {
     raw.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -230,30 +237,43 @@ fn score_fragment(
 ) -> i32 {
     let mut score = match role {
         "user" => 280,
-        "assistant" => 140,
+        "assistant" => 200,
         "clip" => 160,
         "system" | "developer" => 120,
         "tool" => 150,
         _ => 100,
     };
-    let has_constraint = constraint_re().is_match(text);
-    let has_path = path_re().is_match(text);
-    let has_number = number_re().is_match(text);
-    let has_signal = has_constraint || has_path || has_number;
-    if has_constraint {
-        score += 160;
+    let constraint_hits = constraint_re().find_iter(text).count();
+    let path_hits = path_re().find_iter(text).count();
+    let number_hits = number_re().find_iter(text).count();
+    let has_signal = constraint_hits + path_hits + number_hits > 0;
+    if constraint_hits > 0 {
+        score += 160 + ((constraint_hits as i32 - 1) * 30).min(90);
     }
-    if has_path {
-        score += 90;
+    if path_hits > 0 {
+        score += 90 + ((path_hits as i32 - 1) * 20).min(60);
     }
-    if has_number {
-        score += 50;
-    }
-    if !has_signal && !is_code && (role == "user" || role == "assistant") {
+    if number_hits > 0 {
+        score += 50 + ((number_hits as i32 - 1) * 15).min(45);
+    }    if !has_signal && !is_code && (role == "user" || role == "assistant") {
         score -= 60;
     }
     if is_code {
-        score += 180;
+        score += 200;
+        let lower = text.to_ascii_lowercase();
+        if lower.contains("struct ")
+            || lower.contains("enum ")
+            || lower.contains("trait ")
+            || lower.contains("interface ")
+            || lower.contains("class ")
+            || lower.contains("type ")
+        {
+            score += 45;
+        } else if lower.contains("fn ") || lower.contains("function ") || lower.contains("def ") {
+            score += 20;
+        } else if lower.starts_with("use ") || lower.contains("import ") {
+            score += 10;
+        }
     }
     score += jieba_boost(text, keywords);
     score += (message_index as i32 * 2).min(40);
@@ -575,6 +595,7 @@ fn push_candidate(
         line,
         text,
         is_code,
+        is_page_pointer: false,
     });
     *order += 1;
 }
@@ -818,6 +839,9 @@ fn extract_candidates(input: &ClipInput, messages: &[ClipMessage]) -> Vec<Candid
         false,
     );
 
+    if let Some(last) = raw.last_mut() {
+        last.is_page_pointer = true;
+    }
     raw
 }
 fn section_rank(section: Section) -> u8 {
@@ -915,6 +939,61 @@ fn dedup_candidates(raw: Vec<Candidate>) -> Vec<Candidate> {
     selected
 }
 
+fn strong_entities(text: &str) -> HashSet<String> {
+    let mut out = HashSet::new();
+    let normalize = |value: &str| -> String {
+        value
+            .trim()
+            .trim_matches(|c: char| {
+                c.is_whitespace()
+                    || matches!(
+                        c,
+                        '"' | '\'' | '(' | ')' | '[' | ']' | '{' | '}' | ',' | ';' | '。' | '；' | '：' | ':'
+                    )
+            })
+            .to_ascii_lowercase()
+    };
+    for found in path_re().find_iter(text) {
+        let value = normalize(found.as_str());
+        if value.len() >= 3 {
+            out.insert(value);
+        }
+    }
+    for found in version_re().find_iter(text) {
+        let value = normalize(found.as_str());
+        if !value.is_empty() {
+            out.insert(value);
+        }
+    }
+    out
+}
+fn apply_cross_message_redundancy_penalty(candidates: &mut [Candidate]) {
+    let mut order: Vec<usize> = candidates
+        .iter()
+        .enumerate()
+        .filter(|(_, candidate)| candidate.section == Section::Keep)
+        .map(|(index, _)| index)
+        .collect();
+    order.sort_by(|&left, &right| priority(&candidates[left], &candidates[right]));
+    let mut entity_owner: HashMap<String, u64> = HashMap::new();
+    for index in order {
+        let entities = strong_entities(&candidates[index].text);
+        if !candidates[index].is_code
+            && candidates[index].text.chars().count() < 400
+            && !entities.is_empty()
+            && entities.iter().all(|entity| {
+                entity_owner
+                    .get(entity)
+                    .is_some_and(|owner| *owner != candidates[index].seq)
+            })
+        {
+            candidates[index].score = candidates[index].score * 55 / 100;
+        }
+        for entity in entities {
+            entity_owner.entry(entity).or_insert(candidates[index].seq);
+        }
+    }
+}
 fn similarity_tokens(text: &str) -> HashSet<String> {
     let normalized = normalize_cjk(text).to_lowercase();
     let mut out = HashSet::new();
@@ -1019,6 +1098,39 @@ fn count_tokens(tokenizer: &Tokenizer, model_id: &str, text: &str) -> Result<u32
     tokenizer.count_tokens(model_id, text)
 }
 
+const MAX_CODE_PER_SEQ: usize = 4;
+const MAX_PROSE_PER_SEQ: usize = 3;
+
+fn fits_type_cap(
+    candidate: &Candidate,
+    code_per_seq: &HashMap<u64, usize>,
+    prose_per_seq: &HashMap<u64, usize>,
+) -> bool {
+    match candidate.section {
+        Section::Keep if candidate.is_code => {
+            code_per_seq.get(&candidate.seq).copied().unwrap_or(0) < MAX_CODE_PER_SEQ
+        }
+        Section::Keep => {
+            prose_per_seq.get(&candidate.seq).copied().unwrap_or(0) < MAX_PROSE_PER_SEQ
+        }
+        Section::Pointer => true,
+    }
+}
+
+fn add_type_count(
+    candidate: &Candidate,
+    code_per_seq: &mut HashMap<u64, usize>,
+    prose_per_seq: &mut HashMap<u64, usize>,
+) {
+    if candidate.section != Section::Keep {
+        return;
+    }
+    if candidate.is_code {
+        *code_per_seq.entry(candidate.seq).or_insert(0) += 1;
+    } else {
+        *prose_per_seq.entry(candidate.seq).or_insert(0) += 1;
+    }
+}
 pub fn generate_clip(tokenizer: &Tokenizer, input_json: &str) -> Result<String, String> {
     let input: ClipInput = serde_json::from_str(input_json)
         .map_err(|error| format!("clip_input_invalid: {}", error))?;
@@ -1037,6 +1149,7 @@ pub fn generate_clip(tokenizer: &Tokenizer, input_json: &str) -> Result<String, 
     let raw = extract_candidates(&input, &messages);
     let mut candidates = dedup_candidates(raw);
     apply_textrank(&mut candidates);
+    apply_cross_message_redundancy_penalty(&mut candidates);
     candidates.sort_by(priority);
 
     let target = input.target_tokens.max(24) as usize;
@@ -1061,60 +1174,139 @@ pub fn generate_clip(tokenizer: &Tokenizer, input_json: &str) -> Result<String, 
         guide_short
     };
     let guide_tokens = count_tokens(tokenizer, &input.model_id, &guide)? as usize;
-    let mut approx_used = header_tokens + guide_tokens + 1;
-
+    let base_cost = header_tokens + guide_tokens + 1;
     let keep_header_cost = count_tokens(tokenizer, &input.model_id, "〔留着的话〕")? as usize + 1;
     let pointer_header_cost =
         count_tokens(tokenizer, &input.model_id, "〔只留指针〕")? as usize + 1;
 
-    let mut selected: Vec<Candidate> = Vec::new();
-    let mut has_keep = false;
-    let mut has_pointer = false;
-    let mut kept_per_seq: HashMap<u64, usize> = HashMap::new();
+    let mut selected_pointers: Vec<Candidate> = Vec::new();
+    let mut selected_keeps: Vec<Candidate> = Vec::new();
+    let total_budget = target.saturating_sub(base_cost);
 
-    for candidate in &candidates {
-        if candidate.section == Section::Keep
-            && kept_per_seq.get(&candidate.seq).copied().unwrap_or(0) >= 3
-        {
-            continue;
+    // 1) 预留指针预算：先保证页面级调阅指针，再在额度内保留工具/旧页指针。
+    let pointer_reserve = (total_budget / 5).clamp(24, 160).min(total_budget);
+    let mut pointer_spent = 0usize;
+    if let Some(page) = candidates
+        .iter()
+        .find(|candidate| candidate.section == Section::Pointer && candidate.is_page_pointer)
+    {
+        let cost = count_tokens(tokenizer, &input.model_id, &page.line)? as usize + 1;
+        let total = cost + pointer_header_cost;
+        if total <= total_budget {
+            selected_pointers.push(page.clone());
+            pointer_spent += total;
         }
+    }
+    let mut pointer_candidates: Vec<&Candidate> = candidates
+        .iter()
+        .filter(|candidate| candidate.section == Section::Pointer && !candidate.is_page_pointer)
+        .collect();
+    pointer_candidates.sort_by(|left, right| priority(left, right));
+    for candidate in pointer_candidates {
         let line_cost = count_tokens(tokenizer, &input.model_id, &candidate.line)? as usize + 1;
-        let mut extra = line_cost;
-        if candidate.section == Section::Keep && !has_keep {
-            extra += keep_header_cost;
+        let extra = line_cost + if selected_pointers.is_empty() { pointer_header_cost } else { 0 };
+        if pointer_spent + extra <= pointer_reserve && pointer_spent + extra <= total_budget {
+            selected_pointers.push(candidate.clone());
+            pointer_spent += extra;
         }
-        if candidate.section == Section::Pointer && !has_pointer {
-            extra += pointer_header_cost;
-        }
-        if approx_used + extra > target {
+    }
+    // 2) 正文片段：按优先级贪心装入，再对未选中项做有上限的确定性交换修正，
+    //    避免高分大块被较小低价值片段挤掉；代码声明与散文分别限流。
+    let keeps_budget = total_budget
+        .saturating_sub(pointer_spent)
+        .saturating_sub(keep_header_cost);
+    let mut keep_spent = 0usize;
+    let mut code_per_seq: HashMap<u64, usize> = HashMap::new();
+    let mut prose_per_seq: HashMap<u64, usize> = HashMap::new();
+    let mut unselected: Vec<Candidate> = Vec::new();
+    let all_keeps: Vec<Candidate> = candidates
+        .iter()
+        .filter(|candidate| candidate.section == Section::Keep)
+        .cloned()
+        .collect();
+
+    for candidate in &all_keeps {
+        let cost = count_tokens(tokenizer, &input.model_id, &candidate.line)? as usize + 1;
+        if !fits_type_cap(candidate, &code_per_seq, &prose_per_seq) {
+            unselected.push(candidate.clone());
             continue;
         }
-        selected.push(candidate.clone());
-        approx_used += extra;
-        if candidate.section == Section::Keep {
-            has_keep = true;
-            *kept_per_seq.entry(candidate.seq).or_insert(0) += 1;
+        if keep_spent + cost <= keeps_budget {
+            keep_spent += cost;
+            add_type_count(candidate, &mut code_per_seq, &mut prose_per_seq);
+            selected_keeps.push(candidate.clone());
         } else {
-            has_pointer = true;
+            unselected.push(candidate.clone());
+        }
+    }
+    for candidate in unselected {
+        let cost = count_tokens(tokenizer, &input.model_id, &candidate.line)? as usize + 1;
+        if cost > keeps_budget || !fits_type_cap(&candidate, &code_per_seq, &prose_per_seq) {
+            continue;
+        }
+        let mut evicted_indices: Vec<usize> = Vec::new();
+        let mut freed = 0usize;
+        let mut indices_by_priority: Vec<usize> = (0..selected_keeps.len()).collect();
+        indices_by_priority
+            .sort_by(|&left, &right| priority(&selected_keeps[left], &selected_keeps[right]));
+        indices_by_priority.reverse();
+        for index in indices_by_priority {
+            if evicted_indices.len() >= 2 {
+                break;
+            }
+            if priority(&candidate, &selected_keeps[index]) != std::cmp::Ordering::Less {
+                break;
+            }
+            freed += count_tokens(tokenizer, &input.model_id, &selected_keeps[index].line)? as usize + 1;
+            evicted_indices.push(index);
+            if keep_spent.saturating_sub(freed) + cost <= keeps_budget {
+                break;
+            }
+        }
+        if evicted_indices.is_empty() || keep_spent.saturating_sub(freed) + cost > keeps_budget {
+            continue;
+        }
+        let evicted_set: HashSet<usize> = evicted_indices.into_iter().collect();
+        selected_keeps = selected_keeps
+            .into_iter()
+            .enumerate()
+            .filter_map(|(index, item)| if evicted_set.contains(&index) { None } else { Some(item) })
+            .collect();
+        keep_spent = keep_spent.saturating_sub(freed) + cost;
+        selected_keeps.push(candidate);
+        code_per_seq.clear();
+        prose_per_seq.clear();
+        for item in &selected_keeps {
+            add_type_count(item, &mut code_per_seq, &mut prose_per_seq);
         }
     }
 
+    selected_keeps.sort_by(priority);
+    let mut selected: Vec<Candidate> = Vec::new();
+    selected.extend(selected_keeps.iter().cloned());
+    selected.extend(selected_pointers.iter().cloned());
     let mut text = render_page(&header, &guide, &selected);
-    while !selected.is_empty() && count_tokens(tokenizer, &input.model_id, &text)? as usize > target
-    {
-        selected.pop();
-        text = render_page(&header, &guide, &selected);
+    while count_tokens(tokenizer, &input.model_id, &text)? as usize > target {
+        if selected_keeps.pop().is_some() {
+            selected = selected_keeps.iter().cloned().chain(selected_pointers.iter().cloned()).collect();
+            text = render_page(&header, &guide, &selected);
+            continue;
+        }
+        if let Some(position) = selected_pointers
+            .iter()
+            .rposition(|candidate| !candidate.is_page_pointer)
+        {
+            selected_pointers.remove(position);
+            selected = selected_keeps.iter().cloned().chain(selected_pointers.iter().cloned()).collect();
+            text = render_page(&header, &guide, &selected);
+            continue;
+        }
+        break;
     }
 
     let tokens = count_tokens(tokenizer, &input.model_id, &text)?;
-    let kept_fragments = selected
-        .iter()
-        .filter(|candidate| candidate.section == Section::Keep)
-        .count();
-    let pointer_lines = selected
-        .iter()
-        .filter(|candidate| candidate.section == Section::Pointer)
-        .count();
+    let kept_fragments = selected_keeps.len();
+    let pointer_lines = selected_pointers.len();
 
     let output = ClipOutput {
         text,
@@ -1286,6 +1478,32 @@ mod tests {
         assert!(user_fragments > 0, "should keep at least one user fragment: {}", text);
     }
     #[test]
+    fn cross_message_duplicate_entities_are_demoted() {
+        let mut candidates = vec![
+            Candidate {
+                section: Section::Keep, seq: 3, order: 0, score: 500,
+                line: "- m3：必须保留 src/core.ts 版本 1.2.3".into(),
+                text: "必须保留 src/core.ts 版本 1.2.3".into(),
+                is_code: false, is_page_pointer: false,
+            },
+            Candidate {
+                section: Section::Keep, seq: 7, order: 1, score: 500,
+                line: "- m7：顺便确认不要动 src/core.ts 版本 1.2.3".into(),
+                text: "顺便确认不要动 src/core.ts 版本 1.2.3".into(),
+                is_code: false, is_page_pointer: false,
+            },            Candidate {
+                section: Section::Keep, seq: 3, order: 2, score: 500,
+                line: "- m3：另一段也提到 src/core.ts 版本 1.2.3".into(),
+                text: "另一段也提到 src/core.ts 版本 1.2.3".into(),
+                is_code: false, is_page_pointer: false,
+            },
+        ];
+        apply_cross_message_redundancy_penalty(&mut candidates);
+        assert_eq!(candidates[0].score, 500);
+        assert_eq!(candidates[1].score, 275);
+        assert_eq!(candidates[2].score, 500);
+    }
+    #[test]
     fn preserves_newlines_inside_fragments() {
         let tokenizer = Tokenizer::new(&EngineConfig::default());
         let content = "必须保留以下约束：\n1. 不要改 src/core.ts。\n2. 目标版本 1.2.3。\n3. 结论：保持零模型。";
@@ -1313,6 +1531,36 @@ mod tests {
         let parsed: Value = serde_json::from_str(&generate_clip(&tokenizer, &payload.to_string()).expect("clip")).expect("json");
         let text = parsed["text"].as_str().expect("text");
         assert!(text.contains("必须保留以下约束：\n1. 不要改 src/core.ts。\n2. 目标版本 1.2.3。"), "old multi-line fragment must survive reclip: {}", text);
+    }
+    #[test]
+    fn balanced_budget_reserves_pointers_and_keeps_declarations_and_decisions() {
+        let tokenizer = Tokenizer::new(&EngineConfig::default());
+        let user1 = "必须保留：不要改 src/core.ts；目标版本 1.2.3。\n1. 不要删除原始日志。\n2. 测试必须覆盖 tight budget。".to_string();
+        let assistant1 = "决定采用方案 B。\n```rust\npub struct ClipCandidate { pub seq: u64 }\npub fn protect_inline_periods(text: &str) -> String { text.to_string() }\nimpl ClipCandidate { pub fn is_code(&self) -> bool { true } }\n```".to_string();
+        let tool1 = format!("error: failed at src/core.ts\n{}", "log line alpha beta gamma delta\n".repeat(120));
+        let assistant2 = "实现决定：采用 cang-jie 0.22 的 ForSearch，不引入 tantivy-jieba。\n档案馆必须继续支持带空格的中文查询。\n下一步：补回归测试验证 targetTokens=340。".to_string();
+        let user2 = "好的，顺便确认不要动 src/core.ts，也不要改版本 1.2.3。".to_string();
+        let payload = serde_json::json!({
+            "kind": "compact", "ref": "seg3", "rangeStartSeq": 3, "rangeEndSeq": 7,
+            "originalTokens": 1600, "targetTokens": 520, "modelId": "deepseek-chat",
+            "messages": [
+                { "seq": 3, "role": "user", "content": user1, "tokens": 120 },
+                { "seq": 4, "role": "assistant", "content": assistant1, "tokens": 140 },
+                { "seq": 5, "role": "tool", "toolName": "pwsh", "content": tool1, "tokens": 900 },
+                { "seq": 6, "role": "assistant", "content": assistant2, "tokens": 120 },
+                { "seq": 7, "role": "user", "content": user2, "tokens": 40 }
+            ]
+        });        let parsed: Value = serde_json::from_str(
+            &generate_clip(&tokenizer, &payload.to_string()).expect("clip"),
+        )
+        .expect("json");
+        let text = parsed["text"].as_str().expect("text");
+        assert!(parsed["pointerLines"].as_u64().unwrap_or(0) >= 1, "pointer should be reserved: {}", text);
+        assert!(text.contains("只留指针"), "pointer section missing: {}", text);
+        assert!(text.contains("本页旧报"), "page pointer missing: {}", text);
+        assert!(text.contains("pub struct ClipCandidate"), "type declaration should survive: {}", text);
+        assert!(text.contains("实现决定：采用 cang-jie"), "decision block should survive: {}", text);
+        assert!(parsed["tokens"].as_u64().unwrap_or(9999) <= 520);
     }
     #[test]
     fn empty_messages_return_null_json() {

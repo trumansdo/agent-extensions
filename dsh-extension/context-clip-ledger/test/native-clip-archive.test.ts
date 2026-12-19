@@ -53,7 +53,7 @@ describe("Rust 确定性剪报生成器（text-splitter/chunk/jieba/opencc/tree-
       pointerLines: number;
       generatorVersion: string;
     };
-    expect(parsed.generatorVersion).toBe("clip-rules-v2-rust");
+    expect(parsed.generatorVersion).toBe("clip-rules-v3-rust");
     expect(parsed.text).toContain("不要动 src/core.ts");
     expect(parsed.text).toContain("决定采用方案 B");
     expect(parsed.text).toContain("pub fn clip_page");
@@ -126,7 +126,7 @@ describe("真实 DSH harness 集成（SessionStore / TokenMeter / ToolsService /
         .map((block) => (block.type === "text" ? block.text : ""))
         .join("\n");
       expect(summary.data.provider).toBe("context-clip-ledger");
-      expect(summary.data.model).toBe("clip-rules-v2-rust");
+      expect(summary.data.model).toBe("clip-rules-v3-rust");
       expect(text).toContain("留着的话");
       expect(text).toContain("src/core.ts");
       expect(text).toContain("pub fn clip_page");
