@@ -1243,3 +1243,10 @@ node scripts/build-native.mjs -> clip_ledger.win32-x64-msvc.node (9,530,880 byte
 - 丰富样例 v6 实测（均 byteIdentical）：compact 4597->1494（target1532，ratio3.08，detailed，23片段，5指针）；clip 1379->227（target229，ratio6.07，balanced，4片段，1指针）；rebase 4597->279（target287，ratio16.48，compact，2片段，1指针）。
   - compact 中 m4 Rust 保留结构体字段 + impl 一行方法、长函数体折叠；m8 TS 保留 interface + 函数签名、函数体折叠；m14 Python 只留签名；m5/m9/m15 各 3 条关键错误行全部保留；m6/m8/m11/m13/m16 决策与约束保留；m11 JSON 块被让位但配置决定保留。
 - 验证：Rust 55 passed（新增多行函数体折叠、工具错误对噪声/代码优先级测试）；Vitest 22 files / 107 tests；tsc 0 error；正式 .node 为 32,965,632 bytes / SHA-256 A4F0E69706DDB4494FDA413F725752175F42F1F15601954584FD4ECD15F94512。
+### 21. Java 支持与五语言代码修改质量评估（clip-rules-v7-rust，2026-12-19）
+
+- 新增 tree-sitter-java 0.23.5（兼容 tree-sitter 0.27.3）：保留 package/import、class/interface/enum/record/annotation 声明、常量/字段、构造器与方法签名；方法体与构造器体折叠为 〔省略 N 行〕。
+- 调整结构抽取：class/impl/trait/Python class 等行为容器即使较短也走骨架（避免整块展开方法体）；struct/interface/record/JSON 等数据容器短块保留字段；TypeScript type_alias 与 lexical/variable 声明改为容器处理，arrow_function 视为函数；五语言新增回归测试 five_language_code_blocks_keep_entry_signatures_and_elide_bodies。
+- 简短代码骨架（<=260 字符）额外 +40 分，防止紧凑预算把语言入口签名挤掉；丰富样例新增 m17 Java 与 m18 JS（共 16 条消息 m3–m18）。
+- 丰富样例 v7 实测（全部 byteIdentical）：compact 4841->1561（target1613，ratio3.10，detailed，23片段，5指针，Rust/Python/Java/TS/JS 五种语言签名与结构全部保留）；clip 1623->257（target270，ratio6.32，balanced，5片段，1指针）；rebase 4841->293（target302，ratio16.52，compact，2片段，2指针）。
+- 质量结论：Rust/Java/Python 结构保留完整（字段+构造器/方法签名+省略标记，长函数体不展开）；TS/JS 接口/函数签名保留；工具错误行、关键决策与约束优先保留。验证：Rust 57 passed；Vitest 22 files / 107 tests；tsc 0 error；正式 .node 为 33,375,744 bytes / SHA-256 E38730E19E65749B6D1BDD730E48512CECC2D05BE4A4CE97DE4637F6C0A68C91。

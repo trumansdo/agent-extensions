@@ -10,7 +10,7 @@ DSH 0.3.0-rc.1 / rc.2 的剪报式上下文压缩 backend：常规 compact / cli
   - 日常补页（clip）：新增够了自动剪成一批 c{N} 页；
   - 整本重编（rebase）：底座顶到 ceiling 时自动重编成 R{N}；
   - 以上全部由 Rust `src/clip.rs` 确定性生成（旧 `.node` 才回退到 `ts-core/deterministic-clip.ts`），不调用模型、不发 nudge。
-  - Rust 生成器锁定栈：text-splitter / chunk / jieba-rs / opencc-jieba-rs / tree-sitter（Rust/TS/JS/Python/JSON）/ regex / strsim / txtfp / petgraph / tiktoken 5.9.2。
+  - Rust 生成器锁定栈：text-splitter / chunk / jieba-rs / opencc-jieba-rs / tree-sitter（Rust/Java/Python/TS/JS/JSON）/ regex / strsim / txtfp / petgraph / tiktoken 5.9.2。
 - 剪报页正文只含：原文片段 + 指针 + 省略标记 + 调阅指引，不生成摘要叙事；同输入字节一致；不截断原文。
 - 每次落页写紧邻四事件：compaction/start → compaction/summary（unmarked）→ user/message replace → compaction/end；被剪原文永不删除。
 - 模型可见文本一律剪报语言：报头、剪报册、桌上、档案馆；审计词只留在代码、事件、日志、规格。
@@ -123,6 +123,6 @@ ratios.compact/clip/rebase/force 现在作为确定性生成器的目标压缩�
 
 本地开发时 @deepseek-ai/* 通过 peerDependencies 由 DSH 宿主提供；node_modules 不入库。
 
-原生依赖锁定矩阵见 `Cargo.toml`（全部 `=` 精确版本）：tiktoken 5.9.2、text-splitter 0.33.6、chunk 0.10.2、jieba-rs 0.11.0（+tfidf）、opencc-jieba-rs 0.9.1、tree-sitter 0.27.3、regex 1.13.2、strsim 0.11.1、txtfp 0.3.2、petgraph 0.8.3、tantivy 0.27.0、cang-jie 0.22.0。注意 tantivy-jieba 0.20/0.21 依赖 tantivy ^0.26，不能与 tantivy 0.27 混用，因此用 cang-jie 替代。
+原生依赖锁定矩阵见 `Cargo.toml`（全部 `=` 精确版本）：tiktoken 5.9.2、text-splitter 0.33.6、chunk 0.10.2、jieba-rs 0.11.0（+tfidf）、opencc-jieba-rs 0.9.1、tree-sitter 0.27.3（含 Java 0.23.5 等 grammar）、regex 1.13.2、strsim 0.11.1、txtfp 0.3.2、petgraph 0.8.3、tantivy 0.27.0、cang-jie 0.22.0。注意 tantivy-jieba 0.20/0.21 依赖 tantivy ^0.26，不能与 tantivy 0.27 混用，因此用 cang-jie 替代。
 
 构建注意：本项目 `.cargo/config.toml` 把 dev/test 的 `debug` 设为 0，避免 MSVC `cl.exe /Z7` 在长命令/路径下触发 D8050；`Cargo.lock` 需要 `cc >= 1.14.0`（1.13.0 在 MSVC 分批归档时可能出现 LNK1104）。如果 DSH 正在运行，正式 `clip_ledger.win32-x64-msvc.node` 会被进程锁住；先关闭 DSH 再执行 `node scripts/build-native.mjs`，或临时用 `CLIP_LEDGER_NATIVE_PATH` 指向新产品做验证。

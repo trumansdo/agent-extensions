@@ -68,7 +68,7 @@ const tool1 = toolLog1.join(NL);
 const assistantDecision = [
   "实现决定：采用 cang-jie 0.22 的 ForSearch，不引入 tantivy-jieba；因为 tantivy-jieba 0.21 依赖 tantivy ^0.26，与 tantivy 0.27 冲突。",
   "档案馆查询必须继续支持带空格的中文查询（例如 南京 长江），线性子串检索不能命中时由 Tantivy BM25 命中；返回结果必须按 score 与 ref 稳定排序。",
-  "下一步：补一条回归测试验证 targetTokens=340 仍保留代码签名，并在真实 DSH harness 中确认 summary 事件 model=clip-rules-v4-rust、没有 llmStreamCall。"
+  "下一步：补一条回归测试验证 targetTokens=340 仍保留代码签名，并在真实 DSH harness 中确认 summary 事件 model=clip-rules-v7-rust、没有 llmStreamCall。"
 ].join(NL);
 const userNoise = [
   "好的，另外帮我看一下日志里那些重复的 alpha beta gamma 噪声，不用保留；只要保留结论和约束。",
@@ -128,7 +128,7 @@ const oldClipContent = [
 ].join(NL);
 const userFollowup = [
   "继续：请确认新的 clipQuality 档位不会改变默认 compact 的压缩比。",
-  "另外新增约束：不要修改 Cargo.toml 里锁定的 tantivy 版本；v6 的指标必须可复现。"
+  "另外新增约束：不要修改 Cargo.toml 里锁定的 tantivy 版本；v7 的指标必须可复现。"
 ].join(NL);
 
 const assistantPy = [
@@ -154,11 +154,44 @@ for (let i = 0; i < 45; i += 1) {
 const tool3 = toolLog3.join(NL);
 
 const assistantFinal = [
-  "结论：v6 规则在保持零模型与字节一致的前提下，优先保留决策、代码声明与约束，并预留指针预算。",
+  "结论：v7 规则在保持零模型与字节一致的前提下，优先保留决策、代码声明与约束，并预留指针预算。",
   "待办：",
   "- 用丰富样例对比 compact / clip / rebase 三档；",
   "- 保留模型边界兜底 boundary.modelFallback=true；",
   "- 更新 README 与 PROGRESS 的版本矩阵和测试数量。"
+].join(NL);
+const assistantJava = [
+  "Java 侧决定：新增 ClipRuleService，保持现有 ClipRequest API 与错误码不变；字段不可变，只暴露只读列表。",
+  fence + "java",
+  "package com.example.clip;",
+  "",
+  "import java.util.List;",
+  "",
+  "public class ClipRuleService {",
+  "    private final int maxTokens;",
+  "",
+  "    public ClipRuleService(int maxTokens) {",
+  "        this.maxTokens = maxTokens;",
+  "    }",
+  "",
+  "    public List<String> select(String input) {",
+  "        var normalized = input.trim();",
+  "        var limit = Math.min(normalized.length(), maxTokens);",
+  "        return List.of(normalized.substring(0, limit));",
+  "    }",
+  "}",
+  fence,
+  "待办：补充 Java 单元测试覆盖 maxTokens=0 与空输入，并确认 clip-rules-v7 生成器保留类和构造器签名。"
+].join(NL);
+const assistantJs = [
+  "JS 兼容决定：浏览器侧保留 clipSelect 纯函数，不引入 Node 专属 API；limit<=0 时返回空数组。",
+  fence + "javascript",
+  "export function clipSelect(items, limit) {",
+  "  const safeLimit = Math.max(0, limit);",
+  "  return items.slice(0, safeLimit);",
+  "}",
+  fence,
+  "待办：补一条 JS 单测验证 limit=0 返回空数组。"
 ].join(NL);
 const rawMessages = [
   { seq: 3, role: "user", content: userTask },
@@ -175,6 +208,8 @@ const rawMessages = [
   { seq: 14, role: "assistant", content: assistantPy },
   { seq: 15, role: "tool", toolName: "pwsh", content: tool3 },
   { seq: 16, role: "assistant", content: assistantFinal },
+  { seq: 17, role: "assistant", content: assistantJava },
+  { seq: 18, role: "assistant", content: assistantJs },
 ];
 const messages = rawMessages.map((m) => ({ ...m, tokens: engine.countTokens(modelId, m.content) }));
 const sumTokens = (items) => items.reduce((sum, m) => sum + m.tokens, 0);
@@ -205,9 +240,9 @@ function runScenario(label, kind, ref, rangeStartSeq, rangeEndSeq, msgs, ratio) 
 const compactMessages = messages;
 const clipMessages = messages.filter((m) => m.seq >= 10);
 const scenarios = [
-  runScenario("场景 1 · compact（全区间 m3–m16，ratio 3）", "compact", "seg3", 3, 16, compactMessages, 3),
-  runScenario("场景 2 · clip（m10–m16，含旧剪报页 c2，ratio 6）", "clip", "c10", 10, 16, clipMessages, 6),
-  runScenario("场景 3 · rebase（全区间 m3–m16，ratio 16）", "rebase", "R2", 3, 16, compactMessages, 16),
+  runScenario("场景 1 · compact（全区间 m3–m18，ratio 3）", "compact", "seg3", 3, 18, compactMessages, 3),
+  runScenario("场景 2 · clip（m10–m18，含旧剪报页 c2，ratio 6）", "clip", "c10", 10, 18, clipMessages, 6),
+  runScenario("场景 3 · rebase（全区间 m3–m18，ratio 16）", "rebase", "R2", 3, 18, compactMessages, 16),
 ];
 const bar = "=".repeat(80);
 const roleLabel = (role) => ({ user: "用户", assistant: "助手", tool: "工具结果", clip: "旧剪报" }[role] || role);

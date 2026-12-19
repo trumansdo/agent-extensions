@@ -29,7 +29,7 @@ use txtfp::{Canonicalizer, WordTokenizer};
 
 use crate::tokenizer::Tokenizer;
 
-pub const CLIP_GENERATOR_VERSION: &str = "clip-rules-v6-rust";
+pub const CLIP_GENERATOR_VERSION: &str = "clip-rules-v7-rust";
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -345,6 +345,9 @@ fn score_fragment(
         } else if lower.starts_with("use ") || lower.contains("import ") {
             score += 10;
         }
+        if text.chars().count() <= 260 {
+            score += 40;
+        }
     }
     score += jieba_boost(text, keywords);
     score += (message_index as i32 * 2).min(40);
@@ -493,6 +496,13 @@ fn detect_code_language(content: &str) -> Option<&'static str> {
     if has_rust {
         return Some("rust");
     }
+    if content.contains("import java.")
+        || content.contains("private final ")
+        || content.contains("public static void main(")
+        || (content.contains("package ") && content.contains(';'))
+    {
+        return Some("java");
+    }
     if (content.contains("interface ")
         || content.contains("function ")
         || content.contains("import "))
@@ -594,6 +604,7 @@ fn parser_language(lang: &str) -> Option<tree_sitter::Language> {
         "javascript" => Some(tree_sitter_javascript::LANGUAGE.into()),
         "python" => Some(tree_sitter_python::LANGUAGE.into()),
         "json" => Some(tree_sitter_json::LANGUAGE.into()),
+        "java" => Some(tree_sitter_java::LANGUAGE.into()),
         _ => None,
     }
 }
@@ -606,6 +617,7 @@ fn is_import_kind(kind: &str) -> bool {
             | "import_statement"
             | "import_from_statement"
             | "include_directive"
+            | "import_declaration"
     )
 }
 
@@ -623,6 +635,22 @@ fn is_container_kind(kind: &str) -> bool {
             | "enum_declaration"
             | "object"
             | "array"
+            | "record_declaration"
+            | "annotation_type_declaration"
+            | "type_alias_declaration"
+            | "lexical_declaration"
+            | "variable_declaration"
+    )
+}
+
+fn is_behavior_container(kind: &str) -> bool {
+    matches!(
+        kind,
+        "impl_item"
+            | "trait_item"
+            | "class_declaration"
+            | "abstract_class_declaration"
+            | "class_definition"
     )
 }
 
@@ -635,6 +663,10 @@ fn is_function_kind(kind: &str) -> bool {
             | "function_definition"
             | "generator_function_declaration"
             | "generator_function"
+            | "method_declaration"
+            | "constructor_declaration"
+            | "compact_constructor_declaration"
+            | "arrow_function"
     )
 }
 
@@ -645,17 +677,21 @@ fn is_leaf_declaration_kind(kind: &str) -> bool {
             | "static_item"
             | "type_item"
             | "macro_definition"
-            | "type_alias_declaration"
-            | "lexical_declaration"
-            | "variable_declaration"
             | "pair"
             | "property_signature"
             | "public_field_definition"
+            | "field_definition"
             | "field_declaration"
+            | "constant_declaration"
             | "enum_variant"
+            | "enum_constant"
+            | "enum_assignment"
+            | "package_declaration"
+            | "annotation"
             | "decorator"
             | "expression_statement"
             | "assignment"
+            | "type_alias_statement"
     )
 }
 fn select_lines(selected: &mut std::collections::BTreeSet<usize>, start: usize, end: usize) {
@@ -715,11 +751,15 @@ fn walk_code_structure(
         }
         return;
     }
-    let brace_lang = matches!(lang, "rust" | "typescript" | "tsx" | "javascript" | "json");
-    if is_container_kind(kind) {
-        if span_lines <= profile.short_container_lines
-            && span_chars <= profile.short_container_chars
-        {
+    let brace_lang = matches!(
+        lang,
+        "rust" | "typescript" | "tsx" | "javascript" | "json" | "java"
+    );
+    if is_container_kind(kind) || is_behavior_container(kind) {
+        let keep_whole = !is_behavior_container(kind)
+            && span_lines <= profile.short_container_lines
+            && span_chars <= profile.short_container_chars;
+        if keep_whole {
             select_lines(selected, start, end);
             return;
         }
@@ -2353,6 +2393,100 @@ mod tests {
         assert!(
             !text.contains("noise alpha beta gamma"),
             "noise should be elided: {}",
+            text
+        );
+    }
+    #[test]
+    fn java_code_blocks_keep_struct_and_elide_bodies() {
+        let tokenizer = Tokenizer::new(&EngineConfig::default());
+        let fence = std::iter::repeat(char::from(96))
+            .take(3)
+            .collect::<String>();
+        let content = format!(
+            "Java 改动说明。\n{}java\npackage com.example.clip;\n\nimport java.util.List;\n\npublic class ClipService {{\n    private final int limit = 10;\n    public ClipService(int limit) {{\n        this.limit = limit;\n    }}\n    public List<String> clip(String input) {{\n        var a = input.trim();\n        var b = a.substring(0, Math.min(a.length(), limit));\n        return List.of(b);\n    }}\n}}\n{}",
+            fence, fence
+        );
+        let payload = serde_json::json!({
+            "kind": "compact", "ref": "seg9", "rangeStartSeq": 9, "rangeEndSeq": 9,
+            "originalTokens": 2000, "targetTokens": 500, "modelId": "deepseek-chat",
+            "messages": [{ "seq": 9, "role": "assistant", "content": content, "tokens": 200 }]
+        });
+        let parsed: Value =
+            serde_json::from_str(&generate_clip(&tokenizer, &payload.to_string()).expect("clip"))
+                .expect("json");
+        let text = parsed["text"].as_str().expect("text");
+        assert!(text.contains("package com.example.clip;"), "{}", text);
+        assert!(text.contains("import java.util.List;"), "{}", text);
+        assert!(text.contains("public class ClipService {"), "{}", text);
+        assert!(text.contains("private final int limit = 10;"), "{}", text);
+        assert!(text.contains("public ClipService(int limit) {"), "{}", text);
+        assert!(
+            text.contains("public List<String> clip(String input) {"),
+            "{}",
+            text
+        );
+        assert!(
+            text.contains("〔省略"),
+            "method bodies should be elided: {}",
+            text
+        );
+        assert!(
+            !text.contains("var a = input.trim()"),
+            "method body leaked: {}",
+            text
+        );
+        assert!(
+            !text.contains("this.limit = limit;"),
+            "constructor body leaked: {}",
+            text
+        );
+    }
+    #[test]
+    fn five_language_code_blocks_keep_entry_signatures_and_elide_bodies() {
+        let tokenizer = Tokenizer::new(&EngineConfig::default());
+        let fence = std::iter::repeat(char::from(96))
+            .take(3)
+            .collect::<String>();
+        let make = |lang: &str, code: &str| format!("{}{}\n{}\n{}", fence, lang, code, fence);
+        let messages = vec![
+            serde_json::json!({ "seq": 1, "role": "assistant", "content": make("rust", "pub fn rust_entry(input: &str) -> usize {\n    let a = 1;\n    let b = 2;\n    a + b\n}"), "tokens": 100 }),
+            serde_json::json!({ "seq": 2, "role": "assistant", "content": make("python", "def python_entry(value: int) -> int:\n    a = value + 1\n    b = a * 2\n    return b"), "tokens": 100 }),
+            serde_json::json!({ "seq": 3, "role": "assistant", "content": make("java", "public class JavaService {\n    private final int limit = 3;\n    public int run(int value) {\n        var x = value + 1;\n        var y = x * 2;\n        return y;\n    }\n}"), "tokens": 100 }),
+            serde_json::json!({ "seq": 4, "role": "assistant", "content": make("typescript", "export interface TsConfig {\n  readonly limit: number;\n}\nexport function tsEntry(input: string): string {\n  const a = input.trim();\n  const b = a.slice(0, 3);\n  return b;\n}"), "tokens": 100 }),
+            serde_json::json!({ "seq": 5, "role": "assistant", "content": make("javascript", "function jsEntry(input) {\n  const a = input.trim();\n  const b = a.slice(0, 3);\n  return b;\n}"), "tokens": 100 }),
+        ];
+        let payload = serde_json::json!({
+            "kind": "compact", "ref": "seg1", "rangeStartSeq": 1, "rangeEndSeq": 5,
+            "originalTokens": 4000, "targetTokens": 1200, "modelId": "deepseek-chat",
+            "messages": messages
+        });
+        let parsed: Value =
+            serde_json::from_str(&generate_clip(&tokenizer, &payload.to_string()).expect("clip"))
+                .expect("json");
+        let text = parsed["text"].as_str().expect("text");
+        assert!(
+            text.contains("pub fn rust_entry(input: &str) -> usize {"),
+            "{}",
+            text
+        );
+        assert!(
+            text.contains("def python_entry(value: int) -> int:"),
+            "{}",
+            text
+        );
+        assert!(text.contains("public class JavaService {"), "{}", text);
+        assert!(text.contains("public int run(int value) {"), "{}", text);
+        assert!(text.contains("interface TsConfig {"), "{}", text);
+        assert!(
+            text.contains("function tsEntry(input: string): string {"),
+            "{}",
+            text
+        );
+        assert!(text.contains("function jsEntry(input) {"), "{}", text);
+        assert!(!text.contains("let a = 1"), "Rust body leaked: {}", text);
+        assert!(
+            !text.contains("return b"),
+            "Python/JS bodies leaked: {}",
             text
         );
     }
