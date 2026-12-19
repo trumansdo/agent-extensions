@@ -11,6 +11,7 @@ DSH 0.3.0-rc.1 / rc.2 的剪报式上下文压缩 backend：常规 compact / cli
   - 整本重编（rebase）：底座顶到 ceiling 时自动重编成 R{N}；
   - 以上全部由 Rust `src/clip.rs` 确定性生成（旧 `.node` 才回退到 `ts-core/deterministic-clip.ts`），不调用模型、不发 nudge。
   - Rust 生成器锁定栈：text-splitter / chunk / jieba-rs / opencc-jieba-rs / tree-sitter（Rust/Java/Python/TS/JS/JSON）/ regex / strsim / txtfp / petgraph / tiktoken 5.9.2。
+- 质量评估与输入输出：见 `CLIP_QUALITY_REPORT.md`、`target/clip-quality-sample.txt`、`target/clip-quality-cases.txt`；复现脚本 `scripts/simulations/clip-quality-sample.mjs` 与 `scripts/simulations/clip-quality-benchmark.mjs`。
 - 剪报页正文只含：原文片段 + 指针 + 省略标记 + 调阅指引，不生成摘要叙事；同输入字节一致；不截断原文。
 - 每次落页写紧邻四事件：compaction/start → compaction/summary（unmarked）→ user/message replace → compaction/end；被剪原文永不删除。
 - 模型可见文本一律剪报语言：报头、剪报册、桌上、档案馆；审计词只留在代码、事件、日志、规格。

@@ -29,7 +29,7 @@ use txtfp::{Canonicalizer, WordTokenizer};
 
 use crate::tokenizer::Tokenizer;
 
-pub const CLIP_GENERATOR_VERSION: &str = "clip-rules-v7-rust";
+pub const CLIP_GENERATOR_VERSION: &str = "clip-rules-v9-rust";
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -139,7 +139,7 @@ impl QualityProfile {
             name: "detailed",
             max_code_blocks_per_seq: 2,
             max_prose_per_seq: 4,
-            short_function_lines: 2,
+            short_function_lines: 1,
             short_function_chars: 200,
             short_container_lines: 10,
             short_container_chars: 480,
@@ -823,8 +823,12 @@ fn parse_code_skeleton(lang: &str, code: &str, profile: &QualityProfile) -> (Str
     let mut omitted = false;
     for &row in &selected {
         if let Some(previous) = last {
-            if row > previous + 1 {
-                out.push(format!("〔省略 {} 行〕", row - previous - 1));
+            if row > previous + 1
+                && lines[previous + 1..row]
+                    .iter()
+                    .any(|line| !line.trim().is_empty())
+            {
+                out.push("〔…〕".to_string());
                 omitted = true;
             }
         }
@@ -833,14 +837,18 @@ fn parse_code_skeleton(lang: &str, code: &str, profile: &QualityProfile) -> (Str
     }
     if let Some(previous) = last {
         let trailing = lines.len().saturating_sub(previous + 1);
-        if trailing > 0 {
-            out.push(format!("〔其后省略 {} 行〕", trailing));
+        if trailing > 0
+            && lines[previous + 1..]
+                .iter()
+                .any(|line| !line.trim().is_empty())
+        {
+            out.push("〔…〕".to_string());
             omitted = true;
         }
     }
     if out.len() > profile.max_code_lines {
         out.truncate(profile.max_code_lines);
-        out.push("〔其余代码行省略；完整原文见档案馆调阅〕".to_string());
+        out.push("〔其后代码省略〕".to_string());
         omitted = true;
     }
     (out.join("\n"), omitted)
@@ -984,6 +992,24 @@ fn tool_error_lines(content: &str) -> Vec<String> {
         }
     }
     out
+}
+fn is_repetitive_filler(text: &str) -> bool {
+    let trimmed = text.trim();
+    if trimmed
+        .chars()
+        .any(|ch| ch.is_alphabetic() && !ch.is_ascii())
+    {
+        return false;
+    }
+    if constraint_re().is_match(trimmed) || path_re().is_match(trimmed) {
+        return false;
+    }
+    let tokens: Vec<&str> = trimmed.split_whitespace().collect();
+    if tokens.len() < 4 {
+        return false;
+    }
+    let unique: HashSet<&str> = tokens.iter().copied().collect();
+    unique.len() * 2 <= tokens.len()
 }
 fn extract_candidates(
     input: &ClipInput,
@@ -1140,6 +1166,9 @@ fn extract_candidates(
         let prose = prose_without_code_fences(&message.content);
         let fragments = split_fragments(&prose, 280);
         for fragment in &fragments {
+            if is_repetitive_filler(fragment) {
+                continue;
+            }
             let rendered = format!("- m{}（{}）：{}", seq, role_label(role), fragment);
             let score = score_fragment(fragment, role, index, false, &keywords);
             push_candidate(
@@ -1370,6 +1399,20 @@ fn constraint_sentence_keys(text: &str) -> Vec<String> {
     out.dedup();
     out
 }
+fn constraint_owner_for(key: &str, owners: &[(String, u64)]) -> Option<u64> {
+    if let Some((_, seq)) = owners.iter().find(|(seen, _)| seen == key) {
+        return Some(*seq);
+    }
+    if key.chars().count() >= 12 {
+        for (seen, seq) in owners {
+            if seen.chars().count() >= 12 && normalized_levenshtein(key, seen) >= 0.88 {
+                return Some(*seq);
+            }
+        }
+    }
+    None
+}
+
 fn apply_cross_message_redundancy_penalty(candidates: &mut [Candidate]) {
     let mut order: Vec<usize> = candidates
         .iter()
@@ -1380,7 +1423,7 @@ fn apply_cross_message_redundancy_penalty(candidates: &mut [Candidate]) {
     // 按消息原始顺序判定首次出现：先出现的约束才是权威，后面的重复确认降权/折叠。
     order.sort_by_key(|&index| candidates[index].order);
     let mut entity_owner: HashMap<String, u64> = HashMap::new();
-    let mut constraint_owner: HashMap<String, u64> = HashMap::new();
+    let mut constraint_owners: Vec<(String, u64)> = Vec::new();
     for index in order {
         let entities = strong_entities(&candidates[index].text);
         let constraints = constraint_sentence_keys(&candidates[index].text);
@@ -1394,15 +1437,13 @@ fn apply_cross_message_redundancy_penalty(candidates: &mut [Candidate]) {
             });
         let constraints_repeated = !constraints.is_empty()
             && constraints.iter().all(|key| {
-                constraint_owner
-                    .get(key)
-                    .is_some_and(|owner| *owner != candidates[index].seq)
+                constraint_owner_for(key, &constraint_owners)
+                    .is_some_and(|owner| owner != candidates[index].seq)
             });
         let constraints_partial = !constraints.is_empty()
             && constraints.iter().any(|key| {
-                constraint_owner
-                    .get(key)
-                    .is_some_and(|owner| *owner != candidates[index].seq)
+                constraint_owner_for(key, &constraint_owners)
+                    .is_some_and(|owner| owner != candidates[index].seq)
             });
         if !candidates[index].is_code && char_len < 400 {
             if (is_user && entities_repeated) || constraints_repeated {
@@ -1416,7 +1457,9 @@ fn apply_cross_message_redundancy_penalty(candidates: &mut [Candidate]) {
             entity_owner.entry(entity).or_insert(candidates[index].seq);
         }
         for key in constraints {
-            constraint_owner.entry(key).or_insert(candidates[index].seq);
+            if constraint_owner_for(&key, &constraint_owners).is_none() {
+                constraint_owners.push((key, candidates[index].seq));
+            }
         }
     }
 }
@@ -1586,6 +1629,37 @@ fn resolve_quality_profile(input: &ClipInput, messages: &[ClipMessage]) -> Quali
         QualityProfile::balanced()
     }
 }
+fn mandatory_candidates(all_keeps: &[Candidate]) -> Vec<Candidate> {
+    let mut out = Vec::new();
+    let mut seen: HashSet<usize> = HashSet::new();
+    let short_code = all_keeps
+        .iter()
+        .filter(|candidate| candidate.is_code && candidate.text.chars().count() <= 300)
+        .min_by_key(|candidate| candidate.text.chars().count());
+    let code = short_code.or_else(|| all_keeps.iter().find(|candidate| candidate.is_code));
+    if let Some(candidate) = code {
+        if seen.insert(candidate.order) {
+            out.push(candidate.clone());
+        }
+    }
+    if let Some(candidate) = all_keeps
+        .iter()
+        .find(|candidate| !candidate.is_code && !candidate.line.contains("（工具结果"))
+    {
+        if seen.insert(candidate.order) {
+            out.push(candidate.clone());
+        }
+    }
+    if let Some(candidate) = all_keeps
+        .iter()
+        .find(|candidate| candidate.line.contains("（工具结果"))
+    {
+        if seen.insert(candidate.order) {
+            out.push(candidate.clone());
+        }
+    }
+    out
+}
 pub fn generate_clip(tokenizer: &Tokenizer, input_json: &str) -> Result<String, String> {
     let input: ClipInput = serde_json::from_str(input_json)
         .map_err(|error| format!("clip_input_invalid: {}", error))?;
@@ -1624,7 +1698,7 @@ pub fn generate_clip(tokenizer: &Tokenizer, input_json: &str) -> Result<String, 
 
     let header_tokens = count_tokens(tokenizer, &input.model_id, &header)? as usize;
     let full_guide_tokens = count_tokens(tokenizer, &input.model_id, &guide_full)? as usize;
-    let guide = if header_tokens + full_guide_tokens <= (target / 2).max(48) {
+    let guide = if target >= 512 && header_tokens + full_guide_tokens <= target / 4 {
         guide_full
     } else {
         guide_short
@@ -1695,8 +1769,28 @@ pub fn generate_clip(tokenizer: &Tokenizer, input_json: &str) -> Result<String, 
             .collect();
     }
 
+    let mandatory = mandatory_candidates(&all_keeps);
+    let mut mandatory_orders: HashSet<usize> = HashSet::new();
+    for candidate in &mandatory {
+        if !fits_type_cap(candidate, &code_per_seq, &prose_per_seq, &profile) {
+            continue;
+        }
+        let cost = count_tokens(tokenizer, &input.model_id, &candidate.line)? as usize + 1;
+        if keep_spent + cost <= keeps_budget {
+            keep_spent += cost;
+            add_type_count(candidate, &mut code_per_seq, &mut prose_per_seq, &profile);
+            selected_keeps.push(candidate.clone());
+            mandatory_orders.insert(candidate.order);
+        }
+    }
     for candidate in &all_keeps {
         let cost = count_tokens(tokenizer, &input.model_id, &candidate.line)? as usize + 1;
+        if selected_keeps
+            .iter()
+            .any(|selected| selected.order == candidate.order)
+        {
+            continue;
+        }
         if !fits_type_cap(candidate, &code_per_seq, &prose_per_seq, &profile) {
             unselected.push(candidate.clone());
             continue;
@@ -1723,6 +1817,9 @@ pub fn generate_clip(tokenizer: &Tokenizer, input_json: &str) -> Result<String, 
             .sort_by(|&left, &right| priority(&selected_keeps[left], &selected_keeps[right]));
         indices_by_priority.reverse();
         for index in indices_by_priority {
+            if mandatory_orders.contains(&selected_keeps[index].order) {
+                continue;
+            }
             if evicted_indices.len() >= 2 {
                 break;
             }
@@ -1766,7 +1863,12 @@ pub fn generate_clip(tokenizer: &Tokenizer, input_json: &str) -> Result<String, 
     selected.extend(selected_pointers.iter().cloned());
     let mut text = render_page(&header, &guide, &selected);
     while count_tokens(tokenizer, &input.model_id, &text)? as usize > target {
-        if selected_keeps.pop().is_some() {
+        if !selected_keeps.is_empty() {
+            let pop_index = selected_keeps
+                .iter()
+                .rposition(|candidate| !mandatory_orders.contains(&candidate.order))
+                .unwrap_or(selected_keeps.len() - 1);
+            selected_keeps.remove(pop_index);
             selected = selected_keeps
                 .iter()
                 .cloned()
@@ -1789,6 +1891,42 @@ pub fn generate_clip(tokenizer: &Tokenizer, input_json: &str) -> Result<String, 
             continue;
         }
         break;
+    }
+    // 精确 token 复核后，利用剩余预算补入可容纳片段，减少贪心近似造成的空转。
+    loop {
+        code_per_seq.clear();
+        prose_per_seq.clear();
+        for item in &selected_keeps {
+            add_type_count(item, &mut code_per_seq, &mut prose_per_seq, &profile);
+        }
+        let mut added = false;
+        for candidate in &all_keeps {
+            if selected_keeps
+                .iter()
+                .any(|selected| selected.order == candidate.order)
+                || !fits_type_cap(candidate, &code_per_seq, &prose_per_seq, &profile)
+            {
+                continue;
+            }
+            let mut trial_keeps = selected_keeps.clone();
+            trial_keeps.push(candidate.clone());
+            trial_keeps.sort_by(priority);
+            let trial_selected: Vec<Candidate> = trial_keeps
+                .iter()
+                .cloned()
+                .chain(selected_pointers.iter().cloned())
+                .collect();
+            let trial_text = render_page(&header, &guide, &trial_selected);
+            if count_tokens(tokenizer, &input.model_id, &trial_text)? as usize <= target {
+                selected_keeps = trial_keeps;
+                text = trial_text;
+                added = true;
+                break;
+            }
+        }
+        if !added {
+            break;
+        }
     }
 
     let tokens = count_tokens(tokenizer, &input.model_id, &text)?;
@@ -2213,7 +2351,7 @@ mod tests {
             text
         );
         assert!(
-            text.contains("〔省略"),
+            text.contains("〔"),
             "long body should carry elision marker: {}",
             text
         );
@@ -2264,7 +2402,7 @@ mod tests {
         assert!(text.contains("-const oldValue = 1;"), "{}", text);
         assert!(text.contains("+const newValue = 2;"), "{}", text);
         assert!(
-            text.contains("〔省略"),
+            text.contains("〔"),
             "unchanged context should be elided: {}",
             text
         );
@@ -2282,7 +2420,7 @@ mod tests {
             "originalTokens": 500, "targetTokens": 500, "modelId": "deepseek-chat",
             "messages": [
                 { "seq": 3, "role": "user", "content": "必须保持零模型，不要删除原始日志。\n实验编号 alpha 123。", "tokens": 80 },
-                { "seq": 7, "role": "user", "content": "顺便确认。\n必须保持零模型，不要删除原始日志。\n今天先到这里。", "tokens": 50 }
+                { "seq": 7, "role": "user", "content": "顺便确认。\n必须保持零模型，不要删掉原始日志。\n今天先到这里。", "tokens": 50 }
             ]
         });
         let parsed: Value =
@@ -2351,7 +2489,7 @@ mod tests {
             text
         );
         assert!(
-            text.contains("〔省略"),
+            text.contains("〔"),
             "body should be elided with marker: {}",
             text
         );
@@ -2426,7 +2564,7 @@ mod tests {
             text
         );
         assert!(
-            text.contains("〔省略"),
+            text.contains("〔"),
             "method bodies should be elided: {}",
             text
         );

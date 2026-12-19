@@ -1250,3 +1250,11 @@ node scripts/build-native.mjs -> clip_ledger.win32-x64-msvc.node (9,530,880 byte
 - 简短代码骨架（<=260 字符）额外 +40 分，防止紧凑预算把语言入口签名挤掉；丰富样例新增 m17 Java 与 m18 JS（共 16 条消息 m3–m18）。
 - 丰富样例 v7 实测（全部 byteIdentical）：compact 4841->1561（target1613，ratio3.10，detailed，23片段，5指针，Rust/Python/Java/TS/JS 五种语言签名与结构全部保留）；clip 1623->257（target270，ratio6.32，balanced，5片段，1指针）；rebase 4841->293（target302，ratio16.52，compact，2片段，2指针）。
 - 质量结论：Rust/Java/Python 结构保留完整（字段+构造器/方法签名+省略标记，长函数体不展开）；TS/JS 接口/函数签名保留；工具错误行、关键决策与约束优先保留。验证：Rust 57 passed；Vitest 22 files / 107 tests；tsc 0 error；正式 .node 为 33,375,744 bytes / SHA-256 E38730E19E65749B6D1BDD730E48512CECC2D05BE4A4CE97DE4637F6C0A68C91。
+### 22. 压缩比与质量终极平衡收敛（clip-rules-v9-rust，2026-12-20）
+
+- 代码骨架进一步简洁化：省略标记改为 〔…〕 且跳过纯空行间隙；detailed 短函数阈值降为 1 行（多行函数体一律折叠）；保留五语言入口/字段/构造器/方法签名。
+- 小预算改用短调阅指引（完整指引仅 target>=512 且 <=target/4 时使用）；新增类别保底（短代码入口/关键散文/工具错误）、裁剪后真实 token 二次填充；过滤纯英文重复 filler。
+- 丰富样例 v9：compact 4841->1591（target1613，ratio3.04，detailed，25片段，5指针，五语言入口全保留）；clip 1623->260（target270，ratio6.24，balanced，6片段，1指针）；rebase 4841->289（target302，ratio16.75，compact，3片段，2指针，含约束+错误+Python签名）；全部 byteIdentical。
+- 新增 7 类基准 scripts/simulations/clip-quality-benchmark.mjs：Java 8/8、Rust 7/7、Python 9/9、TS+JS 6/6、diff 6/6、tight rebase 4/4、双语去重 4/4，合计关键事实 44/44、噪声泄漏 0、7/7 字节一致。
+- 验证：Rust 57 passed；Vitest 22 files / 107 tests；tsc 0 error；正式 .node 为 33,375,232 bytes / SHA-256 702C55C4181291C013EE268C588A1CCB329DFE475E6C6276FB5C7A7A46A1CF8D。
+- 交付报告：CLIP_QUALITY_REPORT.md（副本 target/clip-quality-report.md）；输入输出文本 target/clip-quality-sample.txt 与 target/clip-quality-cases.txt。
