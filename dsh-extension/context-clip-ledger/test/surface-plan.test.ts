@@ -6,9 +6,8 @@ import {
   protectedStartPosition,
   selectRawRange,
   selectRebaseRange,
-  validateClipReply,
+
   validateSegmentCoverage,
-  RangeValidationError,
   type SurfaceNodeInfo,
   type SurfaceSnapshot,
 } from "../ts-core/surface-plan.ts";
@@ -195,44 +194,6 @@ describe("clip 版面与覆盖校验", () => {
     expect(twoRounds?.range).toMatchObject({ startSeq: 1, endSeq: 4 });
     expect(twoRounds?.segments).toHaveLength(1);
   });
-  it("validateClipReply 校验缺格、多格、重复、空摘要与完全匹配", () => {
-    const nodes = [node(1, 0, "user"), node(2, 1, "assistant")];
-    const plan = planClipLayout(snapshot(nodes), { startIdx: 0, endIdx: 1 }, 10)!;
-    const refs = plan.segments.map((s) => s.ref);
-    expect(() => validateClipReply(plan, [{ ref: refs[0], summary: "ok" }])).toThrow(
-      RangeValidationError,
-    );
-    try {
-      validateClipReply(plan, [{ ref: refs[0], summary: "ok" }]);
-    } catch (error) {
-      expect((error as RangeValidationError).code).toBe("incomplete_coverage");
-    }
-    expect(() =>
-      validateClipReply(plan, [
-        { ref: refs[0], summary: "a" },
-        { ref: refs[1], summary: "b" },
-        { ref: "c999", summary: "c" },
-      ]),
-    ).toThrow(/plan_mismatch/);
-    expect(() =>
-      validateClipReply(plan, [
-        { ref: refs[0], summary: "a" },
-        { ref: refs[0], summary: "b" },
-      ]),
-    ).toThrow(/plan_mismatch/);
-    expect(() =>
-      validateClipReply(plan, [
-        { ref: refs[0], summary: "" },
-        { ref: refs[1], summary: "b" },
-      ]),
-    ).toThrow(/plan_mismatch/);
-    const good = validateClipReply(
-      plan,
-      refs.map((ref) => ({ ref, summary: "摘要-" + ref })),
-    );
-    expect(good.get(refs[0]!)).toBe("摘要-" + refs[0]);
-  });
-
   it("validateSegmentCoverage 接受精确连续覆盖并拒绝空洞/重叠/越界/剪报页", () => {
     const plain = [
       node(0, 0, "system"),

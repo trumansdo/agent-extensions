@@ -132,6 +132,7 @@ it("legacy compaction-basic checkpoint：接管后识别为活跃页，并可从
   expect(shadowed).toHaveLength(4);
   const compactionId = CompactionId("legacy-cid");
   const startEvent = session.append("compaction/start", { compactionId, turn: 3 });
+  // 本 fixture 仅模拟宿主旧 compaction-basic 的历史页（兼容性输入），不是本插件生成路径。
   const summaryEvent = session.append("compaction/summary", {
     compactionId,
     summary: [{ type: "text", text: "This is an automatically generated checkpoint condensing an earlier span." }],

@@ -1,4 +1,4 @@
-// src/planner/gate.rs —— 闸门判定逻辑
+// src/planner/gate.rs —— 闸门判定逻辑（宿主无关旧端口；DSH 生产走 ts-core/gate.ts）
 
 use crate::config::EngineConfig;
 use serde::{Deserialize, Serialize};
@@ -11,6 +11,7 @@ pub struct GateResult {
     pub reason: String,
     pub urgency: String, // "low" | "medium" | "high" | "critical"
     pub suggested_range: Option<RangeHint>,
+    /// 历史兼容字段：零模型路径下恒为 None，不再携带任何模型提示文案。
     pub nudge_message: Option<String>,
 }
 
@@ -121,12 +122,8 @@ fn evaluate(
             reason: format!("Floor {} >= ceiling {}，不可压缩底座触顶", floor, ceiling),
             urgency: "high".to_string(),
             suggested_range: None,
-            // 面向模型一律用剪报语言（概念见系统提示「ContextClipLedger」一节）
-            nudge_message: Some(
-                "⚠️ 册子太厚了（不只是桌上那几期）。按系统提示「ContextClipLedger」一节的 \
-ctx_rebase 规矩，把下方区间整本重编为一册 R{N}：旧页作废，重编后再接着剪。"
-                    .to_string(),
-            ),
+            // 零模型：动作由插件自动执行，不生成模型提示
+            nudge_message: None,
         };
     }
 
@@ -140,11 +137,7 @@ ctx_rebase 规矩，把下方区间整本重编为一册 R{N}：旧页作废，�
             ),
             urgency: "medium".to_string(),
             suggested_range: suggest_range(checkpoints, config.compact_target_tokens),
-            nudge_message: Some(
-                "桌上的报纸积压了。按系统提示「ContextClipLedger」一节的 ctx_compact 规矩， \
-把下方区间一次剪完装订（seg{N}）：一格都别落下，最老的一段也要剪。"
-                    .to_string(),
-            ),
+            nudge_message: None,
         };
     }
 
@@ -166,11 +159,7 @@ ctx_rebase 规矩，把下方区间整本重编为一册 R{N}：旧页作废，�
             ),
             urgency: "medium".to_string(),
             suggested_range: None,
-            nudge_message: Some(
-                "按系统提示「ContextClipLedger」一节的 ctx_clip 规矩，为下面的每格写剪报文字： \
-编号由插件给，一格不能少、不能改名。"
-                    .to_string(),
-            ),
+            nudge_message: None,
         };
     }
 
@@ -244,12 +233,8 @@ mod tests {
         let result = gate_check(&config, cap, cps).unwrap();
         let parsed: serde_json::Value = serde_json::from_str(&result).unwrap();
         assert_eq!(parsed["action"], "nudge_compact");
-        assert!(
-            parsed["nudgeMessage"]
-                .as_str()
-                .unwrap()
-                .contains("ctx_compact")
-        );
+        assert!(parsed["nudgeMessage"].is_null());
+        assert!(!result.contains("ctx_compact"));
     }
 
     #[test]
@@ -260,12 +245,8 @@ mod tests {
         let result = gate_check(&config, cap, cps).unwrap();
         let parsed: serde_json::Value = serde_json::from_str(&result).unwrap();
         assert_eq!(parsed["action"], "nudge_clip");
-        assert!(
-            parsed["nudgeMessage"]
-                .as_str()
-                .unwrap()
-                .contains("ctx_clip")
-        );
+        assert!(parsed["nudgeMessage"].is_null());
+        assert!(!result.contains("ctx_clip"));
     }
 
     #[test]
@@ -276,12 +257,8 @@ mod tests {
         let result = gate_check(&config, cap, cps).unwrap();
         let parsed: serde_json::Value = serde_json::from_str(&result).unwrap();
         assert_eq!(parsed["action"], "nudge_rebase");
-        assert!(
-            parsed["nudgeMessage"]
-                .as_str()
-                .unwrap()
-                .contains("ctx_rebase")
-        );
+        assert!(parsed["nudgeMessage"].is_null());
+        assert!(!result.contains("ctx_rebase"));
     }
 
     #[test]

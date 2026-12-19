@@ -329,38 +329,8 @@ export function planClipLayout(
   };
 }
 
-/** 校验 ctx_clip 的格子回复：ref 集合必须与版面完全一致，一格不能少/多/重名/留空。 */
-export function validateClipReply(
-  plan: ClipPlan,
-  reply: ReadonlyArray<{ ref?: unknown; summary?: unknown }>,
-): Map<string, string> {
-  const planRefs = plan.segments.map((seg) => seg.ref);
-  const gotRefs: string[] = [];
-  const summaries = new Map<string, string>();
-
-  for (const item of reply) {
-    const ref = typeof item.ref === "string" ? item.ref.trim() : "";
-    if (!ref) throw new RangeValidationError("plan_mismatch", "剪报格缺少编号");
-    if (gotRefs.includes(ref)) throw new RangeValidationError("plan_mismatch", `编号重复：${ref}`);
-    gotRefs.push(ref);
-    const summary = typeof item.summary === "string" ? item.summary.trim() : "";
-    if (!summary) throw new RangeValidationError("plan_mismatch", `这一格还没写字：${ref}`);
-    summaries.set(ref, summary);
-  }
-
-  const missing = planRefs.filter((ref) => !summaries.has(ref));
-  if (missing.length > 0) {
-    throw new RangeValidationError("incomplete_coverage", `少了这些格子：${missing.join(", ")}`);
-  }
-  const extra = gotRefs.filter((ref) => !planRefs.includes(ref));
-  if (extra.length > 0) {
-    throw new RangeValidationError("plan_mismatch", `多出不存在的格子：${extra.join(", ")}`);
-  }
-  return summaries;
-}
-
 /**
- * 校验模型/调用方给出的分段区间：
+ * 校验边界兜底 ctx_rebase 提交的分段区间（正常路径不调用模型）：
  *   - 必须精确覆盖 range，不能有空洞、重叠或越界
  *   - 每个边界必须工具配对平衡，不能切开头或尾
  *   - compact/clip 不能把已有剪报页再当原始页覆盖（rebase 才允许）

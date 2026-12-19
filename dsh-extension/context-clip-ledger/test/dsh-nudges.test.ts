@@ -117,6 +117,8 @@ describe("pre-step 自动剪报（零模型 + 边界模型兜底）", () => {
         .join("\n");
       expect(text).toContain("ctx_recall");
       expect(text).not.toMatch(INTERNAL);
+      expect("llmStreamCall" in lastSummary.data).toBe(false);
+      expect(String(lastSummary.data.model ?? "")).toMatch(/^clip-rules-/);
     }
   });
 
@@ -166,6 +168,14 @@ describe("pre-step 自动剪报（零模型 + 边界模型兜底）", () => {
     expect(state.rebaseEpoch).toBe(2);
     expect(state.checkpoints).toHaveLength(1);
     expect(state.checkpoints[0]).toMatchObject({ ref: "R2", kind: "rebase" });
+    const events = await session.readEvents();
+    const summaries = events.filter((event) => event.type === "compaction/summary");
+    expect(summaries.length).toBeGreaterThan(0);
+    for (const summary of summaries) {
+      if (summary.type !== "compaction/summary") continue;
+      expect("llmStreamCall" in summary.data).toBe(false);
+      expect(String(summary.data.model ?? "")).toMatch(/^clip-rules-/);
+    }
   });
 
   it("按实际路由 modelId 应用 models 覆盖（阈值随模型变化，触发自动装订）", async () => {
