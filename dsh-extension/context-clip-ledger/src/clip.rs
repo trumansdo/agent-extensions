@@ -29,7 +29,7 @@ use txtfp::{Canonicalizer, WordTokenizer};
 
 use crate::tokenizer::Tokenizer;
 
-pub const CLIP_GENERATOR_VERSION: &str = "clip-rules-v5-rust";
+pub const CLIP_GENERATOR_VERSION: &str = "clip-rules-v6-rust";
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -99,6 +99,8 @@ struct QualityProfile {
     max_prose_per_seq: usize,
     short_function_lines: usize,
     short_function_chars: usize,
+    short_container_lines: usize,
+    short_container_chars: usize,
     max_code_lines: usize,
     pointer_reserve_divisor: usize,
 }
@@ -109,9 +111,11 @@ impl QualityProfile {
             name: "compact",
             max_code_blocks_per_seq: 1,
             max_prose_per_seq: 2,
-            short_function_lines: 2,
-            short_function_chars: 160,
-            max_code_lines: 32,
+            short_function_lines: 1,
+            short_function_chars: 120,
+            short_container_lines: 6,
+            short_container_chars: 300,
+            max_code_lines: 20,
             pointer_reserve_divisor: 4,
         }
     }
@@ -121,9 +125,11 @@ impl QualityProfile {
             name: "balanced",
             max_code_blocks_per_seq: 2,
             max_prose_per_seq: 3,
-            short_function_lines: 4,
-            short_function_chars: 280,
-            max_code_lines: 48,
+            short_function_lines: 1,
+            short_function_chars: 160,
+            short_container_lines: 8,
+            short_container_chars: 380,
+            max_code_lines: 28,
             pointer_reserve_divisor: 5,
         }
     }
@@ -131,11 +137,13 @@ impl QualityProfile {
     fn detailed() -> Self {
         Self {
             name: "detailed",
-            max_code_blocks_per_seq: 3,
-            max_prose_per_seq: 3,
-            short_function_lines: 8,
-            short_function_chars: 520,
-            max_code_lines: 72,
+            max_code_blocks_per_seq: 2,
+            max_prose_per_seq: 4,
+            short_function_lines: 2,
+            short_function_chars: 200,
+            short_container_lines: 10,
+            short_container_chars: 480,
+            max_code_lines: 40,
             pointer_reserve_divisor: 6,
         }
     }
@@ -314,6 +322,9 @@ fn score_fragment(
     }
     if number_hits > 0 {
         score += 50 + ((number_hits as i32 - 1) * 15).min(45);
+    }
+    if !is_code && (constraint_hits > 0 || path_hits > 0) {
+        score += 35;
     }
     if !has_signal && !is_code && (role == "user" || role == "assistant") {
         score -= 60;
@@ -706,7 +717,9 @@ fn walk_code_structure(
     }
     let brace_lang = matches!(lang, "rust" | "typescript" | "tsx" | "javascript" | "json");
     if is_container_kind(kind) {
-        if span_lines <= 14 && span_chars <= 700 {
+        if span_lines <= profile.short_container_lines
+            && span_chars <= profile.short_container_chars
+        {
             select_lines(selected, start, end);
             return;
         }
@@ -906,20 +919,32 @@ fn push_clip_block(
 }
 fn tool_error_lines(content: &str) -> Vec<String> {
     let mut out = Vec::new();
-    for raw in content.lines().take(120) {
+    let mut seen: HashSet<String> = HashSet::new();
+    for raw in content.lines().take(200) {
         let line = clean_line(raw);
-        if line.is_empty() || !constraint_re().is_match(&line) {
+        if line.is_empty() {
+            continue;
+        }
+        let lower = line.to_ascii_lowercase();
+        let is_error = constraint_re().is_match(&line)
+            || lower.contains("assertionerror")
+            || lower.contains("traceback")
+            || lower.contains("panic")
+            || lower.contains("fail")
+            || line.contains("FAIL");
+        if !is_error {
             continue;
         }
         let capped = cap_chars(&line, 280);
-        out.push(capped);
-        if out.len() >= 2 {
-            break;
+        if seen.insert(capped.clone()) {
+            out.push(capped);
+            if out.len() >= 3 {
+                break;
+            }
         }
     }
     out
 }
-
 fn extract_candidates(
     input: &ClipInput,
     messages: &[ClipMessage],
@@ -964,7 +989,7 @@ fn extract_candidates(
                     &mut order,
                     Section::Keep,
                     seq,
-                    score.max(380),
+                    score.max(640),
                     rendered,
                     line,
                     false,
@@ -2260,6 +2285,76 @@ mod tests {
         assert_eq!(make(1000, None), "detailed");
         assert_eq!(make(200, None), "compact");
         assert_eq!(make(1000, Some("balanced")), "balanced");
+    }
+    #[test]
+    fn multiline_function_body_is_elided_to_favor_key_info() {
+        let tokenizer = Tokenizer::new(&EngineConfig::default());
+        let fence = std::iter::repeat(char::from(96))
+            .take(3)
+            .collect::<String>();
+        let content = format!(
+            "必须保留 src/core.ts 的接口。\n{}rust\npub fn target(input: &str) -> usize {{\n    let secret_body = 42;\n    let other = input.len();\n    secret_body + other\n}}\n{}\n补充：结论是保持零模型，下一步补回归测试。",
+            fence, fence
+        );
+        let payload = serde_json::json!({
+            "kind": "compact", "ref": "seg6", "rangeStartSeq": 6, "rangeEndSeq": 6,
+            "originalTokens": 1000, "targetTokens": 500, "modelId": "deepseek-chat",
+            "messages": [{ "seq": 6, "role": "assistant", "content": content, "tokens": 200 }]
+        });
+        let parsed: Value =
+            serde_json::from_str(&generate_clip(&tokenizer, &payload.to_string()).expect("clip"))
+                .expect("json");
+        let text = parsed["text"].as_str().expect("text");
+        assert!(
+            text.contains("pub fn target(input: &str) -> usize {"),
+            "{}",
+            text
+        );
+        assert!(
+            text.contains("〔省略"),
+            "body should be elided with marker: {}",
+            text
+        );
+        assert!(
+            !text.contains("secret_body"),
+            "function body should not be detailed: {}",
+            text
+        );
+        assert!(text.contains("必须保留 src/core.ts"), "{}", text);
+        assert!(text.contains("结论是保持零模型"), "{}", text);
+    }
+    #[test]
+    fn tool_errors_survive_against_code_and_noise() {
+        let tokenizer = Tokenizer::new(&EngineConfig::default());
+        let tool = format!(
+            "error: permission denied at src/core.ts:42\nFAILED assertion at src/archive_rank.rs:88\nTraceback: panic in worker\n{}",
+            "noise alpha beta gamma\n".repeat(90)
+        );
+        let payload = serde_json::json!({
+            "kind": "compact", "ref": "seg7", "rangeStartSeq": 7, "rangeEndSeq": 8,
+            "originalTokens": 2000, "targetTokens": 500, "modelId": "deepseek-chat",
+            "messages": [
+                { "seq": 7, "role": "assistant", "content": "```rust\npub fn big(input: &str) -> usize {\n    let a = 1;\n    let b = 2;\n    a + b\n}\n```", "tokens": 150 },
+                { "seq": 8, "role": "tool", "toolName": "pwsh", "content": tool, "tokens": 900 }
+            ]
+        });
+        let parsed: Value =
+            serde_json::from_str(&generate_clip(&tokenizer, &payload.to_string()).expect("clip"))
+                .expect("json");
+        let text = parsed["text"].as_str().expect("text");
+        assert!(text.contains("error: permission denied"), "{}", text);
+        assert!(text.contains("FAILED assertion"), "{}", text);
+        assert!(text.contains("Traceback: panic"), "{}", text);
+        assert!(
+            text.contains("只留指针"),
+            "tool pointer should be kept: {}",
+            text
+        );
+        assert!(
+            !text.contains("noise alpha beta gamma"),
+            "noise should be elided: {}",
+            text
+        );
     }
     #[test]
     fn empty_messages_return_null_json() {

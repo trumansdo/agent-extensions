@@ -128,7 +128,7 @@ const oldClipContent = [
 ].join(NL);
 const userFollowup = [
   "继续：请确认新的 clipQuality 档位不会改变默认 compact 的压缩比。",
-  "另外新增约束：不要修改 Cargo.toml 里锁定的 tantivy 版本；v5 的指标必须可复现。"
+  "另外新增约束：不要修改 Cargo.toml 里锁定的 tantivy 版本；v6 的指标必须可复现。"
 ].join(NL);
 
 const assistantPy = [
@@ -154,7 +154,7 @@ for (let i = 0; i < 45; i += 1) {
 const tool3 = toolLog3.join(NL);
 
 const assistantFinal = [
-  "结论：v5 规则在保持零模型与字节一致的前提下，优先保留决策、代码声明与约束，并预留指针预算。",
+  "结论：v6 规则在保持零模型与字节一致的前提下，优先保留决策、代码声明与约束，并预留指针预算。",
   "待办：",
   "- 用丰富样例对比 compact / clip / rebase 三档；",
   "- 保留模型边界兜底 boundary.modelFallback=true；",

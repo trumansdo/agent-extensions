@@ -1235,3 +1235,11 @@ node scripts/build-native.mjs -> clip_ledger.win32-x64-msvc.node (9,530,880 byte
   - 档位影响每消息代码块上限(1/2/3)、散文片段上限(2/3/3)、短函数保留阈值(2/4/8 行)、代码骨架最大行数(32/48/72)、指针预留除数(4/5/6)；输出新增 qualityProfile 字段。
 - 丰富样例重新生成（target/clip-quality-sample.txt）：compact 4597->1502 (target1532, ratio3.06, detailed, 17片段,5指针)；clip 1379->226 (target229, ratio6.10, balanced, 3片段,1指针)；rebase 4597->279 (target287, ratio16.48, compact, 2片段,1指针)；均 byteIdentical。
 - 验证：Rust 53 passed（新增代码块结构/长函数省略、diff hunk、约束句去重、自适应档位等测试）；Vitest 22 files / 107 tests；tsc 0 error；正式 .node 为 32,964,096 bytes / SHA-256 4DB0A4B509E057D2A9DFF94BE09CF8FDACF29E62E839DA699D70A02257C2CCFF。
+### 20. 代码少细节、关键信息优先（clip-rules-v6-rust，2026-12-19）
+
+- 方向调整：代码块不能过详，将预算让给约束/决策/工具错误/验证结论等关键信息。
+- 收紧代码骨架阈值：短函数整段阈值 1/1/2 行（120/160/200 字，compact/balanced/detailed），短容器 6/8/10 行（300/380/480 字），代码骨架最大行数 20/28/40，每消息代码块上限 1/2/2，散文片段上限 2/3/4；多行函数体一律折叠为 〔省略 N 行〕，仅保留一行签名/单行实现与结构字段。
+- 工具错误优先级：tool_error_lines 扫描前 200 行，最多取 3 条，匹配 error/fail/assertionerror/traceback/panic；候选分下限提高到 640，高于普通代码块；非代码片段命中约束/路径额外 +35，尽量保留关键信息。
+- 丰富样例 v6 实测（均 byteIdentical）：compact 4597->1494（target1532，ratio3.08，detailed，23片段，5指针）；clip 1379->227（target229，ratio6.07，balanced，4片段，1指针）；rebase 4597->279（target287，ratio16.48，compact，2片段，1指针）。
+  - compact 中 m4 Rust 保留结构体字段 + impl 一行方法、长函数体折叠；m8 TS 保留 interface + 函数签名、函数体折叠；m14 Python 只留签名；m5/m9/m15 各 3 条关键错误行全部保留；m6/m8/m11/m13/m16 决策与约束保留；m11 JSON 块被让位但配置决定保留。
+- 验证：Rust 55 passed（新增多行函数体折叠、工具错误对噪声/代码优先级测试）；Vitest 22 files / 107 tests；tsc 0 error；正式 .node 为 32,965,632 bytes / SHA-256 A4F0E69706DDB4494FDA413F725752175F42F1F15601954584FD4ECD15F94512。
