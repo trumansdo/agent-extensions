@@ -281,6 +281,20 @@ fn protect_inline_periods(text: &str) -> String {
     out
 }
 /// 语义切块（chunk）加句子/长度切分（text-splitter），输出逐字子串。
+/// 规范化片段空白：每行内部折叠连续空格/制表符，但保留行间换行并去掉空行。
+/// 这样编号列表、待办列表、约束分行不会在剪报页里被压成一整行。
+fn clean_fragment(raw: &str) -> String {
+    let text = raw.replace("\r\n", "\n").replace('\r', "\n");
+    let mut lines: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let cleaned = clean_line(line);
+        if !cleaned.is_empty() {
+            lines.push(cleaned);
+        }
+    }
+    lines.join("\n")
+}
+
 fn split_fragments(content: &str, max_chars: usize) -> Vec<String> {
     let text = content.replace("\r\n", "\n").replace('\r', "\n");
     let mut buffer = String::new();
@@ -322,7 +336,7 @@ fn split_fragments(content: &str, max_chars: usize) -> Vec<String> {
         let text = String::from_utf8_lossy(&bytes);
         for piece in splitter.chunks(text.as_ref()) {
             let restored = piece.replace('\u{001F}', ".");
-            let cleaned = clean_line(&restored);
+            let cleaned = clean_fragment(&restored);
             if !cleaned.is_empty() && cleaned.chars().count() <= max_chars * 2 {
                 out.push(cleaned);
             }
@@ -565,6 +579,29 @@ fn push_candidate(
     *order += 1;
 }
 
+fn push_clip_block(
+    raw: &mut Vec<Candidate>,
+    order: &mut usize,
+    seq: u64,
+    message_index: usize,
+    rendered: String,
+    text: String,
+) {
+    if text.trim().is_empty() {
+        return;
+    }
+    let score = score_fragment(&text, "clip", message_index, false, &[]);
+    push_candidate(
+        raw,
+        order,
+        Section::Keep,
+        seq,
+        score,
+        rendered,
+        text,
+        false,
+    );
+}
 fn tool_error_lines(content: &str) -> Vec<String> {
     let mut out = Vec::new();
     for raw in content.lines().take(120) {
@@ -649,52 +686,58 @@ fn extract_candidates(input: &ClipInput, messages: &[ClipMessage]) -> Vec<Candid
             );
 
             let body = strip_checkpoint_frame(&message.content);
+            let mut pending_render: Option<String> = None;
+            let mut pending_text = String::new();
             for raw_line in body.lines() {
                 let trimmed = clean_line(raw_line);
-                if trimmed.is_empty()
-                    || is_framing_line(&trimmed)
-                    || trimmed.contains("原文收进档案馆")
-                    || trimmed.contains("需要时调阅")
-                {
+                if trimmed.is_empty() || is_framing_line(&trimmed) {
                     continue;
                 }
                 if trimmed.starts_with("- m") {
+                    if let Some(rendered) = pending_render.take() {
+                        push_clip_block(
+                            &mut raw,
+                            &mut order,
+                            seq,
+                            index,
+                            rendered,
+                            std::mem::take(&mut pending_text),
+                        );
+                    }
+                    if trimmed.contains("原文收进档案馆") || trimmed.contains("需要时调阅") {
+                        continue;
+                    }
                     let cleaned = old_fragment_prefix_re()
                         .replace(&trimmed, "")
                         .trim()
                         .to_string();
-                    if cleaned.is_empty() || cleaned.chars().count() > 360 {
+                    if cleaned.is_empty() {
                         continue;
                     }
-                    let score = score_fragment(&cleaned, "clip", index, false, &[]);
-                    push_candidate(
-                        &mut raw,
-                        &mut order,
-                        Section::Keep,
-                        seq,
-                        score,
-                        trimmed,
-                        cleaned,
-                        false,
-                    );
-                } else if constraint_re().is_match(&trimmed)
+                    pending_render = Some(trimmed);
+                    pending_text = cleaned;
+                    continue;
+                }
+                if let Some(rendered) = pending_render.as_mut() {
+                    // 旧剪报页的多行片段：续行接回同一块，避免再次剪报时丢失换行与正文。
+                    if !pending_text.is_empty() {
+                        pending_text.push('\n');
+                        rendered.push('\n');
+                    }
+                    pending_text.push_str(&trimmed);
+                    rendered.push_str(&trimmed);
+                } else if (constraint_re().is_match(&trimmed)
                     || path_re().is_match(&trimmed)
-                    || number_re().is_match(&trimmed)
+                    || number_re().is_match(&trimmed))
+                    && trimmed.chars().count() <= 360
                 {
                     let cleaned = cap_chars(&trimmed, 280);
                     let rendered = format!("- {}（旧剪报）：{}", old_ref, cleaned);
-                    let score = score_fragment(&cleaned, "clip", index, false, &[]);
-                    push_candidate(
-                        &mut raw,
-                        &mut order,
-                        Section::Keep,
-                        seq,
-                        score,
-                        rendered,
-                        cleaned,
-                        false,
-                    );
+                    push_clip_block(&mut raw, &mut order, seq, index, rendered, cleaned);
                 }
+            }
+            if let Some(rendered) = pending_render.take() {
+                push_clip_block(&mut raw, &mut order, seq, index, rendered, pending_text);
             }
             continue;
         }
@@ -1241,6 +1284,35 @@ mod tests {
             user_fragments += 1;
         }
         assert!(user_fragments > 0, "should keep at least one user fragment: {}", text);
+    }
+    #[test]
+    fn preserves_newlines_inside_fragments() {
+        let tokenizer = Tokenizer::new(&EngineConfig::default());
+        let content = "必须保留以下约束：\n1. 不要改 src/core.ts。\n2. 目标版本 1.2.3。\n3. 结论：保持零模型。";
+        let payload = serde_json::json!({
+            "kind": "clip", "ref": "c1", "rangeStartSeq": 1, "rangeEndSeq": 1,
+            "originalTokens": 200, "targetTokens": 500, "modelId": "deepseek-chat",
+            "messages": [{ "seq": 1, "role": "user", "content": content, "tokens": 100 }]
+        });
+        let parsed: Value = serde_json::from_str(&generate_clip(&tokenizer, &payload.to_string()).expect("clip")).expect("json");
+        let text = parsed["text"].as_str().expect("text");
+        assert!(text.contains("src/core.ts"), "{}", text);
+        assert!(text.contains("1.2.3"), "{}", text);
+        assert!(!text.contains("必须保留以下约束： 1.") && !text.contains("src/core.ts。 2."), "newlines collapsed: {}", text);
+        assert!(text.lines().any(|line| line.trim() == "1. 不要改 src/core.ts。"), "list item should stay on its own line: {}", text);
+    }
+    #[test]
+    fn multiline_old_clip_fragment_survives_reclip() {
+        let tokenizer = Tokenizer::new(&EngineConfig::default());
+        let content = "<剪报页>\n本页替掉 m2–m4 的旧报纸（共 2 期，约 500 token）。\n〔留着的话〕\n- m2（用户）：必须保留以下约束：\n1. 不要改 src/core.ts。\n2. 目标版本 1.2.3。\n</剪报页>";
+        let payload = serde_json::json!({
+            "kind": "rebase", "ref": "R2", "rangeStartSeq": 5, "rangeEndSeq": 5,
+            "originalTokens": 500, "targetTokens": 500, "modelId": "deepseek-chat",
+            "messages": [{ "seq": 5, "role": "clip", "checkpointRef": "c1", "content": content, "tokens": 120 }]
+        });
+        let parsed: Value = serde_json::from_str(&generate_clip(&tokenizer, &payload.to_string()).expect("clip")).expect("json");
+        let text = parsed["text"].as_str().expect("text");
+        assert!(text.contains("必须保留以下约束：\n1. 不要改 src/core.ts。\n2. 目标版本 1.2.3。"), "old multi-line fragment must survive reclip: {}", text);
     }
     #[test]
     fn empty_messages_return_null_json() {

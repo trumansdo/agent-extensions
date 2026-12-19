@@ -1198,3 +1198,8 @@ node scripts/build-native.mjs -> clip_ledger.win32-x64-msvc.node (9,530,880 byte
   3. test/dsh-nudges.test.ts 增加断言：自动 compact/clip/rebase 产生的 compaction/summary 不含 llmStreamCall，且 model 以 clip-rules- 开头。- 保留项说明：
   1. test/dsh-pruner-archive.test.ts 中 llmStreamCall:true 是兼容性输入 fixture（模拟宿主旧 compaction-basic 留下的历史页），不是本插件生成路径，已在代码中注明。
   2. boundary modelFallback 是此前批准的确定性重编压到上限兜底；config.yml 默认 true，设为 false 即完全零模型（boundary-fallback.test.ts 覆盖关闭态不发提示且 ctx_rebase 返回 no_pending_plan）。  3. Rust compactor.rs 的 extractiveCompress / extractiveSummarize 是模型无关的旧抽取式兜底端口，不调用模型，DSH 生产热路径不使用。- 最终验证：tsc 0 error；Rust 44 passed；Vitest 22 files / 107 tests passed（移除了 1 个旧 validateClipReply 测试）；正式 .node 重建为 32,887,296 bytes / SHA-256 DC06D99D7D6ED77DF04EC925D05FF3289D62B3B820B56A01F6540DD4D114262E。
+### 16. 剪报片段保留换行（2026-12-19）
+
+- 反馈：压缩输出里编号列表/待办被压成一整行，感觉换行丢了。根因不是技术限制，而是 split_fragments 在 text-splitter 切片后对整个片段调用 clean_line（split_whitespace().join(" ")），把行间换行也折成空格。
+- 修复：新增 clean_fragment，只折叠每行内的连续空格/制表符并去掉空行，保留行间换行；旧剪报页再次剪报时用 pending block 把续行接回同一片段，避免多行块被拆散或丢失。
+- 回归：新增 preserves_newlines_inside_fragments 与 multiline_old_clip_fragment_survives_reclip 两条 Rust 测试；Rust 46 passed；Vitest 22 files / 107 tests；tsc 0 error。- 重建正式 .node：32,889,344 bytes / SHA-256 F53DF8D59D6C9DD2CAB34369B017FA710252EDCF17DDD1986384233C609264F9；重新生成 target/clip-quality-sample.txt（2182 -> 687 tokens，3.18:1，10 个保留片段，0 指针行，编号列表与待办按行保留，两次生成字节一致）。
