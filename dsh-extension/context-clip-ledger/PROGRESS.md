@@ -1214,3 +1214,12 @@ node scripts/build-native.mjs -> clip_ledger.win32-x64-msvc.node (9,530,880 byte
   - v3（本版）：702 tokens / 11 片段 / 2 指针（工具结果指针 + 本页旧报指针），压缩比 3.11:1；保留 m4 的 protect_inline_periods / struct ClipCandidate / impl / is_code 四个代码签名，保留 m6 的实现决定与下一步两段，保留 m5 错误行与工具指针。
 - 仍存在的质量边界（诚实记录）：m7 的重复确认仍被保留（虽已降权），m3 背景段与 m4 根因段仍未进入预算；当前是确定性启发式，不是全局最优。新增 Rust 测试：cross_message_duplicate_entities_are_demoted、balanced_budget_reserves_pointers_and_keeps_declarations_and_decisions；Rust 48 passed，Vitest 22 files / 107 tests，tsc 0 error。
 - 生成器版本升级为 clip-rules-v3-rust；正式 .node 重建为 32,943,104 bytes / SHA-256 65D6CF99EDD80427D62EE393217D4ABBA7503C3663ED8BF33BAC7C329B3A0707；target/clip-quality-sample.txt 已按 v3 重新生成。
+### 18. 质量继续优化与丰富质量样例（clip-rules-v4-rust，2026-12-19）
+
+- 丰富样例暴露并修复两个问题：
+  1. 跨消息重复实体降权原先按分数决定归属，m7 重复确认因关键词多反而先占了 src/core.ts / 1.2.3 的归属权，把权威的 m3 约束块降权挤掉。改为按消息原始顺序判定首次出现，重复用户确认标记 is_redundant 并在有正常片段时直接不占正文预算；助手分析引用同一路径不再被误伤。  2. TypeScript/JavaScript 的 export_statement 与内部 interface/function 声明被 tree-sitter 各抽一次，导致签名重复；移除 export_statement 后只保留内部声明签名一次。
+- 新增可复现丰富样例脚本 scripts/simulations/clip-quality-sample.mjs，生成 target/clip-quality-sample.txt：14 条消息（中英混合约束、Rust/TypeScript/Python/JSON 代码块、3 个工具错误日志、重复用户确认、无标点长中文、旧剪报页多行片段与嵌套指针），一次覆盖 compact / clip / rebase 三档。- 实测指标（全部 byteIdentical=true）：
+  - compact：4597 -> 1487 tokens（target 1532，ratio 3.09:1，26 保留片段，5 指针）；m3 约束、m4 四个代码签名与根因、m6 决策、m8 单一 TS 签名、m11 配置、旧剪报页 m1/m2、4 个工具指针 + 页面指针均保留，m7 重复确认被剔除。
+  - clip：1379 -> 224 tokens（target 229，ratio 6.16:1，3 保留片段，1 指针）。
+  - rebase：4597 -> 279 tokens（target 287，ratio 16.48:1，2 保留片段，1 指针）。
+- 验证：Rust 49 passed；Vitest 22 files / 107 tests；tsc 0 error；正式 .node 重建为 32,941,056 bytes / SHA-256 99DF25DA4BB14589F2AADEB8B0F3C3A4A234454DB8FD64BDEFB3039938D37735。

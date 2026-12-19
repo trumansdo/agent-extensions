@@ -29,7 +29,7 @@ use txtfp::{Canonicalizer, WordTokenizer};
 
 use crate::tokenizer::Tokenizer;
 
-pub const CLIP_GENERATOR_VERSION: &str = "clip-rules-v3-rust";
+pub const CLIP_GENERATOR_VERSION: &str = "clip-rules-v4-rust";
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -86,6 +86,7 @@ struct Candidate {
     text: String,
     is_code: bool,
     is_page_pointer: bool,
+    is_redundant: bool,
 }
 
 static JIEBA: OnceLock<Jieba> = OnceLock::new();
@@ -132,8 +133,7 @@ fn old_fragment_prefix_re() -> &'static Regex {
         .get_or_init(|| Regex::new(r"^-\s*m\d+[^：:]*[：:]\s*").expect("fragment prefix regex"))
 }
 fn version_re() -> &'static Regex {
-    VERSION_RE
-        .get_or_init(|| Regex::new(r"\b\d+\.\d+(?:\.\d+)?\b").expect("version regex"))
+    VERSION_RE.get_or_init(|| Regex::new(r"\b\d+\.\d+(?:\.\d+)?\b").expect("version regex"))
 }
 
 fn clean_line(raw: &str) -> String {
@@ -255,7 +255,8 @@ fn score_fragment(
     }
     if number_hits > 0 {
         score += 50 + ((number_hits as i32 - 1) * 15).min(45);
-    }    if !has_signal && !is_code && (role == "user" || role == "assistant") {
+    }
+    if !has_signal && !is_code && (role == "user" || role == "assistant") {
         score -= 60;
     }
     if is_code {
@@ -348,7 +349,6 @@ fn split_fragments(content: &str, max_chars: usize) -> Vec<String> {
     } else {
         vec![protected.as_bytes().to_vec()]
     };
-
 
     let splitter = TextSplitter::new(max_chars);
     let mut out = Vec::new();
@@ -458,7 +458,6 @@ fn symbol_kinds(lang: &str) -> &'static [&'static str] {
             "type_alias_declaration",
             "enum_declaration",
             "import_statement",
-            "export_statement",
             "method_definition",
             "abstract_class_declaration",
         ],
@@ -466,7 +465,6 @@ fn symbol_kinds(lang: &str) -> &'static [&'static str] {
             "function_declaration",
             "class_declaration",
             "import_statement",
-            "export_statement",
             "method_definition",
         ],
         "python" | "py" => &[
@@ -596,6 +594,7 @@ fn push_candidate(
         text,
         is_code,
         is_page_pointer: false,
+        is_redundant: false,
     });
     *order += 1;
 }
@@ -612,16 +611,7 @@ fn push_clip_block(
         return;
     }
     let score = score_fragment(&text, "clip", message_index, false, &[]);
-    push_candidate(
-        raw,
-        order,
-        Section::Keep,
-        seq,
-        score,
-        rendered,
-        text,
-        false,
-    );
+    push_candidate(raw, order, Section::Keep, seq, score, rendered, text, false);
 }
 fn tool_error_lines(content: &str) -> Vec<String> {
     let mut out = Vec::new();
@@ -725,7 +715,8 @@ fn extract_candidates(input: &ClipInput, messages: &[ClipMessage]) -> Vec<Candid
                             std::mem::take(&mut pending_text),
                         );
                     }
-                    if trimmed.contains("原文收进档案馆") || trimmed.contains("需要时调阅") {
+                    if trimmed.contains("原文收进档案馆") || trimmed.contains("需要时调阅")
+                    {
                         continue;
                     }
                     let cleaned = old_fragment_prefix_re()
@@ -948,7 +939,19 @@ fn strong_entities(text: &str) -> HashSet<String> {
                 c.is_whitespace()
                     || matches!(
                         c,
-                        '"' | '\'' | '(' | ')' | '[' | ']' | '{' | '}' | ',' | ';' | '。' | '；' | '：' | ':'
+                        '"' | '\''
+                            | '('
+                            | ')'
+                            | '['
+                            | ']'
+                            | '{'
+                            | '}'
+                            | ','
+                            | ';'
+                            | '。'
+                            | '；'
+                            | '：'
+                            | ':'
                     )
             })
             .to_ascii_lowercase()
@@ -974,11 +977,13 @@ fn apply_cross_message_redundancy_penalty(candidates: &mut [Candidate]) {
         .filter(|(_, candidate)| candidate.section == Section::Keep)
         .map(|(index, _)| index)
         .collect();
-    order.sort_by(|&left, &right| priority(&candidates[left], &candidates[right]));
+    // 按消息原始顺序判定首次出现：先出现的约束才是权威，后面的重复确认降权/折叠。
+    order.sort_by_key(|&index| candidates[index].order);
     let mut entity_owner: HashMap<String, u64> = HashMap::new();
     for index in order {
         let entities = strong_entities(&candidates[index].text);
         if !candidates[index].is_code
+            && candidates[index].line.contains("（用户）")
             && candidates[index].text.chars().count() < 400
             && !entities.is_empty()
             && entities.iter().all(|entity| {
@@ -987,7 +992,8 @@ fn apply_cross_message_redundancy_penalty(candidates: &mut [Candidate]) {
                     .is_some_and(|owner| *owner != candidates[index].seq)
             })
         {
-            candidates[index].score = candidates[index].score * 55 / 100;
+            candidates[index].is_redundant = true;
+            candidates[index].score /= 3;
         }
         for entity in entities {
             entity_owner.entry(entity).or_insert(candidates[index].seq);
@@ -1204,7 +1210,12 @@ pub fn generate_clip(tokenizer: &Tokenizer, input_json: &str) -> Result<String, 
     pointer_candidates.sort_by(|left, right| priority(left, right));
     for candidate in pointer_candidates {
         let line_cost = count_tokens(tokenizer, &input.model_id, &candidate.line)? as usize + 1;
-        let extra = line_cost + if selected_pointers.is_empty() { pointer_header_cost } else { 0 };
+        let extra = line_cost
+            + if selected_pointers.is_empty() {
+                pointer_header_cost
+            } else {
+                0
+            };
         if pointer_spent + extra <= pointer_reserve && pointer_spent + extra <= total_budget {
             selected_pointers.push(candidate.clone());
             pointer_spent += extra;
@@ -1219,11 +1230,18 @@ pub fn generate_clip(tokenizer: &Tokenizer, input_json: &str) -> Result<String, 
     let mut code_per_seq: HashMap<u64, usize> = HashMap::new();
     let mut prose_per_seq: HashMap<u64, usize> = HashMap::new();
     let mut unselected: Vec<Candidate> = Vec::new();
-    let all_keeps: Vec<Candidate> = candidates
+    let mut all_keeps: Vec<Candidate> = candidates
         .iter()
-        .filter(|candidate| candidate.section == Section::Keep)
+        .filter(|candidate| candidate.section == Section::Keep && !candidate.is_redundant)
         .cloned()
         .collect();
+    if all_keeps.is_empty() {
+        all_keeps = candidates
+            .iter()
+            .filter(|candidate| candidate.section == Section::Keep)
+            .cloned()
+            .collect();
+    }
 
     for candidate in &all_keeps {
         let cost = count_tokens(tokenizer, &input.model_id, &candidate.line)? as usize + 1;
@@ -1257,7 +1275,8 @@ pub fn generate_clip(tokenizer: &Tokenizer, input_json: &str) -> Result<String, 
             if priority(&candidate, &selected_keeps[index]) != std::cmp::Ordering::Less {
                 break;
             }
-            freed += count_tokens(tokenizer, &input.model_id, &selected_keeps[index].line)? as usize + 1;
+            freed +=
+                count_tokens(tokenizer, &input.model_id, &selected_keeps[index].line)? as usize + 1;
             evicted_indices.push(index);
             if keep_spent.saturating_sub(freed) + cost <= keeps_budget {
                 break;
@@ -1270,7 +1289,13 @@ pub fn generate_clip(tokenizer: &Tokenizer, input_json: &str) -> Result<String, 
         selected_keeps = selected_keeps
             .into_iter()
             .enumerate()
-            .filter_map(|(index, item)| if evicted_set.contains(&index) { None } else { Some(item) })
+            .filter_map(|(index, item)| {
+                if evicted_set.contains(&index) {
+                    None
+                } else {
+                    Some(item)
+                }
+            })
             .collect();
         keep_spent = keep_spent.saturating_sub(freed) + cost;
         selected_keeps.push(candidate);
@@ -1288,7 +1313,11 @@ pub fn generate_clip(tokenizer: &Tokenizer, input_json: &str) -> Result<String, 
     let mut text = render_page(&header, &guide, &selected);
     while count_tokens(tokenizer, &input.model_id, &text)? as usize > target {
         if selected_keeps.pop().is_some() {
-            selected = selected_keeps.iter().cloned().chain(selected_pointers.iter().cloned()).collect();
+            selected = selected_keeps
+                .iter()
+                .cloned()
+                .chain(selected_pointers.iter().cloned())
+                .collect();
             text = render_page(&header, &guide, &selected);
             continue;
         }
@@ -1297,7 +1326,11 @@ pub fn generate_clip(tokenizer: &Tokenizer, input_json: &str) -> Result<String, 
             .rposition(|candidate| !candidate.is_page_pointer)
         {
             selected_pointers.remove(position);
-            selected = selected_keeps.iter().cloned().chain(selected_pointers.iter().cloned()).collect();
+            selected = selected_keeps
+                .iter()
+                .cloned()
+                .chain(selected_pointers.iter().cloned())
+                .collect();
             text = render_page(&header, &guide, &selected);
             continue;
         }
@@ -1439,13 +1472,20 @@ mod tests {
                 { "seq": 9, "role": "user", "content": format!("round2 user {}", "alpha beta ".repeat(80)), "tokens": 100 }
             ]
         });
-        let parsed: Value = serde_json::from_str(
-            &generate_clip(&tokenizer, &payload.to_string()).expect("clip"),
-        )
-        .expect("json");
+        let parsed: Value =
+            serde_json::from_str(&generate_clip(&tokenizer, &payload.to_string()).expect("clip"))
+                .expect("json");
         let text = parsed["text"].as_str().expect("text");
-        assert!(text.contains("src/core.ts"), "path must stay intact: {}", text);
-        assert!(text.contains("pub fn clip_page"), "code signature must survive tight budget: {}", text);
+        assert!(
+            text.contains("src/core.ts"),
+            "path must stay intact: {}",
+            text
+        );
+        assert!(
+            text.contains("pub fn clip_page"),
+            "code signature must survive tight budget: {}",
+            text
+        );
         assert!(text.contains("ctx_recall"));
         assert!(parsed["tokens"].as_u64().unwrap_or(9999) <= 340);
     }
@@ -1463,45 +1503,86 @@ mod tests {
             "modelId": "qwen3",
             "messages": [{ "seq": 1, "role": "user", "content": content, "tokens": 5000 }]
         });
-        let parsed: Value = serde_json::from_str(
-            &generate_clip(&tokenizer, &payload.to_string()).expect("clip"),
-        )
-        .expect("json");
+        let parsed: Value =
+            serde_json::from_str(&generate_clip(&tokenizer, &payload.to_string()).expect("clip"))
+                .expect("json");
         let text = parsed["text"].as_str().expect("text");
-        assert!(!text.contains('\u{FFFD}'), "must not contain replacement chars: {}", text);
+        assert!(
+            !text.contains('\u{FFFD}'),
+            "must not contain replacement chars: {}",
+            text
+        );
         let mut user_fragments = 0usize;
         for line in text.lines().filter(|line| line.starts_with("- m1（用户）")) {
             let (_, fragment) = line.split_once('：').expect("fragment separator");
-            assert!(content.contains(fragment), "fragment is not verbatim: {}", fragment);
+            assert!(
+                content.contains(fragment),
+                "fragment is not verbatim: {}",
+                fragment
+            );
             user_fragments += 1;
         }
-        assert!(user_fragments > 0, "should keep at least one user fragment: {}", text);
+        assert!(
+            user_fragments > 0,
+            "should keep at least one user fragment: {}",
+            text
+        );
     }
     #[test]
-    fn cross_message_duplicate_entities_are_demoted() {
+    fn cross_message_duplicate_entities_are_demoted_only_for_user_repeats() {
         let mut candidates = vec![
             Candidate {
-                section: Section::Keep, seq: 3, order: 0, score: 500,
-                line: "- m3：必须保留 src/core.ts 版本 1.2.3".into(),
+                section: Section::Keep,
+                seq: 3,
+                order: 0,
+                score: 500,
+                line: "- m3（用户）：必须保留 src/core.ts 版本 1.2.3".into(),
                 text: "必须保留 src/core.ts 版本 1.2.3".into(),
-                is_code: false, is_page_pointer: false,
+                is_code: false,
+                is_page_pointer: false,
+                is_redundant: false,
             },
             Candidate {
-                section: Section::Keep, seq: 7, order: 1, score: 500,
-                line: "- m7：顺便确认不要动 src/core.ts 版本 1.2.3".into(),
+                section: Section::Keep,
+                seq: 7,
+                order: 1,
+                score: 900,
+                line: "- m7（用户）：顺便确认不要动 src/core.ts 版本 1.2.3".into(),
                 text: "顺便确认不要动 src/core.ts 版本 1.2.3".into(),
-                is_code: false, is_page_pointer: false,
-            },            Candidate {
-                section: Section::Keep, seq: 3, order: 2, score: 500,
-                line: "- m3：另一段也提到 src/core.ts 版本 1.2.3".into(),
+                is_code: false,
+                is_page_pointer: false,
+                is_redundant: false,
+            },
+            Candidate {
+                section: Section::Keep,
+                seq: 4,
+                order: 2,
+                score: 500,
+                line: "- m4（助手）：根因分析引用 src/core.ts 版本 1.2.3".into(),
+                text: "根因分析引用 src/core.ts 版本 1.2.3".into(),
+                is_code: false,
+                is_page_pointer: false,
+                is_redundant: false,
+            },
+            Candidate {
+                section: Section::Keep,
+                seq: 3,
+                order: 3,
+                score: 500,
+                line: "- m3（用户）：另一段也提到 src/core.ts 版本 1.2.3".into(),
                 text: "另一段也提到 src/core.ts 版本 1.2.3".into(),
-                is_code: false, is_page_pointer: false,
+                is_code: false,
+                is_page_pointer: false,
+                is_redundant: false,
             },
         ];
         apply_cross_message_redundancy_penalty(&mut candidates);
         assert_eq!(candidates[0].score, 500);
-        assert_eq!(candidates[1].score, 275);
+        assert_eq!(candidates[1].score, 300);
+        assert!(candidates[1].is_redundant);
+        assert!(!candidates[2].is_redundant);
         assert_eq!(candidates[2].score, 500);
+        assert_eq!(candidates[3].score, 500);
     }
     #[test]
     fn preserves_newlines_inside_fragments() {
@@ -1512,12 +1593,23 @@ mod tests {
             "originalTokens": 200, "targetTokens": 500, "modelId": "deepseek-chat",
             "messages": [{ "seq": 1, "role": "user", "content": content, "tokens": 100 }]
         });
-        let parsed: Value = serde_json::from_str(&generate_clip(&tokenizer, &payload.to_string()).expect("clip")).expect("json");
+        let parsed: Value =
+            serde_json::from_str(&generate_clip(&tokenizer, &payload.to_string()).expect("clip"))
+                .expect("json");
         let text = parsed["text"].as_str().expect("text");
         assert!(text.contains("src/core.ts"), "{}", text);
         assert!(text.contains("1.2.3"), "{}", text);
-        assert!(!text.contains("必须保留以下约束： 1.") && !text.contains("src/core.ts。 2."), "newlines collapsed: {}", text);
-        assert!(text.lines().any(|line| line.trim() == "1. 不要改 src/core.ts。"), "list item should stay on its own line: {}", text);
+        assert!(
+            !text.contains("必须保留以下约束： 1.") && !text.contains("src/core.ts。 2."),
+            "newlines collapsed: {}",
+            text
+        );
+        assert!(
+            text.lines()
+                .any(|line| line.trim() == "1. 不要改 src/core.ts。"),
+            "list item should stay on its own line: {}",
+            text
+        );
     }
     #[test]
     fn multiline_old_clip_fragment_survives_reclip() {
@@ -1528,16 +1620,25 @@ mod tests {
             "originalTokens": 500, "targetTokens": 500, "modelId": "deepseek-chat",
             "messages": [{ "seq": 5, "role": "clip", "checkpointRef": "c1", "content": content, "tokens": 120 }]
         });
-        let parsed: Value = serde_json::from_str(&generate_clip(&tokenizer, &payload.to_string()).expect("clip")).expect("json");
+        let parsed: Value =
+            serde_json::from_str(&generate_clip(&tokenizer, &payload.to_string()).expect("clip"))
+                .expect("json");
         let text = parsed["text"].as_str().expect("text");
-        assert!(text.contains("必须保留以下约束：\n1. 不要改 src/core.ts。\n2. 目标版本 1.2.3。"), "old multi-line fragment must survive reclip: {}", text);
+        assert!(
+            text.contains("必须保留以下约束：\n1. 不要改 src/core.ts。\n2. 目标版本 1.2.3。"),
+            "old multi-line fragment must survive reclip: {}",
+            text
+        );
     }
     #[test]
     fn balanced_budget_reserves_pointers_and_keeps_declarations_and_decisions() {
         let tokenizer = Tokenizer::new(&EngineConfig::default());
         let user1 = "必须保留：不要改 src/core.ts；目标版本 1.2.3。\n1. 不要删除原始日志。\n2. 测试必须覆盖 tight budget。".to_string();
         let assistant1 = "决定采用方案 B。\n```rust\npub struct ClipCandidate { pub seq: u64 }\npub fn protect_inline_periods(text: &str) -> String { text.to_string() }\nimpl ClipCandidate { pub fn is_code(&self) -> bool { true } }\n```".to_string();
-        let tool1 = format!("error: failed at src/core.ts\n{}", "log line alpha beta gamma delta\n".repeat(120));
+        let tool1 = format!(
+            "error: failed at src/core.ts\n{}",
+            "log line alpha beta gamma delta\n".repeat(120)
+        );
         let assistant2 = "实现决定：采用 cang-jie 0.22 的 ForSearch，不引入 tantivy-jieba。\n档案馆必须继续支持带空格的中文查询。\n下一步：补回归测试验证 targetTokens=340。".to_string();
         let user2 = "好的，顺便确认不要动 src/core.ts，也不要改版本 1.2.3。".to_string();
         let payload = serde_json::json!({
@@ -1550,17 +1651,69 @@ mod tests {
                 { "seq": 6, "role": "assistant", "content": assistant2, "tokens": 120 },
                 { "seq": 7, "role": "user", "content": user2, "tokens": 40 }
             ]
-        });        let parsed: Value = serde_json::from_str(
-            &generate_clip(&tokenizer, &payload.to_string()).expect("clip"),
-        )
-        .expect("json");
+        });
+        let parsed: Value =
+            serde_json::from_str(&generate_clip(&tokenizer, &payload.to_string()).expect("clip"))
+                .expect("json");
         let text = parsed["text"].as_str().expect("text");
-        assert!(parsed["pointerLines"].as_u64().unwrap_or(0) >= 1, "pointer should be reserved: {}", text);
-        assert!(text.contains("只留指针"), "pointer section missing: {}", text);
+        assert!(
+            parsed["pointerLines"].as_u64().unwrap_or(0) >= 1,
+            "pointer should be reserved: {}",
+            text
+        );
+        assert!(
+            text.contains("只留指针"),
+            "pointer section missing: {}",
+            text
+        );
         assert!(text.contains("本页旧报"), "page pointer missing: {}", text);
-        assert!(text.contains("pub struct ClipCandidate"), "type declaration should survive: {}", text);
-        assert!(text.contains("实现决定：采用 cang-jie"), "decision block should survive: {}", text);
+        assert!(
+            text.contains("pub struct ClipCandidate"),
+            "type declaration should survive: {}",
+            text
+        );
+        assert!(
+            text.contains("实现决定：采用 cang-jie"),
+            "decision block should survive: {}",
+            text
+        );
+        assert!(
+            text.contains("src/core.ts"),
+            "authoritative constraints should survive: {}",
+            text
+        );
+        assert!(
+            !text.contains("顺便确认"),
+            "later duplicate user confirmation should be folded: {}",
+            text
+        );
         assert!(parsed["tokens"].as_u64().unwrap_or(9999) <= 520);
+    }
+    #[test]
+    fn typescript_export_declarations_are_not_extracted_twice() {
+        let tokenizer = Tokenizer::new(&EngineConfig::default());
+        let content = "接口说明。\n```typescript\nexport interface ClipLedgerConfig { readonly modelId: string; }\nexport function buildEngineConfig(input: ClipLedgerConfig): string { return JSON.stringify(input); }\n```".to_string();
+        let payload = serde_json::json!({
+            "kind": "clip", "ref": "c8", "rangeStartSeq": 8, "rangeEndSeq": 8,
+            "originalTokens": 200, "targetTokens": 500, "modelId": "deepseek-chat",
+            "messages": [{ "seq": 8, "role": "assistant", "content": content, "tokens": 120 }]
+        });
+        let parsed: Value =
+            serde_json::from_str(&generate_clip(&tokenizer, &payload.to_string()).expect("clip"))
+                .expect("json");
+        let text = parsed["text"].as_str().expect("text");
+        assert_eq!(
+            text.matches("interface ClipLedgerConfig").count(),
+            1,
+            "duplicate interface signature: {}",
+            text
+        );
+        assert_eq!(
+            text.matches("function buildEngineConfig").count(),
+            1,
+            "duplicate function signature: {}",
+            text
+        );
     }
     #[test]
     fn empty_messages_return_null_json() {
