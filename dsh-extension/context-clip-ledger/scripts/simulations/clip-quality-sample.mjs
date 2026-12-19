@@ -128,7 +128,7 @@ const oldClipContent = [
 ].join(NL);
 const userFollowup = [
   "继续：请确认新的 clipQuality 档位不会改变默认 compact 的压缩比。",
-  "另外新增约束：不要修改 Cargo.toml 里锁定的 tantivy 版本；v4 的指标必须可复现。"
+  "另外新增约束：不要修改 Cargo.toml 里锁定的 tantivy 版本；v5 的指标必须可复现。"
 ].join(NL);
 
 const assistantPy = [
@@ -154,7 +154,7 @@ for (let i = 0; i < 45; i += 1) {
 const tool3 = toolLog3.join(NL);
 
 const assistantFinal = [
-  "结论：v4 规则在保持零模型与字节一致的前提下，优先保留决策、代码声明与约束，并预留指针预算。",
+  "结论：v5 规则在保持零模型与字节一致的前提下，优先保留决策、代码声明与约束，并预留指针预算。",
   "待办：",
   "- 用丰富样例对比 compact / clip / rebase 三档；",
   "- 保留模型边界兜底 boundary.modelFallback=true；",
@@ -225,9 +225,9 @@ for (const m of messages) {
   outLines.push(m.content);
 }for (const sc of scenarios) {
   outLines.push("", bar, "【" + sc.label + "】", bar);
-  outLines.push("range: m" + sc.rangeStartSeq + "–m" + sc.rangeEndSeq + " | messages=" + sc.messageCount + " | inputTokens=" + sc.originalTokens + " | targetTokens=" + sc.targetTokens + " | outputTokens=" + sc.output.tokens + " | verified=" + sc.verifiedTokens + " | ratio=" + sc.ratio.toFixed(2) + ":1 | kept=" + sc.output.keptFragments + " | pointers=" + sc.output.pointerLines + " | deterministic=" + sc.byteIdentical);
+  outLines.push("range: m" + sc.rangeStartSeq + "–m" + sc.rangeEndSeq + " | messages=" + sc.messageCount + " | inputTokens=" + sc.originalTokens + " | targetTokens=" + sc.targetTokens + " | outputTokens=" + sc.output.tokens + " | verified=" + sc.verifiedTokens + " | ratio=" + sc.ratio.toFixed(2) + ":1 | kept=" + sc.output.keptFragments + " | pointers=" + sc.output.pointerLines + " | deterministic=" + sc.byteIdentical + " | profile=" + sc.output.qualityProfile);
   outLines.push("", "--- 压缩输出（原样）---", "", sc.output.text, "", "--- 输出元数据 JSON ---");
-  outLines.push(JSON.stringify({ kind: sc.kind, ref: sc.ref, tokens: sc.output.tokens, verifiedTokens: sc.verifiedTokens, keptFragments: sc.output.keptFragments, pointerLines: sc.output.pointerLines, generatorVersion: sc.output.generatorVersion, originalTokens: sc.originalTokens, targetTokens: sc.targetTokens, byteIdentical: sc.byteIdentical }, null, 2));
+  outLines.push(JSON.stringify({ kind: sc.kind, ref: sc.ref, tokens: sc.output.tokens, verifiedTokens: sc.verifiedTokens, keptFragments: sc.output.keptFragments, pointerLines: sc.output.pointerLines, generatorVersion: sc.output.generatorVersion, originalTokens: sc.originalTokens, targetTokens: sc.targetTokens, byteIdentical: sc.byteIdentical, qualityProfile: sc.output.qualityProfile }, null, 2));
 }
 const targetPath = path.join(root, "target", "clip-quality-sample.txt");
 fs.writeFileSync(targetPath, outLines.join(NL) + NL, "utf8");

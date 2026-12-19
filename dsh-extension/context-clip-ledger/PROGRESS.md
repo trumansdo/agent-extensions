@@ -1223,3 +1223,15 @@ node scripts/build-native.mjs -> clip_ledger.win32-x64-msvc.node (9,530,880 byte
   - clip：1379 -> 224 tokens（target 229，ratio 6.16:1，3 保留片段，1 指针）。
   - rebase：4597 -> 279 tokens（target 287，ratio 16.48:1，2 保留片段，1 指针）。
 - 验证：Rust 49 passed；Vitest 22 files / 107 tests；tsc 0 error；正式 .node 重建为 32,941,056 bytes / SHA-256 99DF25DA4BB14589F2AADEB8B0F3C3A4A234454DB8FD64BDEFB3039938D37735。
+### 19. 代码块级结构保留 + 约束句级去重 + 自适应质量档位（clip-rules-v5-rust，2026-12-19）
+
+- 代码块级结构保留（面向代码修改任务）：tree-sitter 不再逐条抽首行签名，而是按代码块生成结构骨架：
+  - Rust/TS/JS/Python/JSON：保留 import/use、结构体/接口字段、短声明整体、函数签名与容器收尾；超过档位阈值的函数体折叠为 〔省略 N 行〕，其余代码块行尾省略并带档案馆调阅提示；短块整体保留。
+  - diff 块：保留 diff --git / --- / +++ / @@ hunk 头与 +/- 改动行，未变更上下文折叠。
+  - 渲染为 "- mN（代码 · lang[，节选]）：" 后跟原样代码行；旧剪报页再次剪报支持多行代码块头与缩进保留。
+- 约束句级去重：按换行与句末标点切句、繁简/大小写/标点归一；按消息原始顺序记录约束句归属；后续消息若全部约束句重复则标 is_redundant 不占正文预算，部分重复则降权 80%；与路径/版本实体去重并行生效。
+- 自适应质量档位：
+  - 输入可选 quality=compact|balanced|detailed 显式覆盖；缺省自动判断：压缩比 >=8 用 compact，代码密集且压缩比 <=4 用 detailed，否则 balanced。
+  - 档位影响每消息代码块上限(1/2/3)、散文片段上限(2/3/3)、短函数保留阈值(2/4/8 行)、代码骨架最大行数(32/48/72)、指针预留除数(4/5/6)；输出新增 qualityProfile 字段。
+- 丰富样例重新生成（target/clip-quality-sample.txt）：compact 4597->1502 (target1532, ratio3.06, detailed, 17片段,5指针)；clip 1379->226 (target229, ratio6.10, balanced, 3片段,1指针)；rebase 4597->279 (target287, ratio16.48, compact, 2片段,1指针)；均 byteIdentical。
+- 验证：Rust 53 passed（新增代码块结构/长函数省略、diff hunk、约束句去重、自适应档位等测试）；Vitest 22 files / 107 tests；tsc 0 error；正式 .node 为 32,964,096 bytes / SHA-256 4DB0A4B509E057D2A9DFF94BE09CF8FDACF29E62E839DA699D70A02257C2CCFF。

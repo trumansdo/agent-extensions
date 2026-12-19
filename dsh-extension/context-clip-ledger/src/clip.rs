@@ -29,7 +29,7 @@ use txtfp::{Canonicalizer, WordTokenizer};
 
 use crate::tokenizer::Tokenizer;
 
-pub const CLIP_GENERATOR_VERSION: &str = "clip-rules-v4-rust";
+pub const CLIP_GENERATOR_VERSION: &str = "clip-rules-v5-rust";
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -43,6 +43,8 @@ pub struct ClipInput {
     pub original_tokens: u64,
     pub target_tokens: u64,
     pub model_id: String,
+    #[serde(default)]
+    pub quality: Option<String>,
     pub messages: Vec<ClipMessage>,
 }
 
@@ -68,6 +70,7 @@ struct ClipOutput {
     kept_fragments: usize,
     pointer_lines: usize,
     generator_version: &'static str,
+    quality_profile: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,6 +92,62 @@ struct Candidate {
     is_redundant: bool,
 }
 
+#[derive(Clone, Copy, Debug)]
+struct QualityProfile {
+    name: &'static str,
+    max_code_blocks_per_seq: usize,
+    max_prose_per_seq: usize,
+    short_function_lines: usize,
+    short_function_chars: usize,
+    max_code_lines: usize,
+    pointer_reserve_divisor: usize,
+}
+
+impl QualityProfile {
+    fn compact() -> Self {
+        Self {
+            name: "compact",
+            max_code_blocks_per_seq: 1,
+            max_prose_per_seq: 2,
+            short_function_lines: 2,
+            short_function_chars: 160,
+            max_code_lines: 32,
+            pointer_reserve_divisor: 4,
+        }
+    }
+
+    fn balanced() -> Self {
+        Self {
+            name: "balanced",
+            max_code_blocks_per_seq: 2,
+            max_prose_per_seq: 3,
+            short_function_lines: 4,
+            short_function_chars: 280,
+            max_code_lines: 48,
+            pointer_reserve_divisor: 5,
+        }
+    }
+
+    fn detailed() -> Self {
+        Self {
+            name: "detailed",
+            max_code_blocks_per_seq: 3,
+            max_prose_per_seq: 3,
+            short_function_lines: 8,
+            short_function_chars: 520,
+            max_code_lines: 72,
+            pointer_reserve_divisor: 6,
+        }
+    }
+
+    fn for_name(name: &str) -> Self {
+        match name {
+            "compact" => Self::compact(),
+            "detailed" => Self::detailed(),
+            _ => Self::balanced(),
+        }
+    }
+}
 static JIEBA: OnceLock<Jieba> = OnceLock::new();
 static TFIDF: OnceLock<TfIdf> = OnceLock::new();
 static OPENCC: OnceLock<OpenCC> = OnceLock::new();
@@ -436,71 +495,246 @@ fn detect_code_language(content: &str) -> Option<&'static str> {
     None
 }
 
-fn symbol_kinds(lang: &str) -> &'static [&'static str] {
-    match lang {
-        "rust" | "rs" => &[
-            "function_item",
-            "struct_item",
-            "enum_item",
-            "trait_item",
-            "impl_item",
-            "mod_item",
-            "const_item",
-            "static_item",
-            "type_item",
-            "macro_definition",
-            "use_declaration",
-        ],
-        "ts" | "typescript" | "tsx" => &[
-            "function_declaration",
-            "class_declaration",
-            "interface_declaration",
-            "type_alias_declaration",
-            "enum_declaration",
-            "import_statement",
-            "method_definition",
-            "abstract_class_declaration",
-        ],
-        "js" | "javascript" | "jsx" => &[
-            "function_declaration",
-            "class_declaration",
-            "import_statement",
-            "method_definition",
-        ],
-        "python" | "py" => &[
-            "function_definition",
-            "class_definition",
-            "import_statement",
-            "import_from_statement",
-        ],
-        "json" => &["pair"],
-        _ => &[],
+#[derive(Clone, Debug)]
+struct CodeBlock {
+    lang: String,
+    text: String,
+    truncated: bool,
+}
+
+fn normalize_lang(lang: &str) -> String {
+    match lang.trim().to_ascii_lowercase().as_str() {
+        "" => "text".to_string(),
+        "rs" => "rust".to_string(),
+        "ts" => "typescript".to_string(),
+        "js" | "jsx" => "javascript".to_string(),
+        "py" => "python".to_string(),
+        "sh" | "bash" => "shell".to_string(),
+        "yml" => "yaml".to_string(),
+        "patch" => "diff".to_string(),
+        other => other.to_string(),
     }
 }
 
-fn walk_code_symbols(
+fn looks_like_diff(code: &str) -> bool {
+    let mut saw_hunk = false;
+    let mut saw_file = false;
+    for line in code.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("diff --git ") {
+            return true;
+        }
+        if trimmed.starts_with("@@ ") {
+            saw_hunk = true;
+        }
+        if trimmed.starts_with("--- ") || trimmed.starts_with("+++ ") {
+            saw_file = true;
+        }
+    }
+    saw_hunk && saw_file
+}
+fn diff_skeleton(code: &str) -> String {
+    let mut out = Vec::new();
+    let mut changed = 0usize;
+    let mut skipped = 0usize;
+    let mut hunks = 0usize;
+    for line in code.lines() {
+        let trimmed = line.trim_start();
+        let keep_header = trimmed.starts_with("diff --git ")
+            || trimmed.starts_with("index ")
+            || trimmed.starts_with("new file mode ")
+            || trimmed.starts_with("deleted file mode ")
+            || trimmed.starts_with("--- ")
+            || trimmed.starts_with("+++ ");
+        let is_hunk = trimmed.starts_with("@@");
+        let is_change = (trimmed.starts_with('+') || trimmed.starts_with('-'))
+            && !trimmed.starts_with("+++")
+            && !trimmed.starts_with("---");
+        if keep_header {
+            out.push(line.trim_end().to_string());
+        } else if is_hunk {
+            if hunks < 16 {
+                out.push(line.trim_end().to_string());
+                hunks += 1;
+            } else {
+                skipped += 1;
+            }
+        } else if is_change {
+            if changed < 60 {
+                out.push(line.trim_end().to_string());
+                changed += 1;
+            } else {
+                skipped += 1;
+            }
+        } else if !trimmed.is_empty() {
+            skipped += 1;
+        }
+    }
+    if skipped > 0 {
+        out.push(format!("〔省略 {} 行未变更上下文〕", skipped));
+    }
+    out.join("\n")
+}
+fn parser_language(lang: &str) -> Option<tree_sitter::Language> {
+    match lang {
+        "rust" => Some(tree_sitter_rust::LANGUAGE.into()),
+        "typescript" => Some(tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into()),
+        "tsx" => Some(tree_sitter_typescript::LANGUAGE_TSX.into()),
+        "javascript" => Some(tree_sitter_javascript::LANGUAGE.into()),
+        "python" => Some(tree_sitter_python::LANGUAGE.into()),
+        "json" => Some(tree_sitter_json::LANGUAGE.into()),
+        _ => None,
+    }
+}
+
+fn is_import_kind(kind: &str) -> bool {
+    matches!(
+        kind,
+        "use_declaration"
+            | "extern_crate_declaration"
+            | "import_statement"
+            | "import_from_statement"
+            | "include_directive"
+    )
+}
+
+fn is_container_kind(kind: &str) -> bool {
+    matches!(
+        kind,
+        "struct_item"
+            | "enum_item"
+            | "union_item"
+            | "trait_item"
+            | "impl_item"
+            | "interface_declaration"
+            | "class_declaration"
+            | "abstract_class_declaration"
+            | "enum_declaration"
+            | "object"
+            | "array"
+    )
+}
+
+fn is_function_kind(kind: &str) -> bool {
+    matches!(
+        kind,
+        "function_item"
+            | "function_declaration"
+            | "method_definition"
+            | "function_definition"
+            | "generator_function_declaration"
+            | "generator_function"
+    )
+}
+
+fn is_leaf_declaration_kind(kind: &str) -> bool {
+    matches!(
+        kind,
+        "const_item"
+            | "static_item"
+            | "type_item"
+            | "macro_definition"
+            | "type_alias_declaration"
+            | "lexical_declaration"
+            | "variable_declaration"
+            | "pair"
+            | "property_signature"
+            | "public_field_definition"
+            | "field_declaration"
+            | "enum_variant"
+            | "decorator"
+            | "expression_statement"
+            | "assignment"
+    )
+}
+fn select_lines(selected: &mut std::collections::BTreeSet<usize>, start: usize, end: usize) {
+    for row in start..=end {
+        selected.insert(row);
+    }
+}
+
+fn select_header_lines(
     node: tree_sitter::Node,
-    code: &str,
-    kinds: &[&str],
-    depth: usize,
-    out: &mut Vec<String>,
-    seen: &mut HashSet<String>,
+    lines: &[&str],
+    lang: &str,
+    selected: &mut std::collections::BTreeSet<usize>,
 ) {
-    if depth > 3 || out.len() >= 12 {
+    if lines.is_empty() {
         return;
     }
-    if kinds.contains(&node.kind()) {
-        if let Ok(text) = node.utf8_text(code.as_bytes()) {
-            if let Some(line) = text.lines().next() {
-                let trimmed = line.trim();
-                if !trimmed.is_empty() && trimmed.chars().count() <= 220 {
-                    let value = trimmed.to_string();
-                    if seen.insert(value.clone()) {
-                        out.push(value);
-                    }
-                }
-            }
+    let start = node.start_position().row.min(lines.len() - 1);
+    let end = node.end_position().row.min(lines.len() - 1);
+    selected.insert(start);
+    let max_row = (start + 3).min(end);
+    for row in start..=max_row {
+        let trimmed = lines[row].trim();
+        selected.insert(row);
+        if trimmed.contains('{') || (lang == "python" && trimmed.ends_with(':')) {
+            break;
         }
+    }
+}
+fn walk_code_structure(
+    node: tree_sitter::Node,
+    lines: &[&str],
+    lang: &str,
+    profile: &QualityProfile,
+    selected: &mut std::collections::BTreeSet<usize>,
+    depth: usize,
+) {
+    if depth > 6 || lines.is_empty() || selected.len() > profile.max_code_lines * 2 {
+        return;
+    }
+    let start = node.start_position().row.min(lines.len() - 1);
+    let end = node.end_position().row.min(lines.len() - 1);
+    if end < start {
+        return;
+    }
+    let span_lines = end - start + 1;
+    let span_chars: usize = lines[start..=end]
+        .iter()
+        .map(|line| line.chars().count() + 1)
+        .sum();
+    let kind = node.kind();
+    if is_import_kind(kind) || is_leaf_declaration_kind(kind) {
+        if span_lines <= 8 {
+            select_lines(selected, start, end);
+        } else {
+            selected.insert(start);
+        }
+        return;
+    }
+    let brace_lang = matches!(lang, "rust" | "typescript" | "tsx" | "javascript" | "json");
+    if is_container_kind(kind) {
+        if span_lines <= 14 && span_chars <= 700 {
+            select_lines(selected, start, end);
+            return;
+        }
+        select_header_lines(node, lines, lang, selected);
+        if brace_lang && end > start && lines[end].trim().starts_with('}') {
+            selected.insert(end);
+        }
+        let mut cursor = node.walk();
+        let children: Vec<_> = node
+            .children(&mut cursor)
+            .filter(|child| child.is_named())
+            .collect();
+        for child in children {
+            walk_code_structure(child, lines, lang, profile, selected, depth + 1);
+        }
+        return;
+    }
+    if is_function_kind(kind) {
+        if span_lines <= profile.short_function_lines && span_chars <= profile.short_function_chars
+        {
+            select_lines(selected, start, end);
+            return;
+        }
+        select_header_lines(node, lines, lang, selected);
+        if brace_lang && end > start && lines[end].trim().starts_with('}') {
+            selected.insert(end);
+        }
+        return;
     }
     let mut cursor = node.walk();
     let children: Vec<_> = node
@@ -508,68 +742,125 @@ fn walk_code_symbols(
         .filter(|child| child.is_named())
         .collect();
     for child in children {
-        walk_code_symbols(child, code, kinds, depth + 1, out, seen);
+        walk_code_structure(child, lines, lang, profile, selected, depth + 1);
     }
 }
-
-fn parse_code_signatures(lang: &str, code: &str) -> Vec<String> {
-    let language: tree_sitter::Language = match lang {
-        "rust" | "rs" => tree_sitter_rust::LANGUAGE.into(),
-        "ts" | "typescript" => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
-        "tsx" => tree_sitter_typescript::LANGUAGE_TSX.into(),
-        "js" | "javascript" | "jsx" => tree_sitter_javascript::LANGUAGE.into(),
-        "python" | "py" => tree_sitter_python::LANGUAGE.into(),
-        "json" => tree_sitter_json::LANGUAGE.into(),
-        _ => return Vec::new(),
+fn parse_code_skeleton(lang: &str, code: &str, profile: &QualityProfile) -> (String, bool) {
+    let Some(language) = parser_language(lang) else {
+        return (String::new(), false);
     };
     let mut parser = TsParser::new();
     if parser.set_language(&language).is_err() {
-        return Vec::new();
+        return (String::new(), false);
     }
     let Some(tree) = parser.parse(code, None) else {
-        return Vec::new();
+        return (String::new(), false);
     };
-    let kinds = symbol_kinds(lang);
-    if kinds.is_empty() {
-        return Vec::new();
+    let lines: Vec<&str> = code.lines().collect();
+    if lines.is_empty() {
+        return (String::new(), false);
     }
-    let mut out = Vec::new();
-    let mut seen = HashSet::new();
-    walk_code_symbols(tree.root_node(), code, kinds, 0, &mut out, &mut seen);
-    out
-}
-
-fn code_signatures(content: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut seen = HashSet::new();
-    let blocks = extract_fenced_blocks(content);
-    if !blocks.is_empty() {
-        for (lang, code) in blocks {
-            let lang = match lang.as_str() {
-                "rust" | "rs" => "rust",
-                "ts" | "typescript" => "typescript",
-                "tsx" => "tsx",
-                "js" | "javascript" | "jsx" => "javascript",
-                "python" | "py" => "python",
-                "json" => "json",
-                _ => continue,
-            };
-            for sig in parse_code_signatures(lang, &code) {
-                if seen.insert(sig.clone()) {
-                    out.push(sig);
-                }
+    let mut selected = std::collections::BTreeSet::new();
+    walk_code_structure(tree.root_node(), &lines, lang, profile, &mut selected, 0);
+    if selected.is_empty() {
+        return (String::new(), false);
+    }
+    let mut out: Vec<String> = Vec::new();
+    let mut last: Option<usize> = None;
+    let mut omitted = false;
+    for &row in &selected {
+        if let Some(previous) = last {
+            if row > previous + 1 {
+                out.push(format!("〔省略 {} 行〕", row - previous - 1));
+                omitted = true;
             }
         }
-        if !out.is_empty() {
-            return out;
+        out.push(lines[row].trim_end().to_string());
+        last = Some(row);
+    }
+    if let Some(previous) = last {
+        let trailing = lines.len().saturating_sub(previous + 1);
+        if trailing > 0 {
+            out.push(format!("〔其后省略 {} 行〕", trailing));
+            omitted = true;
         }
+    }
+    if out.len() > profile.max_code_lines {
+        out.truncate(profile.max_code_lines);
+        out.push("〔其余代码行省略；完整原文见档案馆调阅〕".to_string());
+        omitted = true;
+    }
+    (out.join("\n"), omitted)
+}
+fn build_code_block(raw_lang: &str, code: &str, profile: &QualityProfile) -> Option<CodeBlock> {
+    let code = code.trim_matches('\n');
+    if code.trim().is_empty() {
+        return None;
+    }
+    if looks_like_diff(code) {
+        let text = diff_skeleton(code);
+        if text.trim().is_empty() {
+            return None;
+        }
+        return Some(CodeBlock {
+            lang: "diff".to_string(),
+            truncated: true,
+            text,
+        });
+    }
+    let lang = normalize_lang(raw_lang);
+    if parser_language(&lang).is_some() {
+        let (skeleton, truncated) = parse_code_skeleton(&lang, code, profile);
+        if !skeleton.trim().is_empty() {
+            return Some(CodeBlock {
+                lang,
+                text: skeleton,
+                truncated,
+            });
+        }
+    }
+    let all_lines: Vec<&str> = code
+        .lines()
+        .map(|line| line.trim_end())
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    if all_lines.is_empty() {
+        return None;
+    }
+    let limit = profile.max_code_lines.min(24);
+    let mut chosen: Vec<String> = all_lines
+        .iter()
+        .take(limit)
+        .map(|line| line.to_string())
+        .collect();
+    let truncated = all_lines.len() > limit;
+    if truncated {
+        chosen.push(format!("〔其余 {} 行省略〕", all_lines.len() - limit));
+    }
+    Some(CodeBlock {
+        lang,
+        text: chosen.join("\n"),
+        truncated,
+    })
+}
+
+fn code_blocks(content: &str, profile: &QualityProfile) -> Vec<CodeBlock> {
+    let mut out = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for (raw_lang, code) in extract_fenced_blocks(content) {
+        if let Some(block) = build_code_block(&raw_lang, &code, profile) {
+            if seen.insert(block.text.clone()) {
+                out.push(block);
+            }
+        }
+    }
+    if !out.is_empty() {
+        return out;
     }
     if content.chars().count() <= 60_000 {
         if let Some(lang) = detect_code_language(content) {
-            for sig in parse_code_signatures(lang, content) {
-                if seen.insert(sig.clone()) {
-                    out.push(sig);
-                }
+            if let Some(block) = build_code_block(lang, content, profile) {
+                out.push(block);
             }
         }
     }
@@ -629,7 +920,11 @@ fn tool_error_lines(content: &str) -> Vec<String> {
     out
 }
 
-fn extract_candidates(input: &ClipInput, messages: &[ClipMessage]) -> Vec<Candidate> {
+fn extract_candidates(
+    input: &ClipInput,
+    messages: &[ClipMessage],
+    profile: &QualityProfile,
+) -> Vec<Candidate> {
     let mut raw = Vec::new();
     let mut order = 0usize;
 
@@ -723,21 +1018,23 @@ fn extract_candidates(input: &ClipInput, messages: &[ClipMessage]) -> Vec<Candid
                         .replace(&trimmed, "")
                         .trim()
                         .to_string();
-                    if cleaned.is_empty() {
-                        continue;
-                    }
                     pending_render = Some(trimmed);
                     pending_text = cleaned;
                     continue;
                 }
                 if let Some(rendered) = pending_render.as_mut() {
                     // 旧剪报页的多行片段：续行接回同一块，避免再次剪报时丢失换行与正文。
-                    if !pending_text.is_empty() {
-                        pending_text.push('\n');
+                    let continuation = raw_line.trim_end();
+                    if pending_text.is_empty() {
                         rendered.push('\n');
+                        rendered.push_str(continuation);
+                        pending_text.push_str(&trimmed);
+                    } else {
+                        pending_text.push('\n');
+                        pending_text.push_str(&trimmed);
+                        rendered.push('\n');
+                        rendered.push_str(continuation);
                     }
-                    pending_text.push_str(&trimmed);
-                    rendered.push_str(&trimmed);
                 } else if (constraint_re().is_match(&trimmed)
                     || path_re().is_match(&trimmed)
                     || number_re().is_match(&trimmed))
@@ -755,10 +1052,15 @@ fn extract_candidates(input: &ClipInput, messages: &[ClipMessage]) -> Vec<Candid
         }
 
         let keywords = top_keywords(&message.content);
-        let signatures = code_signatures(&message.content);
-        for signature in &signatures {
-            let rendered = format!("- m{}（代码）：{}", seq, signature);
-            let score = score_fragment(signature, role, index, true, &keywords);
+        let blocks = code_blocks(&message.content, profile);
+        for block in &blocks {
+            let title = if block.truncated {
+                format!("- m{}（代码 · {}，节选）：", seq, block.lang)
+            } else {
+                format!("- m{}（代码 · {}）：", seq, block.lang)
+            };
+            let rendered = format!("{}\n{}", title, block.text);
+            let score = score_fragment(&block.text, role, index, true, &keywords);
             push_candidate(
                 &mut raw,
                 &mut order,
@@ -766,11 +1068,10 @@ fn extract_candidates(input: &ClipInput, messages: &[ClipMessage]) -> Vec<Candid
                 seq,
                 score,
                 rendered,
-                signature.clone(),
+                block.text.clone(),
                 true,
             );
         }
-
         let prose = prose_without_code_fences(&message.content);
         let fragments = split_fragments(&prose, 280);
         for fragment in &fragments {
@@ -788,7 +1089,7 @@ fn extract_candidates(input: &ClipInput, messages: &[ClipMessage]) -> Vec<Candid
             );
         }
 
-        if fragments.is_empty() && signatures.is_empty() && !message.content.trim().is_empty() {
+        if fragments.is_empty() && blocks.is_empty() && !message.content.trim().is_empty() {
             let pointer_line = format!(
                 "- m{}（{}）：原文收进档案馆，需要时调阅。",
                 seq,
@@ -970,6 +1271,40 @@ fn strong_entities(text: &str) -> HashSet<String> {
     }
     out
 }
+fn normalize_sentence_key(sentence: &str) -> String {
+    normalize_cjk(sentence)
+        .to_lowercase()
+        .chars()
+        .filter(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | '/'))
+        .collect()
+}
+
+fn push_constraint_sentence(current: &mut String, out: &mut Vec<String>) {
+    let trimmed = current.trim();
+    if !trimmed.is_empty() && constraint_re().is_match(trimmed) {
+        let key = normalize_sentence_key(trimmed);
+        if key.chars().count() >= 8 {
+            out.push(key);
+        }
+    }
+    current.clear();
+}
+
+fn constraint_sentence_keys(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut current = String::new();
+    for ch in text.chars() {
+        if matches!(ch, '\n' | '。' | '；' | ';' | '！' | '!' | '？' | '?') {
+            push_constraint_sentence(&mut current, &mut out);
+        } else {
+            current.push(ch);
+        }
+    }
+    push_constraint_sentence(&mut current, &mut out);
+    out.sort();
+    out.dedup();
+    out
+}
 fn apply_cross_message_redundancy_penalty(candidates: &mut [Candidate]) {
     let mut order: Vec<usize> = candidates
         .iter()
@@ -980,23 +1315,43 @@ fn apply_cross_message_redundancy_penalty(candidates: &mut [Candidate]) {
     // 按消息原始顺序判定首次出现：先出现的约束才是权威，后面的重复确认降权/折叠。
     order.sort_by_key(|&index| candidates[index].order);
     let mut entity_owner: HashMap<String, u64> = HashMap::new();
+    let mut constraint_owner: HashMap<String, u64> = HashMap::new();
     for index in order {
         let entities = strong_entities(&candidates[index].text);
-        if !candidates[index].is_code
-            && candidates[index].line.contains("（用户）")
-            && candidates[index].text.chars().count() < 400
-            && !entities.is_empty()
+        let constraints = constraint_sentence_keys(&candidates[index].text);
+        let is_user = candidates[index].line.contains("（用户）");
+        let char_len = candidates[index].text.chars().count();
+        let entities_repeated = !entities.is_empty()
             && entities.iter().all(|entity| {
                 entity_owner
                     .get(entity)
                     .is_some_and(|owner| *owner != candidates[index].seq)
-            })
-        {
-            candidates[index].is_redundant = true;
-            candidates[index].score /= 3;
+            });
+        let constraints_repeated = !constraints.is_empty()
+            && constraints.iter().all(|key| {
+                constraint_owner
+                    .get(key)
+                    .is_some_and(|owner| *owner != candidates[index].seq)
+            });
+        let constraints_partial = !constraints.is_empty()
+            && constraints.iter().any(|key| {
+                constraint_owner
+                    .get(key)
+                    .is_some_and(|owner| *owner != candidates[index].seq)
+            });
+        if !candidates[index].is_code && char_len < 400 {
+            if (is_user && entities_repeated) || constraints_repeated {
+                candidates[index].is_redundant = true;
+                candidates[index].score /= 3;
+            } else if constraints_partial {
+                candidates[index].score = candidates[index].score * 80 / 100;
+            }
         }
         for entity in entities {
             entity_owner.entry(entity).or_insert(candidates[index].seq);
+        }
+        for key in constraints {
+            constraint_owner.entry(key).or_insert(candidates[index].seq);
         }
     }
 }
@@ -1104,20 +1459,18 @@ fn count_tokens(tokenizer: &Tokenizer, model_id: &str, text: &str) -> Result<u32
     tokenizer.count_tokens(model_id, text)
 }
 
-const MAX_CODE_PER_SEQ: usize = 4;
-const MAX_PROSE_PER_SEQ: usize = 3;
-
 fn fits_type_cap(
     candidate: &Candidate,
     code_per_seq: &HashMap<u64, usize>,
     prose_per_seq: &HashMap<u64, usize>,
+    profile: &QualityProfile,
 ) -> bool {
     match candidate.section {
         Section::Keep if candidate.is_code => {
-            code_per_seq.get(&candidate.seq).copied().unwrap_or(0) < MAX_CODE_PER_SEQ
+            code_per_seq.get(&candidate.seq).copied().unwrap_or(0) < profile.max_code_blocks_per_seq
         }
         Section::Keep => {
-            prose_per_seq.get(&candidate.seq).copied().unwrap_or(0) < MAX_PROSE_PER_SEQ
+            prose_per_seq.get(&candidate.seq).copied().unwrap_or(0) < profile.max_prose_per_seq
         }
         Section::Pointer => true,
     }
@@ -1127,6 +1480,7 @@ fn add_type_count(
     candidate: &Candidate,
     code_per_seq: &mut HashMap<u64, usize>,
     prose_per_seq: &mut HashMap<u64, usize>,
+    _profile: &QualityProfile,
 ) {
     if candidate.section != Section::Keep {
         return;
@@ -1135,6 +1489,36 @@ fn add_type_count(
         *code_per_seq.entry(candidate.seq).or_insert(0) += 1;
     } else {
         *prose_per_seq.entry(candidate.seq).or_insert(0) += 1;
+    }
+}
+fn detect_code_heavy(messages: &[ClipMessage]) -> bool {
+    let fence: String = std::iter::repeat(char::from(96)).take(3).collect();
+    messages.iter().any(|message| {
+        let content = &message.content;
+        content.contains(&fence)
+            || content.contains("diff --git ")
+            || detect_code_language(content).is_some()
+    })
+}
+
+fn resolve_quality_profile(input: &ClipInput, messages: &[ClipMessage]) -> QualityProfile {
+    if let Some(explicit) = input.quality.as_deref() {
+        let normalized = explicit.trim().to_ascii_lowercase();
+        if matches!(normalized.as_str(), "compact" | "balanced" | "detailed") {
+            return QualityProfile::for_name(&normalized);
+        }
+    }
+    let ratio = if input.target_tokens > 0 {
+        input.original_tokens as f64 / input.target_tokens as f64
+    } else {
+        3.0
+    };
+    if ratio >= 8.0 {
+        QualityProfile::compact()
+    } else if detect_code_heavy(messages) && ratio <= 4.0 {
+        QualityProfile::detailed()
+    } else {
+        QualityProfile::balanced()
     }
 }
 pub fn generate_clip(tokenizer: &Tokenizer, input_json: &str) -> Result<String, String> {
@@ -1152,7 +1536,8 @@ pub fn generate_clip(tokenizer: &Tokenizer, input_json: &str) -> Result<String, 
         return Ok("null".to_string());
     }
 
-    let raw = extract_candidates(&input, &messages);
+    let profile = resolve_quality_profile(&input, &messages);
+    let raw = extract_candidates(&input, &messages, &profile);
     let mut candidates = dedup_candidates(raw);
     apply_textrank(&mut candidates);
     apply_cross_message_redundancy_penalty(&mut candidates);
@@ -1190,7 +1575,9 @@ pub fn generate_clip(tokenizer: &Tokenizer, input_json: &str) -> Result<String, 
     let total_budget = target.saturating_sub(base_cost);
 
     // 1) 预留指针预算：先保证页面级调阅指针，再在额度内保留工具/旧页指针。
-    let pointer_reserve = (total_budget / 5).clamp(24, 160).min(total_budget);
+    let pointer_reserve = (total_budget / profile.pointer_reserve_divisor)
+        .clamp(24, 160)
+        .min(total_budget);
     let mut pointer_spent = 0usize;
     if let Some(page) = candidates
         .iter()
@@ -1245,13 +1632,13 @@ pub fn generate_clip(tokenizer: &Tokenizer, input_json: &str) -> Result<String, 
 
     for candidate in &all_keeps {
         let cost = count_tokens(tokenizer, &input.model_id, &candidate.line)? as usize + 1;
-        if !fits_type_cap(candidate, &code_per_seq, &prose_per_seq) {
+        if !fits_type_cap(candidate, &code_per_seq, &prose_per_seq, &profile) {
             unselected.push(candidate.clone());
             continue;
         }
         if keep_spent + cost <= keeps_budget {
             keep_spent += cost;
-            add_type_count(candidate, &mut code_per_seq, &mut prose_per_seq);
+            add_type_count(candidate, &mut code_per_seq, &mut prose_per_seq, &profile);
             selected_keeps.push(candidate.clone());
         } else {
             unselected.push(candidate.clone());
@@ -1259,7 +1646,9 @@ pub fn generate_clip(tokenizer: &Tokenizer, input_json: &str) -> Result<String, 
     }
     for candidate in unselected {
         let cost = count_tokens(tokenizer, &input.model_id, &candidate.line)? as usize + 1;
-        if cost > keeps_budget || !fits_type_cap(&candidate, &code_per_seq, &prose_per_seq) {
+        if cost > keeps_budget
+            || !fits_type_cap(&candidate, &code_per_seq, &prose_per_seq, &profile)
+        {
             continue;
         }
         let mut evicted_indices: Vec<usize> = Vec::new();
@@ -1302,7 +1691,7 @@ pub fn generate_clip(tokenizer: &Tokenizer, input_json: &str) -> Result<String, 
         code_per_seq.clear();
         prose_per_seq.clear();
         for item in &selected_keeps {
-            add_type_count(item, &mut code_per_seq, &mut prose_per_seq);
+            add_type_count(item, &mut code_per_seq, &mut prose_per_seq, &profile);
         }
     }
 
@@ -1347,6 +1736,7 @@ pub fn generate_clip(tokenizer: &Tokenizer, input_json: &str) -> Result<String, 
         kept_fragments,
         pointer_lines,
         generator_version: CLIP_GENERATOR_VERSION,
+        quality_profile: profile.name.to_string(),
     };
     serde_json::to_string(&output).map_err(|error| format!("clip_output_invalid: {}", error))
 }
@@ -1714,6 +2104,162 @@ mod tests {
             "duplicate function signature: {}",
             text
         );
+    }
+    #[test]
+    fn code_blocks_preserve_structure_and_elide_long_bodies() {
+        let tokenizer = Tokenizer::new(&EngineConfig::default());
+        let fence = std::iter::repeat(char::from(96))
+            .take(3)
+            .collect::<String>();
+        let mut lines = vec![
+            "说明。".to_string(),
+            format!("{}rust", fence),
+            "pub struct ClipCandidate {".to_string(),
+            "    pub seq: u64,".to_string(),
+            "    pub score: i32,".to_string(),
+            "}".to_string(),
+            "pub fn long_body(input: &str) -> usize {".to_string(),
+        ];
+        for i in 0..12 {
+            lines.push(format!("    let value_{} = {};", i, i));
+        }
+        lines.push("    input.len()".to_string());
+        lines.push("}".to_string());
+        lines.push(fence);
+        let content = lines.join("\n");
+        let payload = serde_json::json!({
+            "kind": "compact", "ref": "seg4", "rangeStartSeq": 4, "rangeEndSeq": 4,
+            "originalTokens": 2000, "targetTokens": 700, "modelId": "deepseek-chat",
+            "messages": [{ "seq": 4, "role": "assistant", "content": content, "tokens": 300 }]
+        });
+        let parsed: Value =
+            serde_json::from_str(&generate_clip(&tokenizer, &payload.to_string()).expect("clip"))
+                .expect("json");
+        let text = parsed["text"].as_str().expect("text");
+        assert!(text.contains("pub struct ClipCandidate {"), "{}", text);
+        assert!(
+            text.contains("pub seq: u64"),
+            "struct fields should be kept: {}",
+            text
+        );
+        assert!(
+            text.contains("pub fn long_body(input: &str) -> usize {"),
+            "{}",
+            text
+        );
+        assert!(
+            text.contains("〔省略"),
+            "long body should carry elision marker: {}",
+            text
+        );
+        assert!(
+            !text.contains("let value_0"),
+            "long body should be elided: {}",
+            text
+        );
+        assert_eq!(
+            parsed["qualityProfile"].as_str(),
+            Some("detailed"),
+            "{}",
+            text
+        );
+    }
+    #[test]
+    fn diff_blocks_keep_hunks_and_changed_lines() {
+        let tokenizer = Tokenizer::new(&EngineConfig::default());
+        let fence = std::iter::repeat(char::from(96))
+            .take(3)
+            .collect::<String>();
+        let content = [
+            "补丁说明。".to_string(),
+            format!("{}diff", fence),
+            "diff --git a/src/core.ts b/src/core.ts".to_string(),
+            "--- a/src/core.ts".to_string(),
+            "+++ b/src/core.ts".to_string(),
+            "@@ -1,5 +1,5 @@".to_string(),
+            " context line one".to_string(),
+            " context line two".to_string(),
+            "-const oldValue = 1;".to_string(),
+            "+const newValue = 2;".to_string(),
+            " context line three".to_string(),
+            fence,
+        ]
+        .join("\n");
+        let payload = serde_json::json!({
+            "kind": "clip", "ref": "c4", "rangeStartSeq": 4, "rangeEndSeq": 4,
+            "originalTokens": 500, "targetTokens": 400, "modelId": "deepseek-chat",
+            "messages": [{ "seq": 4, "role": "assistant", "content": content, "tokens": 150 }]
+        });
+        let parsed: Value =
+            serde_json::from_str(&generate_clip(&tokenizer, &payload.to_string()).expect("clip"))
+                .expect("json");
+        let text = parsed["text"].as_str().expect("text");
+        assert!(text.contains("diff --git a/src/core.ts"), "{}", text);
+        assert!(text.contains("@@ -1,5 +1,5 @@"), "{}", text);
+        assert!(text.contains("-const oldValue = 1;"), "{}", text);
+        assert!(text.contains("+const newValue = 2;"), "{}", text);
+        assert!(
+            text.contains("〔省略"),
+            "unchanged context should be elided: {}",
+            text
+        );
+        assert!(
+            !text.contains("context line one"),
+            "context lines should be elided: {}",
+            text
+        );
+    }
+    #[test]
+    fn constraint_sentence_dedup_without_paths() {
+        let tokenizer = Tokenizer::new(&EngineConfig::default());
+        let payload = serde_json::json!({
+            "kind": "clip", "ref": "c1", "rangeStartSeq": 3, "rangeEndSeq": 7,
+            "originalTokens": 500, "targetTokens": 500, "modelId": "deepseek-chat",
+            "messages": [
+                { "seq": 3, "role": "user", "content": "必须保持零模型，不要删除原始日志。\n实验编号 alpha 123。", "tokens": 80 },
+                { "seq": 7, "role": "user", "content": "顺便确认。\n必须保持零模型，不要删除原始日志。\n今天先到这里。", "tokens": 50 }
+            ]
+        });
+        let parsed: Value =
+            serde_json::from_str(&generate_clip(&tokenizer, &payload.to_string()).expect("clip"))
+                .expect("json");
+        let text = parsed["text"].as_str().expect("text");
+        assert!(text.contains("必须保持零模型"), "{}", text);
+        assert!(
+            !text.contains("今天先到这里"),
+            "later repeated constraint fragment should be folded: {}",
+            text
+        );
+    }
+
+    #[test]
+    fn adaptive_quality_profile_tracks_ratio_and_code_density() {
+        let tokenizer = Tokenizer::new(&EngineConfig::default());
+        let fence = std::iter::repeat(char::from(96))
+            .take(3)
+            .collect::<String>();
+        let content = format!(
+            "说明。\n{}rust\nfn demo(input: &str) -> usize {{ input.len() }}\n{}",
+            fence, fence
+        );
+        let make = |target: u64, quality: Option<&str>| {
+            let mut payload = serde_json::json!({
+                "kind": "compact", "ref": "seg1", "rangeStartSeq": 1, "rangeEndSeq": 1,
+                "originalTokens": 3200, "targetTokens": target, "modelId": "deepseek-chat",
+                "messages": [{ "seq": 1, "role": "assistant", "content": content, "tokens": 300 }]
+            });
+            if let Some(quality) = quality {
+                payload["quality"] = serde_json::Value::String(quality.to_string());
+            }
+            let parsed: Value = serde_json::from_str(
+                &generate_clip(&tokenizer, &payload.to_string()).expect("clip"),
+            )
+            .expect("json");
+            parsed["qualityProfile"].as_str().unwrap_or("").to_string()
+        };
+        assert_eq!(make(1000, None), "detailed");
+        assert_eq!(make(200, None), "compact");
+        assert_eq!(make(1000, Some("balanced")), "balanced");
     }
     #[test]
     fn empty_messages_return_null_json() {
