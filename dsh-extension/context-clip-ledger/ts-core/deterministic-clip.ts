@@ -29,6 +29,9 @@ export interface ClipGeneratorInput {
   readonly originalTokens: number;
   readonly targetTokens: number;
   readonly modelId: string;
+  /** 可选：无索引语义切片工作区根目录；仅本次调用内存读取，不写索引/缓存文件。 */
+  readonly workspaceRoot?: string;
+  readonly changedFiles?: readonly string[];
   readonly messages: readonly ClipSourceMessage[];
   /** 真实分词器计数（由宿主注入 native.countTokens）。 */
   readonly countTokens: (text: string) => number;

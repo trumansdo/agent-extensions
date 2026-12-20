@@ -1258,3 +1258,11 @@ node scripts/build-native.mjs -> clip_ledger.win32-x64-msvc.node (9,530,880 byte
 - 新增 7 类基准 scripts/simulations/clip-quality-benchmark.mjs：Java 8/8、Rust 7/7、Python 9/9、TS+JS 6/6、diff 6/6、tight rebase 4/4、双语去重 4/4，合计关键事实 44/44、噪声泄漏 0、7/7 字节一致。
 - 验证：Rust 57 passed；Vitest 22 files / 107 tests；tsc 0 error；正式 .node 为 33,375,232 bytes / SHA-256 702C55C4181291C013EE268C588A1CCB329DFE475E6C6276FB5C7A7A46A1CF8D。
 - 交付报告：CLIP_QUALITY_REPORT.md（副本 target/clip-quality-report.md）；输入输出文本 target/clip-quality-sample.txt 与 target/clip-quality-cases.txt。
+
+### 23. 无索引文件的轻量语义切片（clip-rules-v10-rust，2026-12-20）
+
+- ClipInput 新增可选 workspaceRoot/changedFiles（TS 类型同步透传）；不提供时行为与 v9 完全一致。
+- 启用时仅在本次 generateClip 调用内按需只读扫描：变更文件 + 同目录 + 测试文件 + 有界仓库源文件（最多 240 个、单文件 200KB、总量 4MB），用 tree-sitter 提取变更上下文符号（class/interface/struct/field/function/method/constructor），并按标识符+AST 收集相关引用与测试；全部结构只在内存中，无 SQLite/Tantivy/缓存/任何索引文件写入，生成器不调用模型。
+- 输出结构化线索：变更上下文 + 相关引用/相关测试（如 src/controller.ts、tests/core.test.ts、Java/Python 引用），不生成自然语言摘要、不展开函数体。
+- 演示脚本 scripts/simulations/clip-quality-semantic-sample.mjs（fixtures/semantic-workspace 静态源文件作为输入，输出 target/clip-quality-semantic.txt）：变更 TS/Java/Python 三个文件时输出 338 token，byteIdentical=true，fixture addedFiles=[]（前后文件列表一致，零索引文件）。
+- 验证：Rust 58 passed（新增 workspace_semantic_slice_is_in_memory_and_writes_no_index，校验确定性与目录前后不变）；Vitest 22 files/107 tests；tsc 0 error；正式 .node 为 33,462,272 bytes / SHA-256 60F7195344B7B73BF5A4EB9F36438E32364460C48C86AF13E7587F9AB506FEC5。

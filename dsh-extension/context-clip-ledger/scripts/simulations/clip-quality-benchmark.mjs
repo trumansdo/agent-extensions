@@ -197,7 +197,7 @@ addCase(
 );
 const bar = "=".repeat(80);
 const lines = [];
-lines.push(bar, "ContextClipLedger · 零模型 Rust 确定性剪报基准（v9）", bar);
+lines.push(bar, "ContextClipLedger · 零模型 Rust 确定性剪报基准（v10）", bar);
 lines.push("生成方式：直接调用正式 clip_ledger.win32-x64-msvc.node 的 native generateClip；未启动 DSH、未调用模型。");
 lines.push("评分口径：budgetUse=实际输出 tokens / targetTokens；keyRecall=预期关键事实命中数 / 总数；noiseLeak=预期噪声仍出现在正文的条数；deterministic=同输入两次字节一致。");
 lines.push("", "汇总：");

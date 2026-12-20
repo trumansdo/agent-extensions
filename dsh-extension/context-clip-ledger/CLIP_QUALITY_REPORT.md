@@ -1,8 +1,8 @@
 # ContextClipLedger 剪报质量评估与交付报告
 
-版本：clip-rules-v9-rust  
+版本：clip-rules-v10-rust  
 日期：2026-12-20  
-结论：在零模型、确定性生成、不得用模型生成摘要调用 DSH 的约束下，v9 是我认为当前合理的压缩比与质量平衡点。对代码修改任务，关键约束、决策、工具错误、五语言（Rust/Java/Python/TS/JS）代码入口与结构优先保留；代码块只留结构骨架，不展开函数/方法体；细节通过剪报指针回查档案馆。
+结论：在零模型、确定性生成、不得用模型生成摘要调用 DSH 的约束下，v10 是我认为当前合理的压缩比与质量平衡点。对代码修改任务，关键约束、决策、工具错误、五语言（Rust/Java/Python/TS/JS）代码入口与结构优先保留；代码块只留结构骨架，不展开函数/方法体；细节通过剪报指针回查档案馆。
 
 ## 0. 交付物与约束遵守
 
@@ -74,10 +74,10 @@
 
 ## 4. 验证
 
-- Rust 单测：57 passed（含五语言入口签名与函数体折叠回归、工具错误优先级、近重复约束句去重、自适应档位等）。
+- Rust 单测：58 passed（含五语言入口签名与函数体折叠回归、工具错误优先级、近重复约束句去重、自适应档位等）。
 - Vitest：22 files / 107 tests passed。
 - TypeScript 类型检查：0 error。
-- 正式原生模块：clip_ledger.win32-x64-msvc.node，33,375,232 bytes，SHA-256 702C55C4181291C013EE268C588A1CCB329DFE475E6C6276FB5C7A7A46A1CF8D。
+- 正式原生模块：clip_ledger.win32-x64-msvc.node，33,462,272 bytes，SHA-256 60F7195344B7B73BF5A4EB9F36438E32364460C48C86AF13E7587F9AB506FEC5。
 
 ## 5. 诚实边界
 
@@ -96,3 +96,10 @@
 - node scripts/simulations/clip-quality-benchmark.mjs
 
 重新生成后，输入输出文本位于 target/clip-quality-sample.txt 与 target/clip-quality-cases.txt。
+
+## 7. v10 补充：无索引文件的轻量语义切片
+
+- 可选输入 workspaceRoot/changedFiles；不提供时不改变原有行为。
+- 纯内存按需只读扫描，不写 SQLite/Tantivy/缓存/索引文件；有界读取（240 文件/200KB/4MB）。
+- 提取变更上下文符号与相关引用/测试，输出结构化行而非模型摘要；演示见 target/clip-quality-semantic.txt，fixture addedFiles=[]。
+- 验证更新：Rust 58 passed；Vitest 107；tsc 0；.node SHA-256 60F7195344B7B73BF5A4EB9F36438E32364460C48C86AF13E7587F9AB506FEC5。

@@ -68,7 +68,7 @@ const tool1 = toolLog1.join(NL);
 const assistantDecision = [
   "实现决定：采用 cang-jie 0.22 的 ForSearch，不引入 tantivy-jieba；因为 tantivy-jieba 0.21 依赖 tantivy ^0.26，与 tantivy 0.27 冲突。",
   "档案馆查询必须继续支持带空格的中文查询（例如 南京 长江），线性子串检索不能命中时由 Tantivy BM25 命中；返回结果必须按 score 与 ref 稳定排序。",
-  "下一步：补一条回归测试验证 targetTokens=340 仍保留代码签名，并在真实 DSH harness 中确认 summary 事件 model=clip-rules-v9-rust、没有 llmStreamCall。"
+  "下一步：补一条回归测试验证 targetTokens=340 仍保留代码签名，并在真实 DSH harness 中确认 summary 事件 model=clip-rules-v10-rust、没有 llmStreamCall。"
 ].join(NL);
 const userNoise = [
   "好的，另外帮我看一下日志里那些重复的 alpha beta gamma 噪声，不用保留；只要保留结论和约束。",
@@ -128,7 +128,7 @@ const oldClipContent = [
 ].join(NL);
 const userFollowup = [
   "继续：请确认新的 clipQuality 档位不会改变默认 compact 的压缩比。",
-  "另外新增约束：不要修改 Cargo.toml 里锁定的 tantivy 版本；v9 的指标必须可复现。"
+  "另外新增约束：不要修改 Cargo.toml 里锁定的 tantivy 版本；v10 的指标必须可复现。"
 ].join(NL);
 
 const assistantPy = [
@@ -154,7 +154,7 @@ for (let i = 0; i < 45; i += 1) {
 const tool3 = toolLog3.join(NL);
 
 const assistantFinal = [
-  "结论：v9 规则在保持零模型与字节一致的前提下，优先保留决策、代码声明与约束，并预留指针预算。",
+  "结论：v10 规则在保持零模型与字节一致的前提下，优先保留决策、代码声明与约束，并预留指针预算。",
   "待办：",
   "- 用丰富样例对比 compact / clip / rebase 三档；",
   "- 保留模型边界兜底 boundary.modelFallback=true；",

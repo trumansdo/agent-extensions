@@ -1081,6 +1081,8 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
     readonly originalTokens: number;
     readonly targetTokens: number;
     readonly modelId: string;
+    readonly workspaceRoot?: string;
+    readonly changedFiles?: readonly string[];
     readonly messages: readonly ClipSourceMessage[];
   }): (GeneratedClip & { readonly generatorVersion?: string }) | null {
     const nativeGenerate = this.native.generateClip;

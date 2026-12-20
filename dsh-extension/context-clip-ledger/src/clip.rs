@@ -13,6 +13,7 @@
 //   - petgraph：剩余散文的 TextRank 兜底加权。
 
 use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use jieba_rs::{Jieba, KeywordExtract, TfIdf};
@@ -29,7 +30,7 @@ use txtfp::{Canonicalizer, WordTokenizer};
 
 use crate::tokenizer::Tokenizer;
 
-pub const CLIP_GENERATOR_VERSION: &str = "clip-rules-v9-rust";
+pub const CLIP_GENERATOR_VERSION: &str = "clip-rules-v10-rust";
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -45,6 +46,10 @@ pub struct ClipInput {
     pub model_id: String,
     #[serde(default)]
     pub quality: Option<String>,
+    #[serde(default)]
+    pub workspace_root: Option<String>,
+    #[serde(default)]
+    pub changed_files: Vec<String>,
     pub messages: Vec<ClipMessage>,
 }
 
@@ -1011,6 +1016,571 @@ fn is_repetitive_filler(text: &str) -> bool {
     let unique: HashSet<&str> = tokens.iter().copied().collect();
     unique.len() * 2 <= tokens.len()
 }
+const MAX_SEMANTIC_FILES: usize = 240;
+const MAX_SEMANTIC_FILE_BYTES: usize = 200_000;
+const MAX_SEMANTIC_TOTAL_BYTES: usize = 4_000_000;
+const MAX_SEMANTIC_SYMBOLS: usize = 12;
+const MAX_SEMANTIC_REFS: usize = 24;
+
+#[derive(Clone, Debug)]
+struct WorkspaceSymbol {
+    name: String,
+    kind: &'static str,
+    line: usize,
+}
+
+#[derive(Clone, Debug)]
+struct WorkspaceRef {
+    symbol: String,
+    file: String,
+    line: usize,
+    enclosing: Option<String>,
+    is_test: bool,
+}
+
+fn source_lang_for_path(path: &str) -> Option<&'static str> {
+    let lower = path.to_ascii_lowercase();
+    if lower.ends_with(".rs") {
+        Some("rust")
+    } else if lower.ends_with(".java") {
+        Some("java")
+    } else if lower.ends_with(".py") {
+        Some("python")
+    } else if lower.ends_with(".tsx") {
+        Some("tsx")
+    } else if lower.ends_with(".ts") {
+        Some("typescript")
+    } else if lower.ends_with(".js")
+        || lower.ends_with(".jsx")
+        || lower.ends_with(".mjs")
+        || lower.ends_with(".cjs")
+    {
+        Some("javascript")
+    } else {
+        None
+    }
+}
+
+fn is_test_path(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    let name = lower.rsplit('/').next().unwrap_or(&lower);
+    lower.contains("/test/")
+        || lower.contains("/tests/")
+        || lower.contains("/__tests__/")
+        || lower.contains("/spec/")
+        || name.contains(".test.")
+        || name.contains(".spec.")
+        || name.contains("_test.")
+        || name.starts_with("test_")
+        || name.ends_with("test.java")
+        || name.ends_with("tests.java")
+}
+fn relative_workspace_path(raw: &str, root: &Path) -> Option<String> {
+    let cleaned = raw.trim().trim_matches(|ch: char| {
+        ch == '"' || ch == '\'' || ch == '`' || ch == '(' || ch == ')' || ch == ',' || ch == ';'
+    });
+    if cleaned.is_empty() {
+        return None;
+    }
+    let candidate = Path::new(cleaned);
+    let relative = if candidate.is_absolute() {
+        candidate.strip_prefix(root).ok()?.to_path_buf()
+    } else {
+        candidate.to_path_buf()
+    };
+    let mut parts: Vec<String> = Vec::new();
+    for component in relative.components() {
+        match component {
+            std::path::Component::Normal(part) => {
+                parts.push(part.to_string_lossy().replace('\\', "/"));
+            }
+            std::path::Component::CurDir => {}
+            _ => return None,
+        }
+    }
+    let rel = parts.join("/");
+    if rel.is_empty() || !root.join(&rel).is_file() {
+        return None;
+    }
+    Some(rel)
+}
+
+fn read_workspace_file(root: &Path, rel: &str) -> Option<String> {
+    let path = root.join(rel);
+    let meta = std::fs::metadata(&path).ok()?;
+    if !meta.is_file() || meta.len() as usize > MAX_SEMANTIC_FILE_BYTES {
+        return None;
+    }
+    std::fs::read_to_string(&path).ok()
+}
+
+fn parse_workspace_tree(lang: &str, code: &str) -> Option<tree_sitter::Tree> {
+    let language = parser_language(lang)?;
+    let mut parser = TsParser::new();
+    parser.set_language(&language).ok()?;
+    parser.parse(code, None)
+}
+fn valid_symbol_name(text: &str) -> bool {
+    let trimmed = text.trim();
+    !trimmed.is_empty()
+        && trimmed.chars().count() <= 80
+        && trimmed
+            .chars()
+            .all(|ch| ch.is_alphanumeric() || ch == '_' || ch == '$')
+}
+
+fn node_name(node: tree_sitter::Node, code: &str) -> Option<String> {
+    if let Some(child) = node.child_by_field_name("name") {
+        if let Ok(text) = child.utf8_text(code.as_bytes()) {
+            if valid_symbol_name(text) {
+                return Some(text.trim().to_string());
+            }
+        }
+    }
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        if child.kind() == "variable_declarator" {
+            if let Some(name_node) = child.child_by_field_name("name") {
+                if let Ok(text) = name_node.utf8_text(code.as_bytes()) {
+                    if valid_symbol_name(text) {
+                        return Some(text.trim().to_string());
+                    }
+                }
+            }
+        }
+        if child.kind() == "assignment" {
+            if let Some(left) = child.child_by_field_name("left") {
+                if let Ok(text) = left.utf8_text(code.as_bytes()) {
+                    if valid_symbol_name(text) {
+                        return Some(text.trim().to_string());
+                    }
+                }
+            }
+        }
+    }
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        if matches!(
+            child.kind(),
+            "identifier" | "type_identifier" | "field_identifier" | "property_identifier"
+        ) {
+            if let Ok(text) = child.utf8_text(code.as_bytes()) {
+                if valid_symbol_name(text) {
+                    return Some(text.trim().to_string());
+                }
+            }
+        }
+    }
+    None
+}
+fn symbol_label(kind: &str) -> Option<&'static str> {
+    if is_behavior_container(kind) || is_container_kind(kind) {
+        if kind.contains("class") {
+            Some("class")
+        } else if kind.contains("interface") {
+            Some("interface")
+        } else if kind.contains("struct") {
+            Some("struct")
+        } else if kind.contains("enum") {
+            Some("enum")
+        } else if kind.contains("trait") {
+            Some("trait")
+        } else if kind.contains("impl") {
+            Some("impl")
+        } else if kind.contains("type") {
+            Some("type")
+        } else {
+            Some("container")
+        }
+    } else if is_function_kind(kind) {
+        if kind.contains("method") {
+            Some("method")
+        } else if kind.contains("constructor") {
+            Some("constructor")
+        } else {
+            Some("function")
+        }
+    } else if is_leaf_declaration_kind(kind) {
+        if kind.contains("field") || kind.contains("property") {
+            Some("field")
+        } else if kind.contains("const") {
+            Some("constant")
+        } else if kind.contains("enum") {
+            Some("enum_member")
+        } else {
+            Some("declaration")
+        }
+    } else {
+        None
+    }
+}
+fn collect_workspace_symbols(
+    node: tree_sitter::Node,
+    code: &str,
+    out: &mut Vec<WorkspaceSymbol>,
+    limit: usize,
+) {
+    if out.len() >= limit {
+        return;
+    }
+    let kind = node.kind();
+    if let Some(label) = symbol_label(kind) {
+        if let Some(name) = node_name(node, code) {
+            out.push(WorkspaceSymbol {
+                name,
+                kind: label,
+                line: node.start_position().row + 1,
+            });
+            if out.len() >= limit {
+                return;
+            }
+        }
+        if is_function_kind(kind) || is_leaf_declaration_kind(kind) {
+            return;
+        }
+    }
+    let mut cursor = node.walk();
+    let children: Vec<_> = node
+        .children(&mut cursor)
+        .filter(|child| child.is_named())
+        .collect();
+    for child in children {
+        collect_workspace_symbols(child, code, out, limit);
+    }
+}
+
+fn extract_file_symbols(lang: &str, code: &str, limit: usize) -> Vec<WorkspaceSymbol> {
+    let mut out = Vec::new();
+    if let Some(tree) = parse_workspace_tree(lang, code) {
+        collect_workspace_symbols(tree.root_node(), code, &mut out, limit);
+    }
+    out
+}
+fn enclosing_label(node: tree_sitter::Node, code: &str) -> Option<String> {
+    let mut current = node.parent();
+    while let Some(parent) = current {
+        let kind = parent.kind();
+        if is_function_kind(kind) || is_behavior_container(kind) || is_container_kind(kind) {
+            if let Some(name) = node_name(parent, code) {
+                let label = symbol_label(kind).unwrap_or("symbol");
+                return Some(format!("{} {}", label, name));
+            }
+        }
+        current = parent.parent();
+    }
+    None
+}
+
+fn collect_workspace_refs(
+    node: tree_sitter::Node,
+    code: &str,
+    targets: &[String],
+    path: &str,
+    out: &mut Vec<WorkspaceRef>,
+    limit: usize,
+) {
+    if out.len() >= limit {
+        return;
+    }
+    let kind = node.kind();
+    if matches!(
+        kind,
+        "identifier" | "type_identifier" | "field_identifier" | "property_identifier"
+    ) {
+        if let Ok(text) = node.utf8_text(code.as_bytes()) {
+            let name = text.trim();
+            let mut in_package = false;
+            let mut ancestor = node.parent();
+            while let Some(parent) = ancestor {
+                if parent.kind() == "package_declaration" {
+                    in_package = true;
+                    break;
+                }
+                ancestor = parent.parent();
+            }
+            if !in_package && targets.iter().any(|target| target == name) {
+                out.push(WorkspaceRef {
+                    symbol: name.to_string(),
+                    file: path.to_string(),
+                    line: node.start_position().row + 1,
+                    enclosing: enclosing_label(node, code),
+                    is_test: is_test_path(path),
+                });
+                if out.len() >= limit {
+                    return;
+                }
+            }
+        }
+    }
+    let mut cursor = node.walk();
+    let children: Vec<_> = node
+        .children(&mut cursor)
+        .filter(|child| child.is_named())
+        .collect();
+    for child in children {
+        collect_workspace_refs(child, code, targets, path, out, limit);
+    }
+}
+fn collect_workspace_source_files(root: &Path, changed: &[String]) -> Vec<String> {
+    let mut all: Vec<String> = Vec::new();
+    let mut dirs = vec![root.to_path_buf()];
+    let mut visited_dirs = 0usize;
+    while let Some(dir) = dirs.pop() {
+        visited_dirs += 1;
+        if visited_dirs > 1200 || all.len() >= 800 {
+            break;
+        }
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(_) => continue,
+        };
+        let mut paths: Vec<PathBuf> = entries
+            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+            .collect();
+        paths.sort();
+        for path in paths {
+            let name = path
+                .file_name()
+                .and_then(|value| value.to_str())
+                .unwrap_or("")
+                .to_string();
+            if path.is_dir() {
+                if matches!(
+                    name.as_str(),
+                    ".git"
+                        | "node_modules"
+                        | "target"
+                        | "dist"
+                        | "build"
+                        | "out"
+                        | ".next"
+                        | "coverage"
+                        | "__pycache__"
+                        | ".venv"
+                        | "venv"
+                        | ".idea"
+                        | ".vscode"
+                        | "vendor"
+                ) {
+                    continue;
+                }
+                dirs.push(path);
+            } else if let Ok(rel) = path.strip_prefix(root) {
+                if let Some(rel) = rel.to_str() {
+                    let rel = rel.replace('\\', "/");
+                    if source_lang_for_path(&rel).is_some() {
+                        all.push(rel);
+                    }
+                }
+            }
+        }
+    }
+    all.sort();
+    all.dedup();
+    let changed_dirs: HashSet<String> = changed
+        .iter()
+        .filter_map(|path| path.rsplit_once('/').map(|(dir, _)| dir.to_string()))
+        .collect();
+    let mut ordered = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for file in changed {
+        if seen.insert(file.clone()) {
+            ordered.push(file.clone());
+        }
+    }
+    for file in &all {
+        let dir = file.rsplit_once('/').map(|(dir, _)| dir).unwrap_or("");
+        if changed_dirs.contains(dir) && seen.insert(file.clone()) {
+            ordered.push(file.clone());
+        }
+    }
+    for file in &all {
+        if is_test_path(file) && seen.insert(file.clone()) {
+            ordered.push(file.clone());
+        }
+    }
+    for file in &all {
+        if seen.insert(file.clone()) {
+            ordered.push(file.clone());
+        }
+    }
+    ordered.truncate(MAX_SEMANTIC_FILES);
+    ordered
+}
+fn scan_workspace_refs(root: &Path, changed: &[String], targets: &[String]) -> Vec<WorkspaceRef> {
+    if targets.is_empty() {
+        return Vec::new();
+    }
+    let candidates = collect_workspace_source_files(root, changed);
+    let changed_set: HashSet<&str> = changed.iter().map(String::as_str).collect();
+    let mut refs: Vec<WorkspaceRef> = Vec::new();
+    let mut total_bytes = 0usize;
+    for rel in &candidates {
+        if changed_set.contains(rel.as_str()) || refs.len() >= MAX_SEMANTIC_REFS {
+            continue;
+        }
+        let Some(lang) = source_lang_for_path(rel) else {
+            continue;
+        };
+        let Some(content) = read_workspace_file(root, rel) else {
+            continue;
+        };
+        total_bytes += content.len();
+        if total_bytes > MAX_SEMANTIC_TOTAL_BYTES {
+            break;
+        }
+        if !targets.iter().any(|target| content.contains(target)) {
+            continue;
+        }
+        let Some(tree) = parse_workspace_tree(lang, &content) else {
+            continue;
+        };
+        let mut found = Vec::new();
+        collect_workspace_refs(
+            tree.root_node(),
+            &content,
+            targets,
+            rel,
+            &mut found,
+            MAX_SEMANTIC_REFS.saturating_sub(refs.len()),
+        );
+        refs.extend(found);
+    }
+    refs.sort_by(|left, right| {
+        left.file
+            .cmp(&right.file)
+            .then(left.line.cmp(&right.line))
+            .then(left.symbol.cmp(&right.symbol))
+    });
+    refs.dedup_by(|left, right| {
+        left.file == right.file && left.line == right.line && left.symbol == right.symbol
+    });
+    refs.truncate(MAX_SEMANTIC_REFS);
+    refs
+}
+fn workspace_semantic_lines(input: &ClipInput) -> Vec<(i32, String)> {
+    let Some(root_text) = input.workspace_root.as_deref() else {
+        return Vec::new();
+    };
+    let root_text = root_text.trim();
+    if root_text.is_empty() {
+        return Vec::new();
+    }
+    let root = Path::new(root_text);
+    if !root.is_dir() {
+        return Vec::new();
+    }
+    let mut changed: Vec<String> = Vec::new();
+    for raw in &input.changed_files {
+        if let Some(rel) = relative_workspace_path(raw, root) {
+            if source_lang_for_path(&rel).is_some() {
+                changed.push(rel);
+            }
+        }
+    }
+    if changed.is_empty() {
+        for message in &input.messages {
+            for matched in path_re().find_iter(&message.content) {
+                let cleaned = matched.as_str().trim_matches(|ch: char| {
+                    ch.is_whitespace()
+                        || matches!(ch, '"' | '\'' | '`' | '(' | ')' | ',' | ';' | '[' | ']')
+                });
+                if let Some(rel) = relative_workspace_path(cleaned, root) {
+                    if source_lang_for_path(&rel).is_some() {
+                        changed.push(rel);
+                    }
+                }
+            }
+        }
+    }
+    changed.sort();
+    changed.dedup();
+    changed.truncate(6);
+    if changed.is_empty() {
+        return Vec::new();
+    }
+    let mut symbols_by_file: Vec<(String, Vec<WorkspaceSymbol>)> = Vec::new();
+    for rel in &changed {
+        let Some(lang) = source_lang_for_path(rel) else {
+            continue;
+        };
+        let Some(code) = read_workspace_file(root, rel) else {
+            continue;
+        };
+        let symbols = extract_file_symbols(lang, &code, MAX_SEMANTIC_SYMBOLS);
+        if !symbols.is_empty() {
+            symbols_by_file.push((rel.clone(), symbols));
+        }
+    }
+    if symbols_by_file.is_empty() {
+        return Vec::new();
+    }
+    let mut targets: Vec<String> = Vec::new();
+    let mut seen_targets: HashSet<String> = HashSet::new();
+    for (_, symbols) in &symbols_by_file {
+        for symbol in symbols {
+            if symbol.name.chars().count() >= 3
+                && targets.len() < 8
+                && seen_targets.insert(symbol.name.clone())
+            {
+                targets.push(symbol.name.clone());
+            }
+        }
+    }
+    let refs = scan_workspace_refs(root, &changed, &targets);
+    let mut lines: Vec<(i32, String)> = Vec::new();
+    let context_parts: Vec<String> = symbols_by_file
+        .iter()
+        .map(|(file, symbols)| {
+            let members: Vec<String> = symbols
+                .iter()
+                .take(4)
+                .map(|symbol| format!("{} {}", symbol.kind, symbol.name))
+                .collect();
+            format!("{}（{}）", file, members.join("、"))
+        })
+        .collect();
+    let context_line = cap_chars(&format!("- 变更上下文：{}", context_parts.join("；")), 340);
+    lines.push((600, context_line));
+    let non_test: Vec<String> = refs
+        .iter()
+        .filter(|item| !item.is_test)
+        .take(4)
+        .map(|item| {
+            let suffix = item
+                .enclosing
+                .as_deref()
+                .map(|name| format!("（{}）", name))
+                .unwrap_or_default();
+            format!("{}:{}（{}）{}", item.file, item.line, item.symbol, suffix)
+        })
+        .collect();
+    let tests: Vec<String> = refs
+        .iter()
+        .filter(|item| item.is_test)
+        .take(3)
+        .map(|item| {
+            let suffix = item
+                .enclosing
+                .as_deref()
+                .map(|name| format!("（{}）", name))
+                .unwrap_or_default();
+            format!("{}:{}（{}）{}", item.file, item.line, item.symbol, suffix)
+        })
+        .collect();
+    if !non_test.is_empty() || !tests.is_empty() {
+        let mut parts: Vec<String> = Vec::new();
+        if !non_test.is_empty() {
+            parts.push(format!("相关引用：{}", non_test.join("；")));
+        }
+        if !tests.is_empty() {
+            parts.push(format!("相关测试：{}", tests.join("；")));
+        }
+        let ref_line = cap_chars(&format!("- {}", parts.join("；")), 420);
+        lines.push((580, ref_line));
+    }
+    lines
+}
 fn extract_candidates(
     input: &ClipInput,
     messages: &[ClipMessage],
@@ -1202,6 +1772,18 @@ fn extract_candidates(
         }
     }
 
+    for (score, semantic_line) in workspace_semantic_lines(input) {
+        push_candidate(
+            &mut raw,
+            &mut order,
+            Section::Keep,
+            0,
+            score,
+            semantic_line.clone(),
+            semantic_line,
+            false,
+        );
+    }
     let first_seq = messages
         .first()
         .map(|m| m.seq)
@@ -2627,6 +3209,98 @@ mod tests {
             "Python/JS bodies leaked: {}",
             text
         );
+    }
+    #[test]
+    fn workspace_semantic_slice_is_in_memory_and_writes_no_index() {
+        use std::fs;
+        fn list_tree(dir: &Path) -> Vec<String> {
+            let mut out = Vec::new();
+            let mut stack = vec![dir.to_path_buf()];
+            while let Some(current) = stack.pop() {
+                if let Ok(entries) = fs::read_dir(&current) {
+                    for entry in entries.filter_map(|item| item.ok()) {
+                        let path = entry.path();
+                        if path.is_dir() {
+                            stack.push(path);
+                        } else if let Ok(rel) = path.strip_prefix(dir) {
+                            if let Some(rel) = rel.to_str() {
+                                out.push(rel.replace('\\', "/"));
+                            }
+                        }
+                    }
+                }
+            }
+            out.sort();
+            out
+        }
+        let tokenizer = Tokenizer::new(&EngineConfig::default());
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join(format!("ccl-semantic-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::create_dir_all(root.join("tests")).unwrap();
+        fs::write(
+            root.join("src/core.ts"),
+            "export interface ClipService {\n  readonly limit: number;\n}\nexport function clipItems(input: string, limit: number): string[] {\n  const secretBody = input.slice(0, limit);\n  return [secretBody];\n}\n",
+        ).unwrap();
+        fs::write(
+            root.join("src/controller.ts"),
+            "import { clipItems, type ClipService } from \"./core\";\nexport function runClip(service: ClipService): string[] {\n  return clipItems(\"demo\", service.limit);\n}\n",
+        ).unwrap();
+        fs::write(
+            root.join("tests/core.test.ts"),
+            "import { clipItems } from \"../src/core\";\nfunction testClipItemsLimit() {\n  clipItems(\"abcdef\", 2);\n}\n",
+        ).unwrap();
+        fs::write(
+            root.join("src/unrelated.ts"),
+            "export const noiseValue = 1;\n",
+        )
+        .unwrap();
+        let before = list_tree(&root);
+        let payload = serde_json::json!({
+            "kind": "compact", "ref": "seg1", "rangeStartSeq": 1, "rangeEndSeq": 2,
+            "originalTokens": 1200, "targetTokens": 700, "modelId": "deepseek-chat",
+            "workspaceRoot": root.to_string_lossy(),
+            "changedFiles": ["src/core.ts"],
+            "messages": [
+                { "seq": 1, "role": "user", "content": "必须保留 src/core.ts 的公开接口。", "tokens": 30 },
+                { "seq": 2, "role": "assistant", "content": "结论：保持 clipItems 签名不变，下一步补测试。", "tokens": 40 }
+            ]
+        });
+        let raw1 = generate_clip(&tokenizer, &payload.to_string()).expect("clip");
+        let raw2 = generate_clip(&tokenizer, &payload.to_string()).expect("clip");
+        assert_eq!(raw1, raw2, "semantic slice must be deterministic");
+        let parsed: Value = serde_json::from_str(&raw1).expect("json");
+        let text = parsed["text"].as_str().expect("text");
+        assert!(text.contains("变更上下文"), "{}", text);
+        assert!(text.contains("src/core.ts"), "{}", text);
+        assert!(
+            text.contains("ClipService") || text.contains("clipItems"),
+            "{}",
+            text
+        );
+        assert!(
+            text.contains("相关引用") || text.contains("相关测试"),
+            "{}",
+            text
+        );
+        assert!(
+            text.contains("src/controller.ts") || text.contains("tests/core.test.ts"),
+            "{}",
+            text
+        );
+        assert!(
+            !text.contains("secretBody"),
+            "function body must not leak: {}",
+            text
+        );
+        let after = list_tree(&root);
+        assert_eq!(
+            before, after,
+            "semantic scan must not write any index or cache files"
+        );
+        let _ = fs::remove_dir_all(&root);
     }
     #[test]
     fn empty_messages_return_null_json() {
