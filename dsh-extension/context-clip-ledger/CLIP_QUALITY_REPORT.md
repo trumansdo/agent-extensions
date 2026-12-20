@@ -1,8 +1,8 @@
 # ContextClipLedger 剪报质量评估与交付报告
 
-版本：clip-rules-v10-rust  
+版本：clip-rules-v11-rust  
 日期：2026-12-20  
-结论：在零模型、确定性生成、不得用模型生成摘要调用 DSH 的约束下，v10 是我认为当前合理的压缩比与质量平衡点。对代码修改任务，关键约束、决策、工具错误、五语言（Rust/Java/Python/TS/JS）代码入口与结构优先保留；代码块只留结构骨架，不展开函数/方法体；细节通过剪报指针回查档案馆。
+结论：在零模型、确定性生成、不得用模型生成摘要调用 DSH 的约束下，v11 是我认为当前合理的压缩比与质量平衡点。对代码修改任务，关键约束、决策、工具错误、五语言（Rust/Java/Python/TS/JS）代码入口与结构优先保留；代码块只留结构骨架，不展开函数/方法体；细节通过剪报指针回查档案馆。
 
 ## 0. 交付物与约束遵守
 
@@ -53,17 +53,17 @@
 
 ### 2.2 七类聚焦基准（target/clip-quality-cases.txt）
 
-| 用例 | 档位 | 输入→输出 | 目标 | 压缩比 | 预算利用 | 关键事实 | 噪声泄漏 | 一致 |
+| 用例 | 档位 | 输入→输出 | 目标 | 压缩比 | 预算利用 | 保留事实代理 | 噪声泄漏 | 一致 |
 |---|---|---:|---:|---:|---:|---:|---:|---|
 | Java compact | detailed | 509→162 | 169 | 3.14:1 | 95.9% | 8/8 | 0 | 是 |
 | Rust compact | detailed | 632→205 | 210 | 3.08:1 | 97.6% | 7/7 | 0 | 是 |
 | Python compact | detailed | 628→206 | 209 | 3.05:1 | 98.6% | 9/9 | 0 | 是 |
 | TypeScript + JavaScript compact | detailed | 844→211 | 281 | 4.00:1 | 75.1% | 6/6 | 0 | 是 |
 | Diff review compact | detailed | 663→189 | 221 | 3.51:1 | 85.5% | 6/6 | 0 | 是 |
-| Tight rebase with old clip | balanced | 867→164 | 173 | 5.29:1 | 94.8% | 4/4 | 0 | 是 |
+| Tight rebase with old clip | balanced | 867→164 | 173 | 5.29:1 | 94.8% | 3/3 | 0 | 是 |
 | Bilingual constraint dedup | balanced | 752→137 | 250 | 5.49:1 | 54.8% | 4/4 | 0 | 是 |
 
-累计关键事实 44/44（100%），噪声泄漏 0，7/7 字节一致。预算利用低于 100% 的用例是因为不再有足够价值的内容可放，而不是为了填满预算引入 filler。
+累计手工保留事实代理 43/43（非独立 ground truth；包含输入约束/工具错误保留检查；不代表真实任务成功率），噪声泄漏 0，7/7 字节一致。预算利用低于 100% 的用例是因为不再有足够价值的内容可放，而不是为了填满预算引入 filler。
 
 ## 3. 五语言质量评估
 
@@ -74,10 +74,10 @@
 
 ## 4. 验证
 
-- Rust 单测：58 passed（含五语言入口签名与函数体折叠回归、工具错误优先级、近重复约束句去重、自适应档位等）。
-- Vitest：22 files / 107 tests passed。
+- Rust 单测：59 passed（含五语言入口签名与函数体折叠回归、工具错误优先级、近重复约束句去重、自适应档位、无写入语义切片与中文相邻路径回退等）。
+- Vitest：23 files / 108 tests passed。
 - TypeScript 类型检查：0 error。
-- 正式原生模块：clip_ledger.win32-x64-msvc.node，33,462,272 bytes，SHA-256 60F7195344B7B73BF5A4EB9F36438E32364460C48C86AF13E7587F9AB506FEC5。
+- 正式原生模块：clip_ledger.win32-x64-msvc.node，33,475,584 bytes，SHA-256 59096E8DAE43B95978D1E0A45A4C8E89E5E33BB1C21F4536699ED929CF987638。
 
 ## 5. 诚实边界
 
@@ -97,9 +97,9 @@
 
 重新生成后，输入输出文本位于 target/clip-quality-sample.txt 与 target/clip-quality-cases.txt。
 
-## 7. v10 补充：无索引文件的轻量语义切片
+## 7. v11 补充：无索引文件的轻量语义切片（含审查修复）
 
-- 可选输入 workspaceRoot/changedFiles；不提供时不改变原有行为。
+- 可选输入 workspaceRoot/changedFiles；不提供时不改变原有行为。CompactionEngine 已通过 workingDirectory + 最新 workspace/changes 摘要把二者接入原生 generateClip。
 - 纯内存按需只读扫描，不写 SQLite/Tantivy/缓存/索引文件；有界读取（240 文件/200KB/4MB）。
-- 提取变更上下文符号与相关引用/测试，输出结构化行而非模型摘要；演示见 target/clip-quality-semantic.txt，fixture addedFiles=[]。
-- 验证更新：Rust 58 passed；Vitest 107；tsc 0；.node SHA-256 60F7195344B7B73BF5A4EB9F36438E32364460C48C86AF13E7587F9AB506FEC5。
+- 提取变更上下文符号与相关引用/测试，输出结构化行而非模型摘要；符号上下文包含定义行号；演示见 target/clip-quality-semantic.txt。
+- 无索引文件校验升级：fixture 快照包含目录+文件内容 hash；脚本校验失败非零退出。TS fallback 明确标记为 clip-rules-v1-ts-fallback，原生测试不再静默 skip。

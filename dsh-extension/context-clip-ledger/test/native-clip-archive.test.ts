@@ -10,7 +10,8 @@ const hasClip = typeof engine.generateClip === "function";
 const hasRank = typeof engine.rankArchive === "function";
 
 describe("Rust 确定性剪报生成器（text-splitter/chunk/jieba/opencc/tree-sitter/regex/strsim/txtfp/petgraph/tiktoken）", () => {
-  (hasClip ? it : it.skip)("生成稳定剪报页：保留约束/路径/代码签名，工具体折叠为指针", () => {
+  it("生成稳定剪报页：保留约束/路径/代码签名，工具体折叠为指针", () => {
+    expect(hasClip).toBe(true);
     const payload = {
       kind: "compact",
       ref: "seg7",
@@ -53,7 +54,7 @@ describe("Rust 确定性剪报生成器（text-splitter/chunk/jieba/opencc/tree-
       pointerLines: number;
       generatorVersion: string;
     };
-    expect(parsed.generatorVersion).toBe("clip-rules-v10-rust");
+    expect(parsed.generatorVersion).toBe("clip-rules-v11-rust");
     expect(parsed.text).toContain("不要动 src/core.ts");
     expect(parsed.text).toContain("决定采用方案 B");
     expect(parsed.text).toContain("pub fn clip_page");
@@ -69,7 +70,8 @@ describe("Rust 确定性剪报生成器（text-splitter/chunk/jieba/opencc/tree-
     expect(parsed.tokens).toBeGreaterThan(0);
   });
 
-  (hasRank ? it : it.skip)("档案馆 Tantivy + cang-jie BM25 排序：中文查询命中并稳定排序", () => {
+  it("档案馆 Tantivy + cang-jie BM25 排序：中文查询命中并稳定排序", () => {
+    expect(hasRank).toBe(true);
     const payload = {
       query: "南京长江",
       docs: [
@@ -88,9 +90,10 @@ describe("Rust 确定性剪报生成器（text-splitter/chunk/jieba/opencc/tree-
   });
 });
 describe("真实 DSH harness 集成（SessionStore / TokenMeter / ToolsService / sessionData）", () => {
-  (hasClip && hasRank ? it : it.skip)(
+  it(
     "compact 走 native generateClip，ctx_index 走 native rankArchive，ctx_recall 取回原文",
     async () => {
+      expect(hasClip && hasRank).toBe(true);
       const harness = await createDshHarness({
         contextWindow: 10_000,
         defaultMaxTokens: 200,
@@ -126,7 +129,7 @@ describe("真实 DSH harness 集成（SessionStore / TokenMeter / ToolsService /
         .map((block) => (block.type === "text" ? block.text : ""))
         .join("\n");
       expect(summary.data.provider).toBe("context-clip-ledger");
-      expect(summary.data.model).toBe("clip-rules-v10-rust");
+      expect(summary.data.model).toBe("clip-rules-v11-rust");
       expect(text).toContain("留着的话");
       expect(text).toContain("src/core.ts");
       expect(text).toContain("pub fn clip_page");

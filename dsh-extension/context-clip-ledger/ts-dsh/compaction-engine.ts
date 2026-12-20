@@ -1073,6 +1073,66 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
     }
   }
 
+  private async resolveWorkspaceContext(session: Session): Promise<{
+    readonly workspaceRoot?: string;
+    readonly changedFiles?: readonly string[];
+  }> {
+    let workspaceRoot: string | undefined;
+    try {
+      const workingDirectory = (
+        this.ctx as unknown as {
+          workingDirectory?: { get(session: Session): string };
+        }
+      ).workingDirectory;
+      workspaceRoot = workingDirectory?.get(session) ?? session.header.cwd;
+    } catch {
+      workspaceRoot = session.header.cwd;
+    }
+    let changedFiles: string[] | undefined;
+    try {
+      const workspaceChanges = (
+        this.ctx as unknown as {
+          workspaceChanges?: {
+            summary(
+              sessionId: Session["id"],
+              seq: SessionEvent["seq"],
+            ):
+              | {
+                  readonly cwd: string;
+                  readonly files: readonly { readonly path: string }[];
+                }
+              | undefined;
+          };
+        }
+      ).workspaceChanges;
+      if (workspaceChanges) {
+        const events = await session.readEvents();
+        for (let index = events.length - 1; index >= 0; index -= 1) {
+          const event = events[index];
+          const typedEvent = event as unknown as {
+            readonly type: string;
+            readonly seq: SessionEvent["seq"];
+          };
+          if (typedEvent.type !== "workspace/changes") continue;
+          const summary = workspaceChanges.summary(session.id, typedEvent.seq);
+          if (!summary) continue;
+          if (summary.cwd) workspaceRoot = summary.cwd;
+          const files = summary.files
+            .map((file) => file.path)
+            .filter((path) => typeof path === "string" && path.length > 0)
+            .slice(0, 8);
+          if (files.length > 0) changedFiles = files;
+          break;
+        }
+      }
+    } catch {
+      // 工作区变更服务不可用时保持可选，不阻断剪报。
+    }
+    return {
+      ...(workspaceRoot ? { workspaceRoot } : {}),
+      ...(changedFiles ? { changedFiles } : {}),
+    };
+  }
   private generateClipPage(input: {
     readonly kind: ClipKind;
     readonly ref: string;
@@ -1165,6 +1225,7 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
       .map((value) => Math.max(16, value))
       .filter((value, index, all) => all.indexOf(value) === index);
 
+    const workspaceContext = await this.resolveWorkspaceContext(args.session);
     let lastError: unknown;
     for (const target of targets) {
       args.signal?.throwIfAborted();
@@ -1176,6 +1237,7 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
         originalTokens,
         targetTokens: target,
         modelId: args.route.modelId,
+        ...workspaceContext,
         messages,
       });
       if (generated === null) continue;

@@ -42,7 +42,7 @@ describe("确定性剪报生成器", () => {
     expect(second).not.toBeNull();
     expect(first!.text).toBe(second!.text);
     expect(first!.tokens).toBe(second!.tokens);
-    expect(CLIP_GENERATOR_VERSION.length).toBeGreaterThan(0);
+    expect(CLIP_GENERATOR_VERSION).toBe("clip-rules-v1-ts-fallback");
 
     expect(first!.text).toContain("不要改测试");
     expect(first!.text).toContain("src/core.ts");

@@ -1266,3 +1266,13 @@ node scripts/build-native.mjs -> clip_ledger.win32-x64-msvc.node (9,530,880 byte
 - 输出结构化线索：变更上下文 + 相关引用/相关测试（如 src/controller.ts、tests/core.test.ts、Java/Python 引用），不生成自然语言摘要、不展开函数体。
 - 演示脚本 scripts/simulations/clip-quality-semantic-sample.mjs（fixtures/semantic-workspace 静态源文件作为输入，输出 target/clip-quality-semantic.txt）：变更 TS/Java/Python 三个文件时输出 338 token，byteIdentical=true，fixture addedFiles=[]（前后文件列表一致，零索引文件）。
 - 验证：Rust 58 passed（新增 workspace_semantic_slice_is_in_memory_and_writes_no_index，校验确定性与目录前后不变）；Vitest 22 files/107 tests；tsc 0 error；正式 .node 为 33,462,272 bytes / SHA-256 60F7195344B7B73BF5A4EB9F36438E32364460C48C86AF13E7587F9AB506FEC5。
+
+### 24. 自审修复：接线、无写入校验与测试诚实性（clip-rules-v11-rust，2026-12-20）
+
+- H1：CompactionEngine 新增 resolveWorkspaceContext，实际从 ctx.workingDirectory 与最新 workspace/changes 摘要读取 cwd/changedFiles，并传入原生 generateClip；新增 workspace-context 单测。
+- H2：语义切片单测改为目录+文件内容 hash 的完整树快照（含 fixture 外哨兵），并强制同时出现相关引用与相关测试；语义演示脚本同样快照内容 hash、失败非零退出。
+- H3：新增 path_like_tokens 修复中文无空格相邻路径（必须保留src/core.ts；）的 changedFiles 回退，并补回归测试。
+- H4：TS fallback 版本明确为 clip-rules-v1-ts-fallback，deterministic-clip 测试断言具体版本；native-clip-archive 测试移除 it.skip 条件并在用例内断言原生方法存在，缺失即失败。
+- M1/M2：变更上下文输出符号定义行号（消除 WorkspaceSymbol.line 死字段）；引用扫描跳过声明名并将 target 按名字长度排序以减少短标识符噪声。
+- M3/M4：benchmark 指标改名为 retainedFactsProxy，移除必现的 R2 key（Tight rebase 3/3，总 43/43），脚本在保留/噪声/确定性/预算/verifiedTokens 回归时非零退出；sample 脚本也增加关键事实与预算断言。
+- 验证：Rust 59 passed；Vitest 23 files / 108 tests；tsc 0 error；语义/基准/样例三脚本均 exit 0；正式 .node 33,475,584 bytes / SHA-256 59096E8DAE43B95978D1E0A45A4C8E89E5E33BB1C21F4536699ED929CF987638。

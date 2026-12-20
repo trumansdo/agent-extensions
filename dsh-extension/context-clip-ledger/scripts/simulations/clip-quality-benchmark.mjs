@@ -180,7 +180,7 @@ addCase(
     { seq: 23, role: "tool", toolName: "pwsh", content: "FAILED: test sample\n" + "noise alpha beta gamma\n".repeat(120) },
   ],
   5,
-  ["必须保持零模型", "def verify_clip", "FAILED: test sample", "R2"],
+  ["必须保持零模型", "def verify_clip", "FAILED: test sample"],
   ["noise alpha beta gamma", "first = engine"],
 );
 addCase(
@@ -195,22 +195,36 @@ addCase(
   ["必须保持零模型", "Do not call any model", "结论：采用确定性 Rust 生成器", "src/core.ts"],
   ["顺便确认", "filler filler filler", "noise log delta epsilon"],
 );
+const benchFailures = [];
+for (const c of cases) {
+  if (c.matched.length !== c.expectKeys.length) {
+    benchFailures.push(c.name + ": retained " + c.matched.length + "/" + c.expectKeys.length);
+  }
+  if (c.leaked.length > 0) benchFailures.push(c.name + ": noise leak " + c.leaked.join(","));
+  if (!c.byteIdentical) benchFailures.push(c.name + ": not byte-identical");
+  if (c.output.tokens > c.targetTokens) benchFailures.push(c.name + ": over target " + c.output.tokens + ">" + c.targetTokens);
+  if (c.verifiedTokens !== c.output.tokens) benchFailures.push(c.name + ": verifiedTokens mismatch");
+}
+if (benchFailures.length > 0) {
+  console.error("clip quality benchmark failed: " + benchFailures.join("; "));
+  process.exitCode = 1;
+}
 const bar = "=".repeat(80);
 const lines = [];
-lines.push(bar, "ContextClipLedger · 零模型 Rust 确定性剪报基准（v10）", bar);
+lines.push(bar, "ContextClipLedger · 零模型 Rust 确定性剪报基准（v11）", bar);
 lines.push("生成方式：直接调用正式 clip_ledger.win32-x64-msvc.node 的 native generateClip；未启动 DSH、未调用模型。");
-lines.push("评分口径：budgetUse=实际输出 tokens / targetTokens；keyRecall=预期关键事实命中数 / 总数；noiseLeak=预期噪声仍出现在正文的条数；deterministic=同输入两次字节一致。");
+lines.push("评分口径：budgetUse=实际输出 tokens / targetTokens；retainedFactsProxy=手工预期的保留事实命中数 / 总数（非独立 ground truth）；noiseLeak=预期噪声仍出现在正文的条数；deterministic=同输入两次字节一致。");
 lines.push("", "汇总：");
 for (const c of cases) {
   const budgetUse = ((c.output.tokens / c.targetTokens) * 100).toFixed(1);
-  lines.push("- " + c.name + " [" + c.output.qualityProfile + "] " + c.originalTokens + "->" + c.output.tokens + " (target " + c.targetTokens + ", use " + budgetUse + "%, ratio " + (c.originalTokens / Math.max(1, c.output.tokens)).toFixed(2) + ":1) | key " + c.matched.length + "/" + c.expectKeys.length + " | noiseLeak " + c.leaked.length + " | deterministic " + c.byteIdentical);
+  lines.push("- " + c.name + " [" + c.output.qualityProfile + "] " + c.originalTokens + "->" + c.output.tokens + " (target " + c.targetTokens + ", use " + budgetUse + "%, ratio " + (c.originalTokens / Math.max(1, c.output.tokens)).toFixed(2) + ":1) | retainedFactsProxy " + c.matched.length + "/" + c.expectKeys.length + " | noiseLeak " + c.leaked.length + " | deterministic " + c.byteIdentical);
 }
 lines.push("", bar);
 for (const c of cases) {
   lines.push("", "【用例：" + c.name + "】", bar);
   const budgetUse = ((c.output.tokens / c.targetTokens) * 100).toFixed(1);
   lines.push("kind=" + c.kind + " ref=" + c.ref + " range=m" + c.rangeStartSeq + "–m" + c.rangeEndSeq + " | input=" + c.originalTokens + " target=" + c.targetTokens + " output=" + c.output.tokens + " verified=" + c.verifiedTokens + " budgetUse=" + budgetUse + "% ratio=" + (c.originalTokens / Math.max(1, c.output.tokens)).toFixed(2) + ":1 profile=" + c.output.qualityProfile + " kept=" + c.output.keptFragments + " pointers=" + c.output.pointerLines + " deterministic=" + c.byteIdentical);
-  lines.push("关键事实命中 " + c.matched.length + "/" + c.expectKeys.length + "：" + c.expectKeys.map((k) => (c.matched.includes(k) ? "✓ " : "✗ ") + k).join(" | "));
+  lines.push("保留事实代理命中 " + c.matched.length + "/" + c.expectKeys.length + "：" + c.expectKeys.map((k) => (c.matched.includes(k) ? "✓ " : "✗ ") + k).join(" | "));
   lines.push("噪声泄漏 " + c.leaked.length + "：" + (c.leaked.length ? c.leaked.join(" | ") : "无"));  lines.push("", "--- 输入消息 ---");
   for (const m of c.messages) {
     lines.push("", "[m" + m.seq + " | " + roleLabel(m.role) + " | tokens≈" + m.tokens + (m.toolName ? " | tool=" + m.toolName : "") + "]");
@@ -222,5 +236,5 @@ for (const c of cases) {
 }
 const targetPath = path.join(root, "target", "clip-quality-cases.txt");
 fs.writeFileSync(targetPath, lines.join(NL) + NL, "utf8");
-const summary = cases.map((c) => ({ name: c.name, profile: c.output.qualityProfile, originalTokens: c.originalTokens, targetTokens: c.targetTokens, outputTokens: c.output.tokens, budgetUsePct: Number(((c.output.tokens / c.targetTokens) * 100).toFixed(1)), ratio: Number((c.originalTokens / Math.max(1, c.output.tokens)).toFixed(2)), keyRecall: c.matched.length + "/" + c.expectKeys.length, noiseLeak: c.leaked.length, keptFragments: c.output.keptFragments, pointerLines: c.output.pointerLines, deterministic: c.byteIdentical }));
+const summary = cases.map((c) => ({ name: c.name, profile: c.output.qualityProfile, originalTokens: c.originalTokens, targetTokens: c.targetTokens, outputTokens: c.output.tokens, budgetUsePct: Number(((c.output.tokens / c.targetTokens) * 100).toFixed(1)), ratio: Number((c.originalTokens / Math.max(1, c.output.tokens)).toFixed(2)), retainedFactsProxy: c.matched.length + "/" + c.expectKeys.length, noiseLeak: c.leaked.length, keptFragments: c.output.keptFragments, pointerLines: c.output.pointerLines, deterministic: c.byteIdentical }));
 console.log(JSON.stringify({ targetPath, bytes: fs.statSync(targetPath).size, cases: summary }, null, 2));

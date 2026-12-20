@@ -9,7 +9,7 @@
 
 import type { ClipKind } from "./surface-plan.ts";
 
-export const CLIP_GENERATOR_VERSION = "clip-rules-v1";
+export const CLIP_GENERATOR_VERSION = "clip-rules-v1-ts-fallback";
 
 export interface ClipSourceMessage {
   readonly seq: number;

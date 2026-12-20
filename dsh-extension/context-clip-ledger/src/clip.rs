@@ -30,7 +30,7 @@ use txtfp::{Canonicalizer, WordTokenizer};
 
 use crate::tokenizer::Tokenizer;
 
-pub const CLIP_GENERATOR_VERSION: &str = "clip-rules-v10-rust";
+pub const CLIP_GENERATOR_VERSION: &str = "clip-rules-v11-rust";
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1075,6 +1075,35 @@ fn is_test_path(path: &str) -> bool {
         || name.ends_with("test.java")
         || name.ends_with("tests.java")
 }
+fn push_path_token(token: &mut String, out: &mut Vec<String>) {
+    let trimmed =
+        token.trim_end_matches(|ch: char| matches!(ch, '.' | ',' | ';' | ':' | '/' | '\\'));
+    let mut candidate = trimmed.trim_start_matches("./");
+    if let Some((left, right)) = candidate.rsplit_once(':') {
+        if !right.is_empty() && right.chars().all(|ch| ch.is_ascii_digit()) {
+            candidate = left;
+        }
+    }
+    if !candidate.is_empty() && (candidate.contains('/') || candidate.contains('\\')) {
+        out.push(candidate.to_string());
+    }
+    token.clear();
+}
+fn path_like_tokens(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut token = String::new();
+    for ch in text.chars() {
+        if ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.' | '/' | '\\' | ':') {
+            token.push(ch);
+        } else if !token.is_empty() {
+            push_path_token(&mut token, &mut out);
+        }
+    }
+    if !token.is_empty() {
+        push_path_token(&mut token, &mut out);
+    }
+    out
+}
 fn relative_workspace_path(raw: &str, root: &Path) -> Option<String> {
     let cleaned = raw.trim().trim_matches(|ch: char| {
         ch == '"' || ch == '\'' || ch == '`' || ch == '(' || ch == ')' || ch == ',' || ch == ';'
@@ -1271,6 +1300,22 @@ fn enclosing_label(node: tree_sitter::Node, code: &str) -> Option<String> {
     None
 }
 
+fn is_declaration_name(node: tree_sitter::Node) -> bool {
+    if let Some(parent) = node.parent() {
+        let kind = parent.kind();
+        if is_container_kind(kind)
+            || is_behavior_container(kind)
+            || is_function_kind(kind)
+            || is_leaf_declaration_kind(kind)
+        {
+            if let Some(name) = parent.child_by_field_name("name") {
+                return name.id() == node.id();
+            }
+        }
+    }
+    false
+}
+
 fn collect_workspace_refs(
     node: tree_sitter::Node,
     code: &str,
@@ -1298,7 +1343,10 @@ fn collect_workspace_refs(
                 }
                 ancestor = parent.parent();
             }
-            if !in_package && targets.iter().any(|target| target == name) {
+            if !in_package
+                && !is_declaration_name(node)
+                && targets.iter().any(|target| target == name)
+            {
                 out.push(WorkspaceRef {
                     symbol: name.to_string(),
                     file: path.to_string(),
@@ -1480,12 +1528,31 @@ fn workspace_semantic_lines(input: &ClipInput) -> Vec<(i32, String)> {
     }
     if changed.is_empty() {
         for message in &input.messages {
+            let mut candidates: Vec<String> = Vec::new();
             for matched in path_re().find_iter(&message.content) {
                 let cleaned = matched.as_str().trim_matches(|ch: char| {
                     ch.is_whitespace()
-                        || matches!(ch, '"' | '\'' | '`' | '(' | ')' | ',' | ';' | '[' | ']')
+                        || matches!(
+                            ch,
+                            '"' | '\''
+                                | '`'
+                                | '('
+                                | ')'
+                                | ','
+                                | ';'
+                                | '['
+                                | ']'
+                                | '；'
+                                | '，'
+                                | '。'
+                                | '：'
+                        )
                 });
-                if let Some(rel) = relative_workspace_path(cleaned, root) {
+                candidates.push(cleaned.to_string());
+            }
+            candidates.extend(path_like_tokens(&message.content));
+            for candidate in candidates {
+                if let Some(rel) = relative_workspace_path(&candidate, root) {
                     if source_lang_for_path(&rel).is_some() {
                         changed.push(rel);
                     }
@@ -1527,6 +1594,13 @@ fn workspace_semantic_lines(input: &ClipInput) -> Vec<(i32, String)> {
             }
         }
     }
+    targets.sort_by(|left, right| {
+        right
+            .chars()
+            .count()
+            .cmp(&left.chars().count())
+            .then_with(|| left.cmp(right))
+    });
     let refs = scan_workspace_refs(root, &changed, &targets);
     let mut lines: Vec<(i32, String)> = Vec::new();
     let context_parts: Vec<String> = symbols_by_file
@@ -1535,7 +1609,7 @@ fn workspace_semantic_lines(input: &ClipInput) -> Vec<(i32, String)> {
             let members: Vec<String> = symbols
                 .iter()
                 .take(4)
-                .map(|symbol| format!("{} {}", symbol.kind, symbol.name))
+                .map(|symbol| format!("{} {}:{}", symbol.kind, symbol.name, symbol.line))
                 .collect();
             format!("{}（{}）", file, members.join("、"))
         })
@@ -3220,12 +3294,22 @@ mod tests {
                 if let Ok(entries) = fs::read_dir(&current) {
                     for entry in entries.filter_map(|item| item.ok()) {
                         let path = entry.path();
+                        let rel = path
+                            .strip_prefix(dir)
+                            .unwrap()
+                            .to_string_lossy()
+                            .replace('\\', "/");
                         if path.is_dir() {
+                            out.push(format!("D:{}", rel));
                             stack.push(path);
-                        } else if let Ok(rel) = path.strip_prefix(dir) {
-                            if let Some(rel) = rel.to_str() {
-                                out.push(rel.replace('\\', "/"));
+                        } else {
+                            let bytes = fs::read(&path).unwrap_or_default();
+                            let mut hash: u64 = 1469598103934665603;
+                            for byte in &bytes {
+                                hash ^= *byte as u64;
+                                hash = hash.wrapping_mul(1099511628211);
                             }
+                            out.push(format!("F:{}:{}:{}", rel, bytes.len(), hash));
                         }
                     }
                 }
@@ -3234,30 +3318,35 @@ mod tests {
             out
         }
         let tokenizer = Tokenizer::new(&EngineConfig::default());
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        let base = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("target")
             .join(format!("ccl-semantic-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
+        let root = base.join("workspace");
+        let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(root.join("src")).unwrap();
         fs::create_dir_all(root.join("tests")).unwrap();
+        fs::write(base.join("outside-sentinel.txt"), "sentinel\n").unwrap();
         fs::write(
             root.join("src/core.ts"),
             "export interface ClipService {\n  readonly limit: number;\n}\nexport function clipItems(input: string, limit: number): string[] {\n  const secretBody = input.slice(0, limit);\n  return [secretBody];\n}\n",
-        ).unwrap();
+        )
+        .unwrap();
         fs::write(
             root.join("src/controller.ts"),
             "import { clipItems, type ClipService } from \"./core\";\nexport function runClip(service: ClipService): string[] {\n  return clipItems(\"demo\", service.limit);\n}\n",
-        ).unwrap();
+        )
+        .unwrap();
         fs::write(
             root.join("tests/core.test.ts"),
             "import { clipItems } from \"../src/core\";\nfunction testClipItemsLimit() {\n  clipItems(\"abcdef\", 2);\n}\n",
-        ).unwrap();
+        )
+        .unwrap();
         fs::write(
             root.join("src/unrelated.ts"),
             "export const noiseValue = 1;\n",
         )
         .unwrap();
-        let before = list_tree(&root);
+        let before = list_tree(&base);
         let payload = serde_json::json!({
             "kind": "compact", "ref": "seg1", "rangeStartSeq": 1, "rangeEndSeq": 2,
             "originalTokens": 1200, "targetTokens": 700, "modelId": "deepseek-chat",
@@ -3275,31 +3364,53 @@ mod tests {
         let text = parsed["text"].as_str().expect("text");
         assert!(text.contains("变更上下文"), "{}", text);
         assert!(text.contains("src/core.ts"), "{}", text);
-        assert!(
-            text.contains("ClipService") || text.contains("clipItems"),
-            "{}",
-            text
-        );
-        assert!(
-            text.contains("相关引用") || text.contains("相关测试"),
-            "{}",
-            text
-        );
-        assert!(
-            text.contains("src/controller.ts") || text.contains("tests/core.test.ts"),
-            "{}",
-            text
-        );
+        assert!(text.contains("ClipService"), "{}", text);
+        assert!(text.contains("clipItems"), "{}", text);
+        assert!(text.contains("相关引用"), "{}", text);
+        assert!(text.contains("相关测试"), "{}", text);
+        assert!(text.contains("src/controller.ts"), "{}", text);
+        assert!(text.contains("tests/core.test.ts"), "{}", text);
         assert!(
             !text.contains("secretBody"),
             "function body must not leak: {}",
             text
         );
-        let after = list_tree(&root);
         assert_eq!(
-            before, after,
-            "semantic scan must not write any index or cache files"
+            before,
+            list_tree(&base),
+            "semantic scan must not create/modify/delete any file or directory"
         );
+        let _ = fs::remove_dir_all(&base);
+    }
+    #[test]
+    fn workspace_semantic_fallback_handles_cjk_adjacent_paths() {
+        use std::fs;
+        let tokenizer = Tokenizer::new(&EngineConfig::default());
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join(format!("ccl-semantic-fallback-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(
+            root.join("src/core.ts"),
+            "export interface ClipService {\n  readonly limit: number;\n}\nexport function clipItems(input: string): string[] {\n  return [input];\n}\n",
+        )
+        .unwrap();
+        let payload = serde_json::json!({
+            "kind": "compact", "ref": "seg1", "rangeStartSeq": 1, "rangeEndSeq": 1,
+            "originalTokens": 500, "targetTokens": 500, "modelId": "deepseek-chat",
+            "workspaceRoot": root.to_string_lossy(),
+            "messages": [
+                { "seq": 1, "role": "user", "content": "必须保留src/core.ts；", "tokens": 20 }
+            ]
+        });
+        let parsed: Value =
+            serde_json::from_str(&generate_clip(&tokenizer, &payload.to_string()).expect("clip"))
+                .expect("json");
+        let text = parsed["text"].as_str().expect("text");
+        assert!(text.contains("变更上下文"), "{}", text);
+        assert!(text.contains("src/core.ts"), "{}", text);
+        assert!(text.contains("ClipService"), "{}", text);
         let _ = fs::remove_dir_all(&root);
     }
     #[test]
