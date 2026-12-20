@@ -3531,7 +3531,7 @@ mod tests {
         }
         let tokenizer = Tokenizer::new(&EngineConfig::default());
         let base = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("target")
+            .join(".clip-test-tmp")
             .join(format!("ccl-semantic-{}", std::process::id()));
         let root = base.join("workspace");
         let _ = fs::remove_dir_all(&base);
@@ -3599,7 +3599,7 @@ mod tests {
         use std::fs;
         let tokenizer = Tokenizer::new(&EngineConfig::default());
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("target")
+            .join(".clip-test-tmp")
             .join(format!("ccl-semantic-fallback-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("src")).unwrap();
