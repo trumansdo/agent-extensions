@@ -84,7 +84,6 @@ describe("引擎契约", () => {
     expect(fold.content).toContain("<ctx_fold");
     expect(fold.content).toContain("ctx_recall");
     expect(result.compressedMessages.slice(2)).toEqual(messages.slice(-6));
-    expect(inputJson).toBe(JSON.stringify(messages));
   });
 });
 

@@ -13,6 +13,7 @@ const engine = new native.ClipLedger(JSON.stringify({}));
 const NL = "\n";
 const fence = String.fromCharCode(96).repeat(3);
 const modelId = "deepseek-chat";
+const expectedVersion = "clip-rules-v12-rust";
 const cases = [];
 const roleLabel = (role) => ({ user: "用户", assistant: "助手", tool: "工具结果", clip: "旧剪报" }[role] || role);
 
@@ -58,8 +59,8 @@ addCase(
     { seq: 11, role: "tool", toolName: "pwsh", content: "error: compile failed at src/core.ts:42\nFAILED testService\n" + "noise alpha beta gamma\n".repeat(60) },
   ],
   3,
-  ["package com.example.clip;", "import java.util.List;", "public class ClipService {", "private final int limit;", "public ClipService(int limit) {", "public List<String> clip(String input) {", "src/core.ts", "error: compile failed"],
-  ["var secretBody", "noise alpha beta gamma"],
+  ["package com.example.clip;", "import java.util.List;", "public class ClipService {", "private final int limit;", "public ClipService(int limit) {", "public List<String> clip(String input) {", "src/core.ts", "error: compile failed", "src/core.ts 1.2.3", "不要改错误码 no_pending_plan"],
+  ["var secretBody", "secretBody", "noise alpha beta gamma", "noise alpha beta"],
 );
 const rustLines = [
   "use std::collections::HashMap;",
@@ -84,8 +85,8 @@ addCase(
     { seq: 6, role: "tool", toolName: "pwsh", content: "error[E0433]: failed to resolve crate tantivy-jieba at src/archive_rank.rs:19\n" + "noise delta epsilon zeta\n".repeat(70) },
   ],
   3,
-  ["use std::collections::HashMap;", "pub struct ClipPage {", "pub seq: u64,", "impl ClipPage {", "pub fn score(&self, input: &str) -> usize {", "src/core.ts", "error[E0433]"],
-  ["let secretBody", "noise delta epsilon zeta"],
+  ["use std::collections::HashMap;", "pub struct ClipPage {", "pub seq: u64,", "impl ClipPage {", "pub fn score(&self, input: &str) -> usize {", "src/core.ts", "error[E0433]", "必须保持零模型", "目标版本 1.2.3"],
+  ["let secretBody", "secretBody", "noise delta epsilon zeta", "noise delta epsilon"],
 );
 const pyLines = [
   "import json",
@@ -112,8 +113,8 @@ addCase(
     { seq: 14, role: "tool", toolName: "pwsh", content: "Traceback (most recent call last):\nAssertionError: expected src/core.ts to keep limit\n" + "noise theta iota kappa\n".repeat(60) },
   ],
   3,
-  ["import json", "from dataclasses import dataclass", "class ClipConfig:", "limit: int = 10", "class ClipService:", "def __init__(self, config: ClipConfig):", "def select(self, text: str) -> list[str]:", "src/core.ts", "Traceback"],
-  ["secret_body =", "noise theta iota kappa"],
+  ["import json", "from dataclasses import dataclass", "class ClipConfig:", "limit: int = 10", "class ClipService:", "def __init__(self, config: ClipConfig):", "def select(self, text: str) -> list[str]:", "src/core.ts", "Traceback", "目标版本 1.2.3", "不要改错误码 no_pending_plan"],
+  ["secret_body =", "secret_body", "noise theta iota kappa", "noise theta iota"],
 );
 const tsBlock = block("typescript", [
   "export interface ClipConfig {",
@@ -138,8 +139,8 @@ addCase(
     { seq: 17, role: "tool", toolName: "pwsh", content: "FAILED: tsc type error at src/core.ts\n" + "noise lambda mu nu\n".repeat(120) },
   ],
   3,
-  ["interface ClipConfig {", "readonly limit: number;", "function clipTs(input: string, limit: number): string[] {", "function clipJs(items, limit) {", "src/core.ts", "FAILED: tsc"],
-  ["secretTs", "secretJs", "noise lambda mu nu"],
+  ["interface ClipConfig {", "readonly limit: number;", "function clipTs(input: string, limit: number): string[] {", "function clipJs(items, limit) {", "src/core.ts", "FAILED: tsc", "版本 1.2.3"],
+  ["secretTs", "secretJs", "noise lambda mu nu", "noise lambda mu"],
 );
 const diffLines = [
   "diff --git a/src/core.ts b/src/core.ts",
@@ -160,7 +161,7 @@ addCase(
     { seq: 21, role: "tool", toolName: "pwsh", content: "git status noise alpha beta gamma\n".repeat(80) },
   ],
   3,
-  ["diff --git a/src/core.ts", "+++ b/src/core.ts", "@@ -10,7 +10,7 @@", "-const oldValue = 3;", "+const newValue = 4;", "src/core.ts"],
+  ["diff --git a/src/core.ts", "+++ b/src/core.ts", "@@ -10,7 +10,7 @@", "-const oldValue = 3;", "+const newValue = 4;", "src/core.ts", "必须审查 src/core.ts"],
   ["unchangedOne", "unchangedTwo", "unchangedThree", "git status noise"],
 );
 const oldClip = [
@@ -180,8 +181,8 @@ addCase(
     { seq: 23, role: "tool", toolName: "pwsh", content: "FAILED: test sample\n" + "noise alpha beta gamma\n".repeat(120) },
   ],
   5,
-  ["必须保持零模型", "def verify_clip", "FAILED: test sample"],
-  ["noise alpha beta gamma", "first = engine"],
+  ["必须保持零模型，不要删除原始日志；目标版本 1.2.3。", "def verify_clip", "FAILED: test sample"],
+  ["noise alpha beta gamma", "noise alpha beta", "first = engine"],
 );
 addCase(
   "Bilingual constraint dedup", "compact", "seg3", 3, 8,
@@ -192,8 +193,8 @@ addCase(
     { seq: 8, role: "tool", toolName: "pwsh", content: "noise log delta epsilon\n".repeat(100) },
   ],
   3,
-  ["必须保持零模型", "Do not call any model", "结论：采用确定性 Rust 生成器", "src/core.ts"],
-  ["顺便确认", "filler filler filler", "noise log delta epsilon"],
+  ["必须保持零模型与字节一致；不要删除 src/core.ts；目标版本 1.2.3。", "Do not call any model for clipping.", "结论：采用确定性 Rust 生成器"],
+  ["顺便确认", "filler filler", "noise log delta epsilon"],
 );
 const benchFailures = [];
 for (const c of cases) {
@@ -204,6 +205,7 @@ for (const c of cases) {
   if (!c.byteIdentical) benchFailures.push(c.name + ": not byte-identical");
   if (c.output.tokens > c.targetTokens) benchFailures.push(c.name + ": over target " + c.output.tokens + ">" + c.targetTokens);
   if (c.verifiedTokens !== c.output.tokens) benchFailures.push(c.name + ": verifiedTokens mismatch");
+  if (c.output.generatorVersion !== expectedVersion) benchFailures.push(c.name + ": unexpected generatorVersion " + c.output.generatorVersion);
 }
 if (benchFailures.length > 0) {
   console.error("clip quality benchmark failed: " + benchFailures.join("; "));
@@ -213,7 +215,7 @@ const bar = "=".repeat(80);
 const lines = [];
 lines.push(bar, "ContextClipLedger · 零模型 Rust 确定性剪报基准（v11）", bar);
 lines.push("生成方式：直接调用正式 clip_ledger.win32-x64-msvc.node 的 native generateClip；未启动 DSH、未调用模型。");
-lines.push("评分口径：budgetUse=实际输出 tokens / targetTokens；retainedFactsProxy=手工预期的保留事实命中数 / 总数（非独立 ground truth）；noiseLeak=预期噪声仍出现在正文的条数；deterministic=同输入两次字节一致。");
+lines.push("评分口径：budgetUse=实际输出 tokens / targetTokens；retainedFactsProxy=手工预期的保留事实命中数 / 总数（非独立 ground truth）；noiseLeak=正文命中的禁用标记个数（非完整噪声质量评估）；deterministic=同输入两次字节一致。");
 lines.push("", "汇总：");
 for (const c of cases) {
   const budgetUse = ((c.output.tokens / c.targetTokens) * 100).toFixed(1);

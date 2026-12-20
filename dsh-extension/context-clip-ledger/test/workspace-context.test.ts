@@ -3,7 +3,7 @@ import type { Session } from "@deepseek-ai/dsh-session";
 import { ClipLedgerCompactionEngine } from "../ts-dsh/compaction-engine.ts";
 
 describe("CompactionEngine workspace context wiring", () => {
-  it("reads workingDirectory and latest workspace/changes summary", async () => {
+  it("reads services through Cordis ctx.get without requiring inject", async () => {
     const session = {
       id: "s1",
       header: { cwd: "D:\\fallback-root" },
@@ -13,7 +13,8 @@ describe("CompactionEngine workspace context wiring", () => {
       ],
     } as unknown as Session;
     const calls: Array<{ sessionId: unknown; seq: unknown }> = [];
-    const ctx = {
+    const serviceReads: string[] = [];
+    const services: Record<string, unknown> = {
       workingDirectory: {
         get: (_session: Session) => "D:\\repo-root",
       },
@@ -25,6 +26,12 @@ describe("CompactionEngine workspace context wiring", () => {
             files: [{ path: "src/core.ts" }, { path: "src/ClipRuleService.java" }],
           };
         },
+      },
+    };
+    const ctx = {
+      get: (name: string) => {
+        serviceReads.push(name);
+        return services[name];
       },
     };
     const method = (
@@ -41,5 +48,6 @@ describe("CompactionEngine workspace context wiring", () => {
     expect(result.workspaceRoot).toBe("D:\\repo-root");
     expect(result.changedFiles).toEqual(["src/core.ts", "src/ClipRuleService.java"]);
     expect(calls).toEqual([{ sessionId: "s1", seq: 7 }]);
+    expect(serviceReads).toEqual(["workingDirectory", "workspaceChanges"]);
   });
 });

@@ -22,7 +22,8 @@
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
     "build:napi": "napi build --platform --release",
-    "test:rust": "cargo test --lib"
+    "test:rust": "cargo test --lib",
+    "test:clip-quality": "node scripts/simulations/clip-quality-benchmark.mjs && node scripts/simulations/clip-quality-sample.mjs && node scripts/simulations/clip-quality-semantic-sample.mjs"
   },
   "dependencies": {
     "yaml": "2.9.1",

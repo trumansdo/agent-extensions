@@ -9,10 +9,10 @@ DSH 0.3.0-rc.1 / rc.2 的剪报式上下文压缩 backend：常规 compact / cli
   - 成批装订（compact）：旧桌面一次剪成 seg{N} 页；
   - 日常补页（clip）：新增够了自动剪成一批 c{N} 页；
   - 整本重编（rebase）：底座顶到 ceiling 时自动重编成 R{N}；
-  - 以上全部由 Rust `src/clip.rs` 确定性生成（旧 `.node` 才回退到 `ts-core/deterministic-clip.ts`），不调用模型、不发 nudge。
+  - 以上全部由 Rust `src/clip.rs` 确定性生成（旧 `.node` 缺失 `generateClip` 时才回退到 `ts-core/deterministic-clip.ts` 的 v1 简化 fallback；fallback 不具备五语言结构骨架、自适应档位与工作区语义切片，属能力降级），不调用模型、不发 nudge。
   - Rust 生成器锁定栈：text-splitter / chunk / jieba-rs / opencc-jieba-rs / tree-sitter（Rust/Java/Python/TS/JS/JSON）/ regex / strsim / txtfp / petgraph / tiktoken 5.9.2。
 - 质量评估与输入输出：见 `CLIP_QUALITY_REPORT.md`、`target/clip-quality-sample.txt`、`target/clip-quality-cases.txt`；复现脚本 `scripts/simulations/clip-quality-sample.mjs` 与 `scripts/simulations/clip-quality-benchmark.mjs`。
-- v11 无索引轻量语义切片：CompactionEngine 通过 workingDirectory + 最新 workspace/changes 传入 workspaceRoot/changedFiles；本次调用内纯内存只读扫描，不写任何索引/缓存文件；演示见 target/clip-quality-semantic.txt。
+- v12 无索引轻量语义切片：CompactionEngine 通过 Cordis `ctx.get` 无注入依赖读取 workingDirectory 与最新 workspace/changes 摘要，把 workspaceRoot/changedFiles 传入原生 generateClip；本次调用内纯内存只读扫描，不写任何索引/缓存文件；演示见 target/clip-quality-semantic.txt。
 - 剪报页正文只含：原文片段 + 指针 + 省略标记 + 调阅指引，不生成摘要叙事；同输入字节一致；不截断原文。
 - 每次落页写紧邻四事件：compaction/start → compaction/summary（unmarked）→ user/message replace → compaction/end；被剪原文永不删除。
 - 模型可见文本一律剪报语言：报头、剪报册、桌上、档案馆；审计词只留在代码、事件、日志、规格。
@@ -31,7 +31,7 @@ DSH 0.3.0-rc.2 的 agent preset（dsh-web-app/presets/*.patch.yml）在各自隔
 
 面向普通用户，不需要手工改 ~/.dsh 的 profile patch；cordis.yml 只用于开发调试。
 
-先克隆仓库，再把插件包作为 bundle 安装到对应 profile：
+注意：仓库 `.gitignore` 忽略 `*.node` 与 `target/`，`CLIP_QUALITY_REPORT.md` 与 `target/clip-quality-*.txt` 中提到的原生模块和 `target/` 报告是本机构建产物，不随 git 仓库分发；全新克隆后需先按构建说明生成 `clip_ledger.win32-x64-msvc.node`。先克隆仓库，再把插件包作为 bundle 安装到对应 profile：
 
     git clone https://github.com/trumansdo/agent-extensions.git
     dsh plugin --profile desktop add link:<clone 目录>/dsh-extension/context-clip-ledger

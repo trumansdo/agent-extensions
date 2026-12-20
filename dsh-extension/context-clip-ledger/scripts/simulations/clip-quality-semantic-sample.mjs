@@ -4,6 +4,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
@@ -12,6 +13,8 @@ const req = createRequire(path.join(root, "package.json"));
 const native = req(path.join(root, "clip_ledger.win32-x64-msvc.node"));
 const engine = new native.ClipLedger(JSON.stringify({}));
 const fixture = path.join(root, "fixtures", "semantic-workspace");
+const snapshotRoot = path.join(root, "fixtures");
+const expectedVersion = "clip-rules-v12-rust";
 const modelId = "deepseek-chat";
 
 function snapshotTree(dir) {
@@ -35,6 +38,14 @@ function snapshotTree(dir) {
   return out.sort();
 }
 
+function gitStatus() {
+  try {
+    return execFileSync("git", ["status", "--porcelain"], { cwd: root, encoding: "utf8" });
+  } catch {
+    return "<git-status-unavailable>";
+  }
+}
+
 const changedFiles = ["src/core.ts", "src/ClipRuleService.java", "src/clip_rules.py"];
 const messages = [
   { seq: 1, role: "user", content: "必须保留 src/core.ts 的公开接口，并保持 Java ClipRuleService 与 Python ClipRules 的入口签名。", tokens: 0 },
@@ -43,20 +54,31 @@ const messages = [
 for (const m of messages) m.tokens = engine.countTokens(modelId, m.content);
 const originalTokens = messages.reduce((sum, m) => sum + m.tokens, 0);
 const payload = { kind: "compact", ref: "seg1", rangeStartSeq: 1, rangeEndSeq: 2, originalTokens, targetTokens: 700, modelId, workspaceRoot: fixture, changedFiles, messages };
-const before = snapshotTree(fixture);
+const before = snapshotTree(snapshotRoot);
+const gitBefore = gitStatus();
 const raw1 = engine.generateClip(JSON.stringify(payload));
 const raw2 = engine.generateClip(JSON.stringify(payload));
 const output = JSON.parse(raw1);
-const after = snapshotTree(fixture);
+const verifiedTokens = engine.countTokens(modelId, output.text);
+const after = snapshotTree(snapshotRoot);
+const gitAfter = gitStatus();
 const added = after.filter((entry) => !before.includes(entry));
 const removed = before.filter((entry) => !after.includes(entry));
 const treeUnchanged = JSON.stringify(before) === JSON.stringify(after);
+const gitUnchanged = gitBefore === gitAfter;
 const failures = [];
 if (raw1 !== raw2) failures.push("byteIdentical=false");
-if (!treeUnchanged) failures.push("fixture tree changed");
-if (!output.text.includes("变更上下文")) failures.push("missing 变更上下文");
-if (!output.text.includes("相关引用")) failures.push("missing 相关引用");
-if (!output.text.includes("相关测试")) failures.push("missing 相关测试");
+if (!treeUnchanged) failures.push("fixtures tree changed");
+if (!gitUnchanged) failures.push("git status changed");
+if (output.generatorVersion !== expectedVersion) failures.push("unexpected generatorVersion=" + output.generatorVersion);
+if (output.tokens > payload.targetTokens) failures.push("over target");
+if (verifiedTokens !== output.tokens) failures.push("tokenizer consistency mismatch");
+for (const required of ["变更上下文", "相关引用", "相关测试", "ClipService", "ClipRuleService", "ClipRules", "clipItems", "src/controller.ts", "tests/core.test.ts", "tests/ClipRuleServiceTest.java"]) {
+  if (!output.text.includes(required)) failures.push("missing " + required);
+}
+for (const forbidden of ["secretBody", "body = text.strip", "SECRET_"]) {
+  if (output.text.includes(forbidden)) failures.push("leaked " + forbidden);
+}
 if (failures.length > 0) {
   console.error("semantic sample failed: " + failures.join("; "));
   process.exit(1);
@@ -64,9 +86,10 @@ if (failures.length > 0) {
 
 const lines = [];
 lines.push("=".repeat(80));
-lines.push("ContextClipLedger 无索引文件轻量语义切片演示（clip-rules-v11-rust）");
+lines.push("ContextClipLedger 无索引文件轻量语义切片演示（" + expectedVersion + "）");
 lines.push("=".repeat(80));
-lines.push("生成方式：直接调用原生 generateClip；零模型；仅只读扫描工作区，所有符号/引用信息只在内存中，不写任何索引/缓存文件。");
+lines.push("生成方式：直接调用原生 generateClip；零模型；仅只读扫描工作区，所有符号/引用信息只在内存中。");
+lines.push("校验范围：fixtures/ 目录树内容 SHA-256 前后一致 + git status --porcelain 前后一致；不检测运行期间创建后立即删除的瞬时写入。");
 lines.push("workspaceRoot: fixtures/semantic-workspace");
 lines.push("changedFiles: " + changedFiles.join(", "));
 lines.push("", "--- 输入消息 ---");
@@ -74,9 +97,9 @@ for (const m of messages) {
   lines.push("", "[m" + m.seq + " | " + m.role + " | tokens≈" + m.tokens + "]", m.content);
 }
 lines.push("", "--- 压缩输出（原样）---", "", output.text);
-lines.push("", "--- 输出元数据 ---", JSON.stringify({ tokens: output.tokens, keptFragments: output.keptFragments, pointerLines: output.pointerLines, generatorVersion: output.generatorVersion, qualityProfile: output.qualityProfile, byteIdentical: raw1 === raw2 }, null, 2));
-lines.push("", "--- 无索引文件校验 ---", "fixtureSnapshotBefore: " + JSON.stringify(before, null, 2), "fixtureSnapshotAfter: " + JSON.stringify(after, null, 2), "addedEntries: " + JSON.stringify(added), "removedEntries: " + JSON.stringify(removed), "fixtureTreeUnchanged: " + treeUnchanged, "workspaceIndexFilesWritten: 0");
+lines.push("", "--- 输出元数据 ---", JSON.stringify({ tokens: output.tokens, verifiedTokens, keptFragments: output.keptFragments, pointerLines: output.pointerLines, generatorVersion: output.generatorVersion, qualityProfile: output.qualityProfile, byteIdentical: raw1 === raw2 }, null, 2));
+lines.push("", "--- 无索引文件校验 ---", "fixturesTreeUnchanged: " + treeUnchanged, "gitStatusUnchanged: " + gitUnchanged, "addedEntries: " + JSON.stringify(added), "removedEntries: " + JSON.stringify(removed), "fixturesFiles:", ...before.map((entry) => "  " + entry));
 
 const targetPath = path.join(root, "target", "clip-quality-semantic.txt");
 fs.writeFileSync(targetPath, lines.join("\n") + "\n", "utf8");
-console.log(JSON.stringify({ targetPath, bytes: fs.statSync(targetPath).size, bytesIdentical: raw1 === raw2, fixtureTreeUnchanged: treeUnchanged, addedEntries: added, removedEntries: removed, outputTokens: output.tokens, keptFragments: output.keptFragments, pointerLines: output.pointerLines }, null, 2));
+console.log(JSON.stringify({ targetPath, bytes: fs.statSync(targetPath).size, bytesIdentical: raw1 === raw2, fixturesTreeUnchanged: treeUnchanged, gitStatusUnchanged: gitUnchanged, addedEntries: added, removedEntries: removed, outputTokens: output.tokens, verifiedTokens, keptFragments: output.keptFragments, pointerLines: output.pointerLines }, null, 2));

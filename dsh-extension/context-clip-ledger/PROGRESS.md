@@ -1255,7 +1255,7 @@ node scripts/build-native.mjs -> clip_ledger.win32-x64-msvc.node (9,530,880 byte
 - 代码骨架进一步简洁化：省略标记改为 〔…〕 且跳过纯空行间隙；detailed 短函数阈值降为 1 行（多行函数体一律折叠）；保留五语言入口/字段/构造器/方法签名。
 - 小预算改用短调阅指引（完整指引仅 target>=512 且 <=target/4 时使用）；新增类别保底（短代码入口/关键散文/工具错误）、裁剪后真实 token 二次填充；过滤纯英文重复 filler。
 - 丰富样例 v9：compact 4841->1591（target1613，ratio3.04，detailed，25片段，5指针，五语言入口全保留）；clip 1623->260（target270，ratio6.24，balanced，6片段，1指针）；rebase 4841->289（target302，ratio16.75，compact，3片段，2指针，含约束+错误+Python签名）；全部 byteIdentical。
-- 新增 7 类基准 scripts/simulations/clip-quality-benchmark.mjs：Java 8/8、Rust 7/7、Python 9/9、TS+JS 6/6、diff 6/6、tight rebase 4/4、双语去重 4/4，合计关键事实 44/44、噪声泄漏 0、7/7 字节一致。
+- 新增 7 类基准 scripts/simulations/clip-quality-benchmark.mjs：Java 8/8、Rust 7/7、Python 9/9、TS+JS 6/6、diff 6/6、tight rebase 4/4、双语去重 4/4，合计关键事实 44/44（v9 历史口径；后续见 §24/§25）、噪声泄漏 0、7/7 字节一致。
 - 验证：Rust 57 passed；Vitest 22 files / 107 tests；tsc 0 error；正式 .node 为 33,375,232 bytes / SHA-256 702C55C4181291C013EE268C588A1CCB329DFE475E6C6276FB5C7A7A46A1CF8D。
 - 交付报告：CLIP_QUALITY_REPORT.md（副本 target/clip-quality-report.md）；输入输出文本 target/clip-quality-sample.txt 与 target/clip-quality-cases.txt。
 
@@ -1264,7 +1264,7 @@ node scripts/build-native.mjs -> clip_ledger.win32-x64-msvc.node (9,530,880 byte
 - ClipInput 新增可选 workspaceRoot/changedFiles（TS 类型同步透传）；不提供时行为与 v9 完全一致。
 - 启用时仅在本次 generateClip 调用内按需只读扫描：变更文件 + 同目录 + 测试文件 + 有界仓库源文件（最多 240 个、单文件 200KB、总量 4MB），用 tree-sitter 提取变更上下文符号（class/interface/struct/field/function/method/constructor），并按标识符+AST 收集相关引用与测试；全部结构只在内存中，无 SQLite/Tantivy/缓存/任何索引文件写入，生成器不调用模型。
 - 输出结构化线索：变更上下文 + 相关引用/相关测试（如 src/controller.ts、tests/core.test.ts、Java/Python 引用），不生成自然语言摘要、不展开函数体。
-- 演示脚本 scripts/simulations/clip-quality-semantic-sample.mjs（fixtures/semantic-workspace 静态源文件作为输入，输出 target/clip-quality-semantic.txt）：变更 TS/Java/Python 三个文件时输出 338 token，byteIdentical=true，fixture addedFiles=[]（前后文件列表一致，零索引文件）。
+- 演示脚本 scripts/simulations/clip-quality-semantic-sample.mjs（fixtures/semantic-workspace 静态源文件作为输入，输出 target/clip-quality-semantic.txt）：变更 TS/Java/Python 三个文件时输出 338 token（v10 初版；v12 最终为 364 token，见 §25），byteIdentical=true，fixture addedFiles=[]（前后文件列表一致，零索引文件）。
 - 验证：Rust 58 passed（新增 workspace_semantic_slice_is_in_memory_and_writes_no_index，校验确定性与目录前后不变）；Vitest 22 files/107 tests；tsc 0 error；正式 .node 为 33,462,272 bytes / SHA-256 60F7195344B7B73BF5A4EB9F36438E32364460C48C86AF13E7587F9AB506FEC5。
 
 ### 24. 自审修复：接线、无写入校验与测试诚实性（clip-rules-v11-rust，2026-12-20）
@@ -1274,5 +1274,21 @@ node scripts/build-native.mjs -> clip_ledger.win32-x64-msvc.node (9,530,880 byte
 - H3：新增 path_like_tokens 修复中文无空格相邻路径（必须保留src/core.ts；）的 changedFiles 回退，并补回归测试。
 - H4：TS fallback 版本明确为 clip-rules-v1-ts-fallback，deterministic-clip 测试断言具体版本；native-clip-archive 测试移除 it.skip 条件并在用例内断言原生方法存在，缺失即失败。
 - M1/M2：变更上下文输出符号定义行号（消除 WorkspaceSymbol.line 死字段）；引用扫描跳过声明名并将 target 按名字长度排序以减少短标识符噪声。
-- M3/M4：benchmark 指标改名为 retainedFactsProxy，移除必现的 R2 key（Tight rebase 3/3，总 43/43），脚本在保留/噪声/确定性/预算/verifiedTokens 回归时非零退出；sample 脚本也增加关键事实与预算断言。
+- M3/M4：benchmark 指标改名为 retainedFactsProxy，移除必现的 R2 key（Tight rebase 3/3，总 43/43，v11 口径；v12 最终为 50/50，见 §25），脚本在保留/噪声/确定性/预算/verifiedTokens 回归时非零退出；sample 脚本也增加关键事实与预算断言。
 - 验证：Rust 59 passed；Vitest 23 files / 108 tests；tsc 0 error；语义/基准/样例三脚本均 exit 0；正式 .node 33,475,584 bytes / SHA-256 59096E8DAE43B95978D1E0A45A4C8E89E5E33BB1C21F4536699ED929CF987638。
+
+### 25. 独立子代理审查后的修复（clip-rules-v12-rust，2026-12-20）
+
+- 实际启动 4 个独立 headless 代理审查（Rust 核心/测试脚本/TS 集成文档/黑盒对抗），依据其报告修复：
+  - Cordis 接线：resolveWorkspaceContext 改用 ctx.get 读取 workingDirectory/workspaceChanges，避免未注入服务被代理拒绝；workspace-context 测试改为验证 ctx.get 调用。
+  - 重复约束消失：先 apply_cross_message_redundancy_penalty 再 dedup，dedup 优先非冗余候选，保留最早出现核心约束；新增回归测试。
+  - 超长单行函数体泄漏：compact_code_line 截断超阈值单行函数体，五语言新增测试。
+  - 无围栏代码/未闭合围栏/无标签或带参数标签/未知语言：收紧 detect_code_language、无围栏代码不再进散文、未闭合围栏保留、normalize_lang 取首 token 并在 text/空标签时探测语言、未知语言使用结构化通用骨架；新增测试。
+  - 极小预算/超长 ref 超预算：移除 target 24 clamp；target<256 使用紧凑 header/页面指针/ultra 短指引；最终按 token 二分截断，确保 tokens<=target；新增 0/1/16/24/32 与 5000 字符 ref 测试。
+  - 工具错误误报：新增专用 is_tool_error_line，扫描前 2000 行，is_tool_error 候选不受 prose 上限影响；新增误报反例测试。
+  - 路径越界：relative_workspace_path/read_workspace_file 使用 canonicalize 并校验根包含，目录扫描跳过 symlink；junction 自动化测试仍缺。
+  - 约束去重支持英文句号与短约束；lexical/variable 声明按行为容器处理（箭头函数体折叠）；引用扫描跳过 import/package 与声明名；长签名支持至 12 行、递归深度至 12；清理死分支与未使用参数。
+  - 脚本与报告：移除写死的 workspaceIndexFilesWritten；semantic 校验 fixtures 父树内容 SHA-256 + git status 前后快照并断言具体符号/引用/测试；benchmark 扩展期望含完整约束/禁用部分噪声/版本检查；新增 npm run test:clip-quality；修正 fallback 降级披露、target 本地产物说明与 token 数。
+- 丰富样例 v12：compact 4841->1583（target1613，ratio3.06，25片段，5指针）；clip 1623->252（target270，ratio6.44，6片段）；rebase 4841->298（target302，ratio16.24，4片段，2指针）；均 byteIdentical。
+- 7 类基准 v12 全部通过：Java 10/10、Rust 9/9、Python 11/11、TS+JS 7/7、diff 7/7、tight rebase 3/3、双语 3/3，合计 50/50 代理事实、禁用标记命中 0、7/7 一致；语义演示 364 token，fixturesTreeUnchanged=true、gitStatusUnchanged=true。
+- 验证：Rust 67 passed；Vitest 23 files / 108 tests；tsc 0 error；npm run test:clip-quality exit 0；正式 .node 33,499,136 bytes / SHA-256 E5BE055E2B8D9D5DB5B156329F8AE0FDFE13FC3A46028D4E0D2E7C8661D88605。

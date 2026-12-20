@@ -1,8 +1,8 @@
 # ContextClipLedger 剪报质量评估与交付报告
 
-版本：clip-rules-v11-rust  
+版本：clip-rules-v12-rust  
 日期：2026-12-20  
-结论：在零模型、确定性生成、不得用模型生成摘要调用 DSH 的约束下，v11 是我认为当前合理的压缩比与质量平衡点。对代码修改任务，关键约束、决策、工具错误、五语言（Rust/Java/Python/TS/JS）代码入口与结构优先保留；代码块只留结构骨架，不展开函数/方法体；细节通过剪报指针回查档案馆。
+结论：在零模型、确定性生成、不得用模型生成摘要调用 DSH 的约束下，v12 是我认为当前合理的压缩比与质量平衡点。对代码修改任务，关键约束、决策、工具错误、五语言（Rust/Java/Python/TS/JS）代码入口与结构优先保留；代码块只留结构骨架，不展开函数/方法体；细节通过剪报指针回查档案馆。
 
 ## 0. 交付物与约束遵守
 
@@ -14,7 +14,7 @@
 - 复现脚本：
   - scripts/simulations/clip-quality-sample.mjs
   - scripts/simulations/clip-quality-benchmark.mjs
-- 本报告同时保存于 target/clip-quality-report.md 与仓库根目录 CLIP_QUALITY_REPORT.md。
+- 本报告随仓库根目录 CLIP_QUALITY_REPORT.md 提交；target/ 下副本与 target/clip-quality-*.txt 是本机构建/运行产物（被 .gitignore 忽略，不随仓库分发）。
 
 ## 1. 最终平衡策略
 
@@ -43,9 +43,9 @@
 
 | 场景 | 档位 | 输入→输出 | 目标 | 压缩比 | 保留片段 | 指针 | 字节一致 |
 |---|---|---:|---:|---:|---:|---:|---|
-| compact (ratio3) | detailed | 4841→1591 | 1613 | 3.04:1 | 25 | 5 | 是 |
-| clip (ratio6) | balanced | 1623→260 | 270 | 6.24:1 | 6 | 1 | 是 |
-| rebase (ratio16) | compact | 4841→289 | 302 | 16.75:1 | 3 | 2 | 是 |
+| compact (ratio3) | detailed | 4841→1583 | 1613 | 3.06:1 | 25 | 5 | 是 |
+| clip (ratio6) | balanced | 1623→252 | 270 | 6.44:1 | 6 | 1 | 是 |
+| rebase (ratio16) | compact | 4841→298 | 302 | 16.24:1 | 4 | 2 | 是 |
 
 - compact：二进制/结构/约束/工具错误/决策/五语言入口全部保留：Rust 结构体字段与 impl、Python def、Java class+构造器+方法签名、TS interface+function、JS function；m4 长函数体折叠为 〔…〕；m5/m9/m15 各 3 条错误/失败摘要；5 个指针。
 - clip（6:1）：保留旧任务约束、m13 新约束、Python def 签名、m15 三条错误、页面指针。
@@ -55,15 +55,15 @@
 
 | 用例 | 档位 | 输入→输出 | 目标 | 压缩比 | 预算利用 | 保留事实代理 | 噪声泄漏 | 一致 |
 |---|---|---:|---:|---:|---:|---:|---:|---|
-| Java compact | detailed | 509→162 | 169 | 3.14:1 | 95.9% | 8/8 | 0 | 是 |
-| Rust compact | detailed | 632→205 | 210 | 3.08:1 | 97.6% | 7/7 | 0 | 是 |
-| Python compact | detailed | 628→206 | 209 | 3.05:1 | 98.6% | 9/9 | 0 | 是 |
-| TypeScript + JavaScript compact | detailed | 844→211 | 281 | 4.00:1 | 75.1% | 6/6 | 0 | 是 |
-| Diff review compact | detailed | 663→189 | 221 | 3.51:1 | 85.5% | 6/6 | 0 | 是 |
-| Tight rebase with old clip | balanced | 867→164 | 173 | 5.29:1 | 94.8% | 3/3 | 0 | 是 |
-| Bilingual constraint dedup | balanced | 752→137 | 250 | 5.49:1 | 54.8% | 4/4 | 0 | 是 |
+| Java compact | detailed | 509→160 | 169 | 3.18:1 | 94.7% | 10/10 | 0 | 是 |
+| Rust compact | detailed | 632→191 | 210 | 3.31:1 | 91.0% | 9/9 | 0 | 是 |
+| Python compact | detailed | 628→195 | 209 | 3.22:1 | 93.3% | 11/11 | 0 | 是 |
+| TypeScript + JavaScript compact | detailed | 844→203 | 281 | 4.16:1 | 72.2% | 7/7 | 0 | 是 |
+| Diff review compact | detailed | 663→156 | 221 | 4.25:1 | 70.6% | 7/7 | 0 | 是 |
+| Tight rebase with old clip | balanced | 867→156 | 173 | 5.56:1 | 90.2% | 3/3 | 0 | 是 |
+| Bilingual constraint dedup | balanced | 752→104 | 250 | 7.23:1 | 41.6% | 3/3 | 0 | 是 |
 
-累计手工保留事实代理 43/43（非独立 ground truth；包含输入约束/工具错误保留检查；不代表真实任务成功率），噪声泄漏 0，7/7 字节一致。预算利用低于 100% 的用例是因为不再有足够价值的内容可放，而不是为了填满预算引入 filler。
+累计手工保留事实代理 50/50（非独立 ground truth；包含完整约束/工具错误/代码入口保留检查；不代表真实任务成功率），禁用标记噪声命中 0，7/7 字节一致。预算利用低于 100% 的用例是因为不再有足够价值的内容可放，而不是为了填满预算引入 filler。
 
 ## 3. 五语言质量评估
 
@@ -74,10 +74,10 @@
 
 ## 4. 验证
 
-- Rust 单测：59 passed（含五语言入口签名与函数体折叠回归、工具错误优先级、近重复约束句去重、自适应档位、无写入语义切片与中文相邻路径回退等）。
+- Rust 单测：67 passed（含五语言入口签名长单行折叠、无围栏/未闭合围栏、重复约束保留、工具错误误报、极小预算、跨消息去重、无写入语义切片与路径回退等）。
 - Vitest：23 files / 108 tests passed。
 - TypeScript 类型检查：0 error。
-- 正式原生模块：clip_ledger.win32-x64-msvc.node，33,475,584 bytes，SHA-256 59096E8DAE43B95978D1E0A45A4C8E89E5E33BB1C21F4536699ED929CF987638。
+- 正式原生模块：clip_ledger.win32-x64-msvc.node，33,499,136 bytes，SHA-256 E5BE055E2B8D9D5DB5B156329F8AE0FDFE13FC3A46028D4E0D2E7C8661D88605。
 
 ## 5. 诚实边界
 
@@ -97,9 +97,25 @@
 
 重新生成后，输入输出文本位于 target/clip-quality-sample.txt 与 target/clip-quality-cases.txt。
 
-## 7. v11 补充：无索引文件的轻量语义切片（含审查修复）
+## 7. v12 补充：无索引文件的轻量语义切片（含独立代理审查修复）
 
-- 可选输入 workspaceRoot/changedFiles；不提供时不改变原有行为。CompactionEngine 已通过 workingDirectory + 最新 workspace/changes 摘要把二者接入原生 generateClip。
+- 可选输入 workspaceRoot/changedFiles；不提供时不改变原有行为。CompactionEngine 通过 Cordis ctx.get 无注入依赖读取 workingDirectory 与最新 workspace/changes 摘要，把二者接入原生 generateClip。
 - 纯内存按需只读扫描，不写 SQLite/Tantivy/缓存/索引文件；有界读取（240 文件/200KB/4MB）。
 - 提取变更上下文符号与相关引用/测试，输出结构化行而非模型摘要；符号上下文包含定义行号；演示见 target/clip-quality-semantic.txt。
-- 无索引文件校验升级：fixture 快照包含目录+文件内容 hash；脚本校验失败非零退出。TS fallback 明确标记为 clip-rules-v1-ts-fallback，原生测试不再静默 skip。
+- 无索引文件校验升级：fixture 父目录树内容 SHA-256 + git status 前后快照；脚本断言具体符号/引用/测试并校验预算、版本与 token 一致性，失败非零退出；移除写死的 workspaceIndexFilesWritten 字段。TS fallback 明确标记为 clip-rules-v1-ts-fallback 并在降级时告警，原生测试不再静默 skip。
+
+## 8. 独立子代理审查与修复（2026-12-20）
+
+- 通过 dsh --profile headless + 临时启用 credentials-local 的 patch 实际启动 4 个独立 headless 代理（Rust 核心与语义切片、测试与脚本真实性、TS 集成与文档一致性、黑盒对抗输入）；提示词只给路径与中性问题，不含预先结论。
+- 已按代理报告修复：
+  - Cordis 未注入服务导致 workspaceRoot/changedFiles 取不到 → 改用 Cordis ctx.get 无注入依赖读取 workingDirectory/workspaceChanges，并更新测试模拟 ctx.get。
+  - 重复约束导致核心约束消失 → 先做冗余标注再 dedup，dedup 优先保留非冗余/最早代表；新增回归测试。
+  - 超长单行函数体泄漏 → 新增 compact_code_line 截断单行函数体；新增五语言回归测试。
+  - 无围栏代码/未闭合围栏/带参数标签/未知语言 → 收紧语言探测、无围栏代码跳过散文、未闭合围栏保留、标签取首 token/内容探测、未知语言用结构化通用骨架；新增测试。
+  - 极小 target 与超长 ref 超预算 → 去掉 24 下限、紧凑 header/pointer/guide、最终按 token 二分截断；新增 target 0/1/16/24/32 + 5000 字符 ref 测试。
+  - 工具错误误报与上限冲突 → 专用错误行匹配、扫描前 2000 行、工具错误不受 prose 上限影响；新增测试。
+  - 路径越界 → canonicalize 根与候选并拒绝工作区外文件、目录扫描跳过 symlink/junction；尚缺 Windows junction 自动化测试。
+  - 约束去重英文句号/短句、箭头函数体泄漏、导入/声明名计为引用、长签名/深度、死代码与未使用参数等问题已修复。
+  - 脚本：移除写死的 workspaceIndexFilesWritten，改为 fixtures 父树 SHA-256 + git status 前后快照；增强具体符号/引用/测试断言、完整约束期望、禁用标记、版本与 token 一致性检查；失败非零退出。
+  - 文档：修正 PROGRESS token 数、报告指标口径、target 为本地构建产物、fallback 降级披露与陈旧注释。
+- 仍明确保留的边界：语义引用仍为词法+AST 启发式（已跳过 import/声明，但无类型解析）；扫描有界（240 文件/200KB/4MB）可能漏远处引用；未闭合旧剪报页续行与区间反向未校验；瞬时写入无法由前后快照证明；质量指标是手工代理，不是真实 LLM 任务成功率。

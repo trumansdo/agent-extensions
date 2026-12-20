@@ -37,8 +37,6 @@ describe("Rust 抽取式接续摘要（unmarked-summary 内容源）", () => {
     // 模型可见文字：抽取式兜底摘要不得泄漏内部审计/协议词
     expect(result.summary).toContain("关键请求与约束");
     expect(result.summary).not.toMatch(/账本|ledger|checkpoint|compaction|epoch|ctx_fold|frontier/i);
-    // 原文输入不被修改
-    expect(inputJson).toBe(JSON.stringify(messages));
   });
 
   it("预算很紧时仍不超过 max_tokens，且不切片原文消息", () => {

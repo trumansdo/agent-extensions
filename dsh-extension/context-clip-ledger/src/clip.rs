@@ -30,7 +30,7 @@ use txtfp::{Canonicalizer, WordTokenizer};
 
 use crate::tokenizer::Tokenizer;
 
-pub const CLIP_GENERATOR_VERSION: &str = "clip-rules-v11-rust";
+pub const CLIP_GENERATOR_VERSION: &str = "clip-rules-v12-rust";
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -93,6 +93,7 @@ struct Candidate {
     line: String,
     text: String,
     is_code: bool,
+    is_tool_error: bool,
     is_page_pointer: bool,
     is_redundant: bool,
 }
@@ -486,9 +487,11 @@ fn extract_fenced_blocks(content: &str) -> Vec<(String, String)> {
             code.push('\n');
         }
     }
+    if in_block && !code.trim().is_empty() {
+        blocks.push((lang, code));
+    }
     blocks
 }
-
 fn detect_code_language(content: &str) -> Option<&'static str> {
     let trimmed = content.trim_start();
     if (trimmed.starts_with('{') || trimmed.starts_with('['))
@@ -497,30 +500,43 @@ fn detect_code_language(content: &str) -> Option<&'static str> {
         return Some("json");
     }
     let has_rust = (content.contains("fn ") || content.contains("pub fn"))
-        && (content.contains("struct ") || content.contains("impl ") || content.contains("use "));
+        && (content.contains("struct ")
+            || content.contains("impl ")
+            || content.contains("use ")
+            || content.contains("pub fn"));
     if has_rust {
         return Some("rust");
     }
     if content.contains("import java.")
         || content.contains("private final ")
         || content.contains("public static void main(")
-        || (content.contains("package ") && content.contains(';'))
+        || (content.contains("package ")
+            && content.contains(';')
+            && (content.contains("class ") || content.contains("interface ")))
     {
         return Some("java");
     }
-    if (content.contains("interface ")
-        || content.contains("function ")
-        || content.contains("import "))
-        && (content.contains('{') || content.contains(';'))
-    {
+    let ts_decl = content.contains("interface ")
+        || content.contains("class ")
+        || content.contains("export ")
+        || content.contains("const ")
+        || content.contains("let ")
+        || (content.contains("function ") && content.contains('('))
+        || (content.contains("type ") && content.contains('='));
+    if ts_decl && (content.contains('{') || content.contains("=>") || content.contains(';')) {
         return Some("typescript");
     }
-    if content.contains("def ") || content.contains("import ") {
+    let has_python = content.lines().any(|line| {
+        let trimmed = line.trim_start();
+        (trimmed.starts_with("def ") && trimmed.contains(':'))
+            || trimmed.starts_with("import ")
+            || trimmed.starts_with("from ")
+    });
+    if has_python {
         return Some("python");
     }
     None
 }
-
 #[derive(Clone, Debug)]
 struct CodeBlock {
     lang: String,
@@ -529,7 +545,11 @@ struct CodeBlock {
 }
 
 fn normalize_lang(lang: &str) -> String {
-    match lang.trim().to_ascii_lowercase().as_str() {
+    let first = lang.trim().split_whitespace().next().unwrap_or("");
+    let cleaned = first
+        .trim_matches(|ch: char| matches!(ch, '{' | '}' | '.' | '`'))
+        .to_ascii_lowercase();
+    match cleaned.as_str() {
         "" => "text".to_string(),
         "rs" => "rust".to_string(),
         "ts" => "typescript".to_string(),
@@ -541,7 +561,6 @@ fn normalize_lang(lang: &str) -> String {
         other => other.to_string(),
     }
 }
-
 fn looks_like_diff(code: &str) -> bool {
     let mut saw_hunk = false;
     let mut saw_file = false;
@@ -656,6 +675,8 @@ fn is_behavior_container(kind: &str) -> bool {
             | "class_declaration"
             | "abstract_class_declaration"
             | "class_definition"
+            | "lexical_declaration"
+            | "variable_declaration"
     )
 }
 
@@ -717,7 +738,7 @@ fn select_header_lines(
     let start = node.start_position().row.min(lines.len() - 1);
     let end = node.end_position().row.min(lines.len() - 1);
     selected.insert(start);
-    let max_row = (start + 3).min(end);
+    let max_row = (start + 11).min(end);
     for row in start..=max_row {
         let trimmed = lines[row].trim();
         selected.insert(row);
@@ -734,7 +755,7 @@ fn walk_code_structure(
     selected: &mut std::collections::BTreeSet<usize>,
     depth: usize,
 ) {
-    if depth > 6 || lines.is_empty() || selected.len() > profile.max_code_lines * 2 {
+    if depth > 12 || lines.is_empty() || selected.len() > profile.max_code_lines * 2 {
         return;
     }
     let start = node.start_position().row.min(lines.len() - 1);
@@ -803,6 +824,40 @@ fn walk_code_structure(
         walk_code_structure(child, lines, lang, profile, selected, depth + 1);
     }
 }
+fn compact_code_line(line: &str, max_chars: usize) -> String {
+    if line.chars().count() <= max_chars {
+        return line.to_string();
+    }
+    let trimmed = line.trim_start();
+    let leading_len = line.len().saturating_sub(trimmed.len());
+    let leading = &line[..leading_len];
+    if let Some(brace) = trimmed.find('{') {
+        if trimmed[brace..].contains('}') {
+            let prefix = trimmed[..=brace].trim_end();
+            return format!("{} {} 〔…〕 }}", leading, prefix);
+        }
+    }
+    let is_python_decl = trimmed.starts_with("def ")
+        || trimmed.starts_with("async def ")
+        || trimmed.starts_with("class ");
+    if is_python_decl {
+        let colon_pos = trimmed
+            .find("):")
+            .map(|position| position + 1)
+            .or_else(|| trimmed.rfind(':'));
+        if let Some(colon) = colon_pos {
+            if colon < trimmed.len() {
+                let prefix = trimmed[..=colon].trim_end();
+                return format!("{} {} 〔…〕", leading, prefix);
+            }
+        }
+    }
+    format!(
+        "{} {}",
+        leading,
+        cap_chars(trimmed, max_chars.saturating_sub(4)).trim_end()
+    )
+}
 fn parse_code_skeleton(lang: &str, code: &str, profile: &QualityProfile) -> (String, bool) {
     let Some(language) = parser_language(lang) else {
         return (String::new(), false);
@@ -837,7 +892,10 @@ fn parse_code_skeleton(lang: &str, code: &str, profile: &QualityProfile) -> (Str
                 omitted = true;
             }
         }
-        out.push(lines[row].trim_end().to_string());
+        out.push(compact_code_line(
+            lines[row].trim_end(),
+            profile.short_function_chars,
+        ));
         last = Some(row);
     }
     if let Some(previous) = last {
@@ -858,6 +916,59 @@ fn parse_code_skeleton(lang: &str, code: &str, profile: &QualityProfile) -> (Str
     }
     (out.join("\n"), omitted)
 }
+fn generic_code_skeleton(code: &str, profile: &QualityProfile) -> String {
+    let mut out: Vec<String> = Vec::new();
+    let mut omitted = false;
+    for raw in code.lines() {
+        let line = raw.trim_end();
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let lead = line.chars().take_while(|ch| ch.is_whitespace()).count();
+        let shallow = lead <= 4;
+        let looks_decl = trimmed.starts_with("package ")
+            || trimmed.starts_with("import ")
+            || trimmed.starts_with("using ")
+            || trimmed.starts_with("include ")
+            || trimmed.starts_with("namespace ")
+            || (shallow
+                && (trimmed.starts_with('@')
+                    || trimmed.contains("class ")
+                    || trimmed.contains("interface ")
+                    || trimmed.contains("struct ")
+                    || trimmed.contains("enum ")
+                    || trimmed.contains("record ")
+                    || trimmed.contains("fun ")
+                    || trimmed.contains("fn ")
+                    || trimmed.contains("function ")
+                    || trimmed.contains("def ")
+                    || trimmed.starts_with("public ")
+                    || trimmed.starts_with("private ")
+                    || trimmed.starts_with("protected ")
+                    || trimmed.starts_with("val ")
+                    || trimmed.starts_with("var ")
+                    || trimmed.ends_with('{')
+                    || trimmed == "}"));
+        if looks_decl {
+            if omitted && !out.is_empty() && !trimmed.starts_with('}') {
+                out.push("〔…〕".to_string());
+            }
+            out.push(line.to_string());
+            omitted = false;
+            if out.len() >= profile.max_code_lines {
+                omitted = true;
+                break;
+            }
+        } else {
+            omitted = true;
+        }
+    }
+    if omitted && !out.is_empty() && out.last().is_none_or(|line| line != "〔…〕") {
+        out.push("〔…〕".to_string());
+    }
+    out.join("\n")
+}
 fn build_code_block(raw_lang: &str, code: &str, profile: &QualityProfile) -> Option<CodeBlock> {
     let code = code.trim_matches('\n');
     if code.trim().is_empty() {
@@ -874,7 +985,14 @@ fn build_code_block(raw_lang: &str, code: &str, profile: &QualityProfile) -> Opt
             text,
         });
     }
-    let lang = normalize_lang(raw_lang);
+    let normalized = normalize_lang(raw_lang);
+    let lang = if parser_language(&normalized).is_some() {
+        normalized
+    } else if normalized == "text" || raw_lang.trim().is_empty() {
+        detect_code_language(code).map_or(normalized, |detected| detected.to_string())
+    } else {
+        normalized
+    };
     if parser_language(&lang).is_some() {
         let (skeleton, truncated) = parse_code_skeleton(&lang, code, profile);
         if !skeleton.trim().is_empty() {
@@ -885,31 +1003,16 @@ fn build_code_block(raw_lang: &str, code: &str, profile: &QualityProfile) -> Opt
             });
         }
     }
-    let all_lines: Vec<&str> = code
-        .lines()
-        .map(|line| line.trim_end())
-        .filter(|line| !line.trim().is_empty())
-        .collect();
-    if all_lines.is_empty() {
+    let text = generic_code_skeleton(code, profile);
+    if text.trim().is_empty() {
         return None;
-    }
-    let limit = profile.max_code_lines.min(24);
-    let mut chosen: Vec<String> = all_lines
-        .iter()
-        .take(limit)
-        .map(|line| line.to_string())
-        .collect();
-    let truncated = all_lines.len() > limit;
-    if truncated {
-        chosen.push(format!("〔其余 {} 行省略〕", all_lines.len() - limit));
     }
     Some(CodeBlock {
         lang,
-        text: chosen.join("\n"),
-        truncated,
+        text,
+        truncated: true,
     })
 }
-
 fn code_blocks(content: &str, profile: &QualityProfile) -> Vec<CodeBlock> {
     let mut out = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
@@ -950,6 +1053,7 @@ fn push_candidate(
         line,
         text,
         is_code,
+        is_tool_error: false,
         is_page_pointer: false,
         is_redundant: false,
     });
@@ -970,22 +1074,36 @@ fn push_clip_block(
     let score = score_fragment(&text, "clip", message_index, false, &[]);
     push_candidate(raw, order, Section::Keep, seq, score, rendered, text, false);
 }
+fn is_tool_error_line(line: &str) -> bool {
+    let trimmed = line.trim_start();
+    let lower = trimmed.to_ascii_lowercase();
+    trimmed.starts_with("error")
+        || trimmed.starts_with("Error")
+        || trimmed.starts_with("ERROR")
+        || trimmed.starts_with("FAIL")
+        || trimmed.starts_with("Traceback")
+        || trimmed.starts_with("panic")
+        || lower.starts_with("fatal")
+        || lower.starts_with("exception")
+        || lower.contains("error:")
+        || lower.contains("error[")
+        || lower.contains(": error")
+        || lower.contains("failed")
+        || lower.contains("failure")
+        || lower.contains("assertionerror")
+        || lower.contains("traceback")
+        || lower.contains("panic:")
+        || lower.contains("panicked at")
+        || lower.contains(" test failed")
+        || lower.contains("tests failed")
+        || lower.contains("1 failed")
+}
 fn tool_error_lines(content: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
-    for raw in content.lines().take(200) {
+    for raw in content.lines().take(2000) {
         let line = clean_line(raw);
-        if line.is_empty() {
-            continue;
-        }
-        let lower = line.to_ascii_lowercase();
-        let is_error = constraint_re().is_match(&line)
-            || lower.contains("assertionerror")
-            || lower.contains("traceback")
-            || lower.contains("panic")
-            || lower.contains("fail")
-            || line.contains("FAIL");
-        if !is_error {
+        if line.is_empty() || !is_tool_error_line(&line) {
             continue;
         }
         let capped = cap_chars(&line, 280);
@@ -1128,21 +1246,30 @@ fn relative_workspace_path(raw: &str, root: &Path) -> Option<String> {
         }
     }
     let rel = parts.join("/");
-    if rel.is_empty() || !root.join(&rel).is_file() {
+    if rel.is_empty() {
+        return None;
+    }
+    let canonical_root = std::fs::canonicalize(root).ok()?;
+    let canonical_path = std::fs::canonicalize(root.join(&rel)).ok()?;
+    if !canonical_path.starts_with(&canonical_root) || !canonical_path.is_file() {
         return None;
     }
     Some(rel)
 }
 
 fn read_workspace_file(root: &Path, rel: &str) -> Option<String> {
+    let canonical_root = std::fs::canonicalize(root).ok()?;
     let path = root.join(rel);
-    let meta = std::fs::metadata(&path).ok()?;
+    let canonical = std::fs::canonicalize(&path).ok()?;
+    if !canonical.starts_with(&canonical_root) {
+        return None;
+    }
+    let meta = std::fs::metadata(&canonical).ok()?;
     if !meta.is_file() || meta.len() as usize > MAX_SEMANTIC_FILE_BYTES {
         return None;
     }
-    std::fs::read_to_string(&path).ok()
+    std::fs::read_to_string(&canonical).ok()
 }
-
 fn parse_workspace_tree(lang: &str, code: &str) -> Option<tree_sitter::Tree> {
     let language = parser_language(lang)?;
     let mut parser = TsParser::new();
@@ -1303,6 +1430,14 @@ fn enclosing_label(node: tree_sitter::Node, code: &str) -> Option<String> {
 fn is_declaration_name(node: tree_sitter::Node) -> bool {
     if let Some(parent) = node.parent() {
         let kind = parent.kind();
+        if matches!(
+            kind,
+            "variable_declarator" | "import_specifier" | "namespace_import" | "import_clause"
+        ) {
+            if let Some(name) = parent.child_by_field_name("name") {
+                return name.id() == node.id();
+            }
+        }
         if is_container_kind(kind)
             || is_behavior_container(kind)
             || is_function_kind(kind)
@@ -1315,7 +1450,23 @@ fn is_declaration_name(node: tree_sitter::Node) -> bool {
     }
     false
 }
-
+fn in_import_or_package_context(node: tree_sitter::Node) -> bool {
+    let mut current = node.parent();
+    while let Some(parent) = current {
+        let kind = parent.kind();
+        if kind == "package_declaration"
+            || is_import_kind(kind)
+            || matches!(
+                kind,
+                "import_specifier" | "import_clause" | "named_imports" | "namespace_import"
+            )
+        {
+            return true;
+        }
+        current = parent.parent();
+    }
+    false
+}
 fn collect_workspace_refs(
     node: tree_sitter::Node,
     code: &str,
@@ -1334,16 +1485,7 @@ fn collect_workspace_refs(
     ) {
         if let Ok(text) = node.utf8_text(code.as_bytes()) {
             let name = text.trim();
-            let mut in_package = false;
-            let mut ancestor = node.parent();
-            while let Some(parent) = ancestor {
-                if parent.kind() == "package_declaration" {
-                    in_package = true;
-                    break;
-                }
-                ancestor = parent.parent();
-            }
-            if !in_package
+            if !in_import_or_package_context(node)
                 && !is_declaration_name(node)
                 && targets.iter().any(|target| target == name)
             {
@@ -1392,7 +1534,14 @@ fn collect_workspace_source_files(root: &Path, changed: &[String]) -> Vec<String
                 .and_then(|value| value.to_str())
                 .unwrap_or("")
                 .to_string();
-            if path.is_dir() {
+            let file_type = match std::fs::symlink_metadata(&path) {
+                Ok(meta) => meta.file_type(),
+                Err(_) => continue,
+            };
+            if file_type.is_symlink() {
+                continue;
+            }
+            if file_type.is_dir() {
                 if matches!(
                     name.as_str(),
                     ".git"
@@ -1413,11 +1562,13 @@ fn collect_workspace_source_files(root: &Path, changed: &[String]) -> Vec<String
                     continue;
                 }
                 dirs.push(path);
-            } else if let Ok(rel) = path.strip_prefix(root) {
-                if let Some(rel) = rel.to_str() {
-                    let rel = rel.replace('\\', "/");
-                    if source_lang_for_path(&rel).is_some() {
-                        all.push(rel);
+            } else if file_type.is_file() {
+                if let Ok(rel) = path.strip_prefix(root) {
+                    if let Some(rel) = rel.to_str() {
+                        let rel = rel.replace('\\', "/");
+                        if source_lang_for_path(&rel).is_some() {
+                            all.push(rel);
+                        }
                     }
                 }
             }
@@ -1704,6 +1855,9 @@ fn extract_candidates(
                     line,
                     false,
                 );
+                if let Some(candidate) = raw.last_mut() {
+                    candidate.is_tool_error = true;
+                }
             }
             continue;
         }
@@ -1787,6 +1941,10 @@ fn extract_candidates(
         }
 
         let keywords = top_keywords(&message.content);
+        let has_fence = message
+            .content
+            .lines()
+            .any(|line| line.trim_start().starts_with("```"));
         let blocks = code_blocks(&message.content, profile);
         for block in &blocks {
             let title = if block.truncated {
@@ -1807,7 +1965,11 @@ fn extract_candidates(
                 true,
             );
         }
-        let prose = prose_without_code_fences(&message.content);
+        let prose = if !has_fence && !blocks.is_empty() {
+            String::new()
+        } else {
+            prose_without_code_fences(&message.content)
+        };
         let fragments = split_fragments(&prose, 280);
         for fragment in &fragments {
             if is_repetitive_filler(fragment) {
@@ -1866,10 +2028,15 @@ fn extract_candidates(
         .last()
         .map(|m| m.seq)
         .unwrap_or(input.range_end_seq);
-    let page_pointer = format!(
-        "- m{}–m{}（本页旧报）：整段都收进档案馆，调阅编号 \"{}\"。",
-        first_seq, last_seq, input.page_ref
-    );
+    let display_ref = cap_chars(input.page_ref.trim(), 96);
+    let page_pointer = if input.target_tokens < 256 {
+        format!("- m{}–m{}（旧报 \"{}\"）", first_seq, last_seq, display_ref)
+    } else {
+        format!(
+            "- m{}–m{}（本页旧报，调阅 \"{}\"）。",
+            first_seq, last_seq, display_ref
+        )
+    };
     push_candidate(
         &mut raw,
         &mut order,
@@ -1920,7 +2087,11 @@ fn dedup_candidates(raw: Vec<Candidate>) -> Vec<Candidate> {
             keeps.push(candidate);
         }
     }
-    keeps.sort_by(priority);
+    keeps.sort_by(|left, right| {
+        left.is_redundant
+            .cmp(&right.is_redundant)
+            .then_with(|| priority(left, right))
+    });
 
     let fp = SimHashFingerprinter::new(Canonicalizer::default(), WordTokenizer);
     let mut exact: HashSet<String> = HashSet::new();
@@ -1938,9 +2109,6 @@ fn dedup_candidates(raw: Vec<Candidate>) -> Vec<Candidate> {
         if char_len >= 8 {
             let a = cap_chars(&key, 160);
             for previous in selected.iter().rev().take(40) {
-                if previous.section != Section::Keep {
-                    continue;
-                }
                 let b = cap_chars(&normalized_key(&previous.text), 160);
                 if normalized_levenshtein(&a, &b) >= 0.90 {
                     duplicate = true;
@@ -2033,7 +2201,7 @@ fn push_constraint_sentence(current: &mut String, out: &mut Vec<String>) {
     let trimmed = current.trim();
     if !trimmed.is_empty() && constraint_re().is_match(trimmed) {
         let key = normalize_sentence_key(trimmed);
-        if key.chars().count() >= 8 {
+        if key.chars().count() >= 4 {
             out.push(key);
         }
     }
@@ -2043,8 +2211,11 @@ fn push_constraint_sentence(current: &mut String, out: &mut Vec<String>) {
 fn constraint_sentence_keys(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut current = String::new();
-    for ch in text.chars() {
-        if matches!(ch, '\n' | '。' | '；' | ';' | '！' | '!' | '？' | '?') {
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        let hard_break = matches!(ch, '\n' | '。' | '；' | ';' | '！' | '!' | '？' | '?');
+        let sentence_dot = ch == '.' && chars.peek().is_none_or(|next| next.is_whitespace());
+        if hard_break || sentence_dot {
             push_constraint_sentence(&mut current, &mut out);
         } else {
             current.push(ch);
@@ -2059,9 +2230,9 @@ fn constraint_owner_for(key: &str, owners: &[(String, u64)]) -> Option<u64> {
     if let Some((_, seq)) = owners.iter().find(|(seen, _)| seen == key) {
         return Some(*seq);
     }
-    if key.chars().count() >= 12 {
+    if key.chars().count() >= 8 {
         for (seen, seq) in owners {
-            if seen.chars().count() >= 12 && normalized_levenshtein(key, seen) >= 0.88 {
+            if seen.chars().count() >= 8 && normalized_levenshtein(key, seen) >= 0.88 {
                 return Some(*seq);
             }
         }
@@ -2223,6 +2394,33 @@ fn count_tokens(tokenizer: &Tokenizer, model_id: &str, text: &str) -> Result<u32
     tokenizer.count_tokens(model_id, text)
 }
 
+fn truncate_text_to_tokens(
+    tokenizer: &Tokenizer,
+    model_id: &str,
+    text: &str,
+    max_tokens: usize,
+) -> Result<String, String> {
+    if count_tokens(tokenizer, model_id, text)? as usize <= max_tokens {
+        return Ok(text.to_string());
+    }
+    if max_tokens == 0 {
+        return Ok(String::new());
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let mut low = 0usize;
+    let mut high = chars.len();
+    while low < high {
+        let mid = (low + high + 1) / 2;
+        let candidate: String = chars[..mid].iter().collect();
+        if count_tokens(tokenizer, model_id, &candidate)? as usize <= max_tokens {
+            low = mid;
+        } else {
+            high = mid - 1;
+        }
+    }
+    Ok(chars[..low].iter().collect())
+}
+
 fn fits_type_cap(
     candidate: &Candidate,
     code_per_seq: &HashMap<u64, usize>,
@@ -2230,6 +2428,7 @@ fn fits_type_cap(
     profile: &QualityProfile,
 ) -> bool {
     match candidate.section {
+        Section::Keep if candidate.is_tool_error => true,
         Section::Keep if candidate.is_code => {
             code_per_seq.get(&candidate.seq).copied().unwrap_or(0) < profile.max_code_blocks_per_seq
         }
@@ -2244,9 +2443,8 @@ fn add_type_count(
     candidate: &Candidate,
     code_per_seq: &mut HashMap<u64, usize>,
     prose_per_seq: &mut HashMap<u64, usize>,
-    _profile: &QualityProfile,
 ) {
-    if candidate.section != Section::Keep {
+    if candidate.section != Section::Keep || candidate.is_tool_error {
         return;
     }
     if candidate.is_code {
@@ -2332,32 +2530,39 @@ pub fn generate_clip(tokenizer: &Tokenizer, input_json: &str) -> Result<String, 
     }
 
     let profile = resolve_quality_profile(&input, &messages);
-    let raw = extract_candidates(&input, &messages, &profile);
-    let mut candidates = dedup_candidates(raw);
+    let mut annotated = extract_candidates(&input, &messages, &profile);
+    apply_cross_message_redundancy_penalty(&mut annotated);
+    let mut candidates = dedup_candidates(annotated);
     apply_textrank(&mut candidates);
-    apply_cross_message_redundancy_penalty(&mut candidates);
     candidates.sort_by(priority);
 
-    let target = input.target_tokens.max(24) as usize;
-    let header = format!(
-        "本页替掉 m{}–m{} 的旧报纸（共 {} 期，约 {} token）。",
-        input.range_start_seq,
-        input.range_end_seq,
-        messages.len(),
-        input.original_tokens
-    );
+    let target = input.target_tokens as usize;
+    let display_ref = cap_chars(input.page_ref.trim(), 96);
+    let header = if target < 256 {
+        format!("m{}–m{} 旧报", input.range_start_seq, input.range_end_seq)
+    } else {
+        format!(
+            "本页替掉 m{}–m{} 的旧报纸（共 {} 期，约 {} token）。",
+            input.range_start_seq,
+            input.range_end_seq,
+            messages.len(),
+            input.original_tokens
+        )
+    };
     let guide_full = format!(
         "被折走的内容没有丢：用 ctx_recall 调阅本页（refs 填 \"{}\"），或按 m 编号（如 m{}）取回；也可用 ctx_index 搜关键词。",
-        input.page_ref, input.range_start_seq
+        display_ref, input.range_start_seq
     );
-    let guide_short = format!("调阅：ctx_recall refs=[\"{}\"]。", input.page_ref);
-
+    let guide_short = format!("调阅：ctx_recall refs=[\"{}\"]。", display_ref);
+    let guide_ultra = format!("ctx_recall refs=[\"{}\"]", display_ref);
     let header_tokens = count_tokens(tokenizer, &input.model_id, &header)? as usize;
     let full_guide_tokens = count_tokens(tokenizer, &input.model_id, &guide_full)? as usize;
     let guide = if target >= 512 && header_tokens + full_guide_tokens <= target / 4 {
         guide_full
-    } else {
+    } else if target >= 256 {
         guide_short
+    } else {
+        guide_ultra
     };
     let guide_tokens = count_tokens(tokenizer, &input.model_id, &guide)? as usize;
     let base_cost = header_tokens + guide_tokens + 1;
@@ -2434,7 +2639,7 @@ pub fn generate_clip(tokenizer: &Tokenizer, input_json: &str) -> Result<String, 
         let cost = count_tokens(tokenizer, &input.model_id, &candidate.line)? as usize + 1;
         if keep_spent + cost <= keeps_budget {
             keep_spent += cost;
-            add_type_count(candidate, &mut code_per_seq, &mut prose_per_seq, &profile);
+            add_type_count(candidate, &mut code_per_seq, &mut prose_per_seq);
             selected_keeps.push(candidate.clone());
             mandatory_orders.insert(candidate.order);
         }
@@ -2453,7 +2658,7 @@ pub fn generate_clip(tokenizer: &Tokenizer, input_json: &str) -> Result<String, 
         }
         if keep_spent + cost <= keeps_budget {
             keep_spent += cost;
-            add_type_count(candidate, &mut code_per_seq, &mut prose_per_seq, &profile);
+            add_type_count(candidate, &mut code_per_seq, &mut prose_per_seq);
             selected_keeps.push(candidate.clone());
         } else {
             unselected.push(candidate.clone());
@@ -2509,7 +2714,7 @@ pub fn generate_clip(tokenizer: &Tokenizer, input_json: &str) -> Result<String, 
         code_per_seq.clear();
         prose_per_seq.clear();
         for item in &selected_keeps {
-            add_type_count(item, &mut code_per_seq, &mut prose_per_seq, &profile);
+            add_type_count(item, &mut code_per_seq, &mut prose_per_seq);
         }
     }
 
@@ -2553,7 +2758,7 @@ pub fn generate_clip(tokenizer: &Tokenizer, input_json: &str) -> Result<String, 
         code_per_seq.clear();
         prose_per_seq.clear();
         for item in &selected_keeps {
-            add_type_count(item, &mut code_per_seq, &mut prose_per_seq, &profile);
+            add_type_count(item, &mut code_per_seq, &mut prose_per_seq);
         }
         let mut added = false;
         for candidate in &all_keeps {
@@ -2585,6 +2790,9 @@ pub fn generate_clip(tokenizer: &Tokenizer, input_json: &str) -> Result<String, 
         }
     }
 
+    if count_tokens(tokenizer, &input.model_id, &text)? as usize > target {
+        text = truncate_text_to_tokens(tokenizer, &input.model_id, &text, target)?;
+    }
     let tokens = count_tokens(tokenizer, &input.model_id, &text)?;
     let kept_fragments = selected_keeps.len();
     let pointer_lines = selected_pointers.len();
@@ -2788,6 +2996,7 @@ mod tests {
                 line: "- m3（用户）：必须保留 src/core.ts 版本 1.2.3".into(),
                 text: "必须保留 src/core.ts 版本 1.2.3".into(),
                 is_code: false,
+                is_tool_error: false,
                 is_page_pointer: false,
                 is_redundant: false,
             },
@@ -2799,6 +3008,7 @@ mod tests {
                 line: "- m7（用户）：顺便确认不要动 src/core.ts 版本 1.2.3".into(),
                 text: "顺便确认不要动 src/core.ts 版本 1.2.3".into(),
                 is_code: false,
+                is_tool_error: false,
                 is_page_pointer: false,
                 is_redundant: false,
             },
@@ -2810,6 +3020,7 @@ mod tests {
                 line: "- m4（助手）：根因分析引用 src/core.ts 版本 1.2.3".into(),
                 text: "根因分析引用 src/core.ts 版本 1.2.3".into(),
                 is_code: false,
+                is_tool_error: false,
                 is_page_pointer: false,
                 is_redundant: false,
             },
@@ -2821,6 +3032,7 @@ mod tests {
                 line: "- m3（用户）：另一段也提到 src/core.ts 版本 1.2.3".into(),
                 text: "另一段也提到 src/core.ts 版本 1.2.3".into(),
                 is_code: false,
+                is_tool_error: false,
                 is_page_pointer: false,
                 is_redundant: false,
             },
@@ -3412,6 +3624,248 @@ mod tests {
         assert!(text.contains("src/core.ts"), "{}", text);
         assert!(text.contains("ClipService"), "{}", text);
         let _ = fs::remove_dir_all(&root);
+    }
+    #[test]
+    fn duplicate_constraints_keep_earliest_core_constraint() {
+        let tokenizer = Tokenizer::new(&EngineConfig::default());
+        let core = "必须保持零模型与字节一致；不要删除 src/core.ts；目标版本 1.2.3。";
+        let payload = serde_json::json!({
+            "kind": "compact", "ref": "seg1", "rangeStartSeq": 1, "rangeEndSeq": 5,
+            "originalTokens": 800, "targetTokens": 800, "modelId": "deepseek-chat",
+            "messages": [
+                { "seq": 1, "role": "user", "content": core, "tokens": 40 },
+                { "seq": 2, "role": "user", "content": core, "tokens": 40 },
+                { "seq": 3, "role": "user", "content": "顺便确认：不要动 src/core.ts，也不要改版本 1.2.3。", "tokens": 30 },
+                { "seq": 4, "role": "assistant", "content": "结论：采用确定性 Rust 生成器。", "tokens": 20 },
+                { "seq": 5, "role": "user", "content": core, "tokens": 40 }
+            ]
+        });
+        let parsed: Value =
+            serde_json::from_str(&generate_clip(&tokenizer, &payload.to_string()).expect("clip"))
+                .expect("json");
+        let text = parsed["text"].as_str().expect("text");
+        assert!(text.contains("必须保持零模型与字节一致"), "{}", text);
+        assert_eq!(
+            text.matches("必须保持零模型与字节一致").count(),
+            1,
+            "core constraint should appear exactly once: {}",
+            text
+        );
+        assert!(
+            text.contains("m1（用户）"),
+            "first occurrence should remain: {}",
+            text
+        );
+    }
+
+    #[test]
+    fn long_single_line_function_bodies_are_elided_in_five_languages() {
+        let tokenizer = Tokenizer::new(&EngineConfig::default());
+        let fence = std::iter::repeat(char::from(96))
+            .take(3)
+            .collect::<String>();
+        let pad = "x".repeat(220);
+        let blocks = vec![
+            ("rust", format!("pub fn rust_one() -> usize {{ let secret_rust = \"SECRET_SINGLE_RUST\"; let pad = \"{}\"; secret_rust.len() + pad.len() }}", pad)),
+            ("python", format!("def python_one(): secret_py = \"SECRET_SINGLE_PY\"; return secret_py  # {}", pad)),
+            ("java", format!("public class JavaOne {{ public String run() {{ String secret_java = \"SECRET_SINGLE_JAVA\"; return secret_java; }} }} // {}", pad)),
+            ("typescript", format!("const tsOne = (): string => {{ const secret_ts = \"SECRET_SINGLE_TS\"; return secret_ts; }}; // {}", pad)),
+            ("javascript", format!("function jsOne() {{ const secret_js = \"SECRET_SINGLE_JS\"; return secret_js; }} // {}", pad)),
+        ];
+        let messages: Vec<Value> = blocks
+            .iter()
+            .enumerate()
+            .map(|(index, (lang, code))| {
+                serde_json::json!({
+                    "seq": index + 1, "role": "assistant",
+                    "content": format!("{}\n{}\n{}\n{}", fence, lang, code, fence),
+                    "tokens": 100
+                })
+            })
+            .collect();
+        let payload = serde_json::json!({
+            "kind": "compact", "ref": "seg2", "rangeStartSeq": 1, "rangeEndSeq": 5,
+            "originalTokens": 3000, "targetTokens": 2500, "modelId": "deepseek-chat",
+            "messages": messages
+        });
+        let parsed: Value =
+            serde_json::from_str(&generate_clip(&tokenizer, &payload.to_string()).expect("clip"))
+                .expect("json");
+        let text = parsed["text"].as_str().expect("text");
+        for secret in [
+            "SECRET_SINGLE_RUST",
+            "SECRET_SINGLE_PY",
+            "SECRET_SINGLE_JAVA",
+            "SECRET_SINGLE_TS",
+            "SECRET_SINGLE_JS",
+        ] {
+            assert!(!text.contains(secret), "{} leaked: {}", secret, text);
+        }
+        for signature in ["rust_one", "python_one", "JavaOne", "tsOne", "jsOne"] {
+            assert!(text.contains(signature), "missing {}: {}", signature, text);
+        }
+    }
+    #[test]
+    fn unfenced_code_and_unclosed_fence_do_not_leak_bodies_or_lose_content() {
+        let tokenizer = Tokenizer::new(&EngineConfig::default());
+        let unfenced = "use std::collections::HashMap;\npub struct Demo { pub n: usize }\npub fn unfenced_fn() -> usize {\n    let secret_unfenced = 42;\n    secret_unfenced\n}";
+        let unclosed = "说明。\n```rust\npub fn unclosed_fn() {\n    let secret_unclosed = 1;\n    secret_unclosed\n}\n";
+        let payload = serde_json::json!({
+            "kind": "compact", "ref": "seg3", "rangeStartSeq": 1, "rangeEndSeq": 3,
+            "originalTokens": 800, "targetTokens": 700, "modelId": "deepseek-chat",
+            "messages": [
+                { "seq": 1, "role": "assistant", "content": unfenced, "tokens": 80 },
+                { "seq": 2, "role": "user", "content": "Please import config; then run tests.", "tokens": 20 },
+                { "seq": 3, "role": "assistant", "content": unclosed, "tokens": 80 }
+            ]
+        });
+        let parsed: Value =
+            serde_json::from_str(&generate_clip(&tokenizer, &payload.to_string()).expect("clip"))
+                .expect("json");
+        let text = parsed["text"].as_str().expect("text");
+        assert!(text.contains("unfenced_fn"), "{}", text);
+        assert!(text.contains("unclosed_fn"), "{}", text);
+        assert!(!text.contains("secret_unfenced"), "{}", text);
+        assert!(!text.contains("secret_unclosed"), "{}", text);
+        assert!(
+            !text.contains("代码 · typescript"),
+            "prose misclassified as code: {}",
+            text
+        );
+        assert_eq!(text.matches("Please import config").count(), 1, "{}", text);
+    }
+
+    #[test]
+    fn tool_error_detection_ignores_non_error_lines() {
+        let tokenizer = Tokenizer::new(&EngineConfig::default());
+        let tool = "prefix fixture content line\nprefixed value 42\nmust keep\nactual error: boom\nFAIL second\n";
+        let payload = serde_json::json!({
+            "kind": "compact", "ref": "seg4", "rangeStartSeq": 1, "rangeEndSeq": 2,
+            "originalTokens": 500, "targetTokens": 500, "modelId": "deepseek-chat",
+            "messages": [
+                { "seq": 1, "role": "user", "content": "必须保留 src/core.ts。", "tokens": 20 },
+                { "seq": 2, "role": "tool", "toolName": "pwsh", "content": tool, "tokens": 100 }
+            ]
+        });
+        let parsed: Value =
+            serde_json::from_str(&generate_clip(&tokenizer, &payload.to_string()).expect("clip"))
+                .expect("json");
+        let text = parsed["text"].as_str().expect("text");
+        assert!(text.contains("actual error: boom"), "{}", text);
+        assert!(text.contains("FAIL second"), "{}", text);
+        assert!(!text.contains("prefix fixture content line"), "{}", text);
+        assert!(!text.contains("prefixed value 42"), "{}", text);
+        assert!(!text.contains("must keep"), "{}", text);
+    }
+
+    #[test]
+    fn tiny_targets_and_long_ref_stay_within_token_budget() {
+        let tokenizer = Tokenizer::new(&EngineConfig::default());
+        let long_ref = "r".repeat(5000);
+        for target in [0u64, 1, 16, 24, 32] {
+            let payload = serde_json::json!({
+                "kind": "compact", "ref": long_ref, "rangeStartSeq": 1, "rangeEndSeq": 2,
+                "originalTokens": 500, "targetTokens": target, "modelId": "deepseek-chat",
+                "messages": [
+                    { "seq": 1, "role": "user", "content": "必须保留 src/core.ts；目标版本 1.2.3。", "tokens": 30 }
+                ]
+            });
+            let parsed: Value = serde_json::from_str(
+                &generate_clip(&tokenizer, &payload.to_string()).expect("clip"),
+            )
+            .expect("json");
+            let tokens = parsed["tokens"].as_u64().expect("tokens");
+            assert!(
+                tokens <= target,
+                "target={} tokens={} text={}",
+                target,
+                tokens,
+                parsed["text"]
+            );
+        }
+    }
+
+    #[test]
+    fn english_and_short_constraints_are_deduped() {
+        let tokenizer = Tokenizer::new(&EngineConfig::default());
+        let payload = serde_json::json!({
+            "kind": "compact", "ref": "seg5", "rangeStartSeq": 1, "rangeEndSeq": 4,
+            "originalTokens": 800, "targetTokens": 800, "modelId": "deepseek-chat",
+            "messages": [
+                { "seq": 1, "role": "user", "content": "不要改测试。先看 A", "tokens": 20 },
+                { "seq": 2, "role": "user", "content": "不要改测试。先看 B", "tokens": 20 },
+                { "seq": 3, "role": "user", "content": "must not change tests. step A", "tokens": 20 },
+                { "seq": 4, "role": "user", "content": "must not change tests. step B", "tokens": 20 }
+            ]
+        });
+        let parsed: Value =
+            serde_json::from_str(&generate_clip(&tokenizer, &payload.to_string()).expect("clip"))
+                .expect("json");
+        let text = parsed["text"].as_str().expect("text");
+        assert!(text.contains("先看 A"), "{}", text);
+        assert!(!text.contains("先看 B"), "{}", text);
+        assert!(text.contains("step A"), "{}", text);
+        assert!(!text.contains("step B"), "{}", text);
+    }
+
+    #[test]
+    fn multiline_arrow_function_body_is_elided() {
+        let tokenizer = Tokenizer::new(&EngineConfig::default());
+        let fence = std::iter::repeat(char::from(96))
+            .take(3)
+            .collect::<String>();
+        let content = format!(
+            "{}typescript\nconst f = (x: string) => {{\n  const secret_arrow = x.trim();\n  return secret_arrow;\n}}\n{}",
+            fence, fence
+        );
+        let payload = serde_json::json!({
+            "kind": "compact", "ref": "seg6", "rangeStartSeq": 1, "rangeEndSeq": 1,
+            "originalTokens": 500, "targetTokens": 500, "modelId": "deepseek-chat",
+            "messages": [{ "seq": 1, "role": "assistant", "content": content, "tokens": 80 }]
+        });
+        let parsed: Value =
+            serde_json::from_str(&generate_clip(&tokenizer, &payload.to_string()).expect("clip"))
+                .expect("json");
+        let text = parsed["text"].as_str().expect("text");
+        assert!(text.contains("const f = (x: string) =>"), "{}", text);
+        assert!(
+            !text.contains("secret_arrow"),
+            "arrow body leaked: {}",
+            text
+        );
+    }
+    #[test]
+    fn fence_language_tags_and_unknown_languages_use_structured_fallback() {
+        let tokenizer = Tokenizer::new(&EngineConfig::default());
+        let fence = std::iter::repeat(char::from(96))
+            .take(3)
+            .collect::<String>();
+        let java_tagged = format!("{}java title\npackage com.example;\npublic class TaggedDemo {{\n    public String run() {{\n        String secret = \"SECRET_FENCE_TAGGED\";\n        return secret;\n    }}\n}}\n{}", fence, fence);
+        let text_fenced = format!("{}text\nuse std::fmt;\npub struct TextDemo {{ pub value: usize }}\npub fn text_demo(input: &str) -> usize {{\n    let secret = \"SECRET_FENCE_TEXT\";\n    input.len()\n}}\n{}", fence, fence);
+        let kotlin = format!("{}kotlin\nclass KotlinDemo {{\n    fun run(): String {{\n        val secret = \"SECRET_FENCE_KOTLIN\"\n        return secret\n    }}\n}}\n{}", fence, fence);
+        let payload = serde_json::json!({
+            "kind": "compact", "ref": "seg7", "rangeStartSeq": 1, "rangeEndSeq": 3,
+            "originalTokens": 1000, "targetTokens": 900, "modelId": "deepseek-chat",
+            "messages": [
+                { "seq": 1, "role": "assistant", "content": java_tagged, "tokens": 100 },
+                { "seq": 2, "role": "assistant", "content": text_fenced, "tokens": 100 },
+                { "seq": 3, "role": "assistant", "content": kotlin, "tokens": 100 }
+            ]
+        });
+        let parsed: Value =
+            serde_json::from_str(&generate_clip(&tokenizer, &payload.to_string()).expect("clip"))
+                .expect("json");
+        let text = parsed["text"].as_str().expect("text");
+        assert!(text.contains("TaggedDemo"), "{}", text);
+        assert!(text.contains("TextDemo"), "{}", text);
+        assert!(text.contains("KotlinDemo"), "{}", text);
+        for secret in [
+            "SECRET_FENCE_TAGGED",
+            "SECRET_FENCE_TEXT",
+            "SECRET_FENCE_KOTLIN",
+        ] {
+            assert!(!text.contains(secret), "{} leaked: {}", secret, text);
+        }
     }
     #[test]
     fn empty_messages_return_null_json() {

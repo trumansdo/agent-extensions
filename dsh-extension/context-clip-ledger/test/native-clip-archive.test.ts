@@ -1,6 +1,6 @@
 // test/native-clip-archive.test.ts —— Rust 确定性剪报/档案馆排序真实 NAPI 测试
 //
-// 旧 .node 可能没有新方法（构建前），此时跳过；新二进制构建后必须真实走到 Rust 栈。
+// 要求正式 .node 具备 generateClip / rankArchive；缺失时测试直接失败，不静默跳过。
 import { describe, expect, it } from "vitest";
 import { loadNativeEngine } from "../ts-core/native.ts";
 import { createDshHarness } from "./helpers/dsh-harness.ts";
@@ -54,7 +54,7 @@ describe("Rust 确定性剪报生成器（text-splitter/chunk/jieba/opencc/tree-
       pointerLines: number;
       generatorVersion: string;
     };
-    expect(parsed.generatorVersion).toBe("clip-rules-v11-rust");
+    expect(parsed.generatorVersion).toBe("clip-rules-v12-rust");
     expect(parsed.text).toContain("不要动 src/core.ts");
     expect(parsed.text).toContain("决定采用方案 B");
     expect(parsed.text).toContain("pub fn clip_page");
@@ -129,7 +129,7 @@ describe("真实 DSH harness 集成（SessionStore / TokenMeter / ToolsService /
         .map((block) => (block.type === "text" ? block.text : ""))
         .join("\n");
       expect(summary.data.provider).toBe("context-clip-ledger");
-      expect(summary.data.model).toBe("clip-rules-v11-rust");
+      expect(summary.data.model).toBe("clip-rules-v12-rust");
       expect(text).toContain("留着的话");
       expect(text).toContain("src/core.ts");
       expect(text).toContain("pub fn clip_page");

@@ -65,6 +65,7 @@ describe("确定性剪报生成器", () => {
     const large = generateDeterministicClip(input(messages, 500))!;
     const small = generateDeterministicClip(input(messages, 80))!;
     expect(small.tokens).toBeLessThanOrEqual(large.tokens);
+    expect(small.tokens).toBeLessThanOrEqual(80);
     expect(small.text).toContain("ctx_recall");
     expect(small.text).toContain("seg10");
     expect(small.text).not.toMatch(INTERNAL);

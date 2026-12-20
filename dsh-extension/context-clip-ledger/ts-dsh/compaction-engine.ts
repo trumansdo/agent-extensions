@@ -1078,33 +1078,38 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
     readonly changedFiles?: readonly string[];
   }> {
     let workspaceRoot: string | undefined;
+    let changedFiles: string[] | undefined;
+    const ctxGet = (
+      this.ctx as unknown as {
+        get?: (name: string, strict?: boolean) => unknown;
+      }
+    ).get;
+    const readService = <T>(name: string): T | undefined => {
+      if (typeof ctxGet !== "function") return undefined;
+      try {
+        return ctxGet.call(this.ctx, name) as T | undefined;
+      } catch {
+        return undefined;
+      }
+    };
     try {
-      const workingDirectory = (
-        this.ctx as unknown as {
-          workingDirectory?: { get(session: Session): string };
-        }
-      ).workingDirectory;
+      const workingDirectory = readService<{ get(session: Session): string }>("workingDirectory");
       workspaceRoot = workingDirectory?.get(session) ?? session.header.cwd;
     } catch {
       workspaceRoot = session.header.cwd;
     }
-    let changedFiles: string[] | undefined;
     try {
-      const workspaceChanges = (
-        this.ctx as unknown as {
-          workspaceChanges?: {
-            summary(
-              sessionId: Session["id"],
-              seq: SessionEvent["seq"],
-            ):
-              | {
-                  readonly cwd: string;
-                  readonly files: readonly { readonly path: string }[];
-                }
-              | undefined;
-          };
-        }
-      ).workspaceChanges;
+      const workspaceChanges = readService<{
+        summary(
+          sessionId: Session["id"],
+          seq: SessionEvent["seq"],
+        ):
+          | {
+              readonly cwd: string;
+              readonly files: readonly { readonly path: string }[];
+            }
+          | undefined;
+      }>("workspaceChanges");
       if (workspaceChanges) {
         const events = await session.readEvents();
         for (let index = events.length - 1; index >= 0; index -= 1) {
@@ -1146,6 +1151,12 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
     readonly messages: readonly ClipSourceMessage[];
   }): (GeneratedClip & { readonly generatorVersion?: string }) | null {
     const nativeGenerate = this.native.generateClip;
+    if (typeof nativeGenerate !== "function") {
+      this.log.warn(
+        "CompactionEngine",
+        "原生 generateClip 不可用，回退 TS 简单生成器（无五语言骨架/自适应档位/语义切片）",
+      );
+    }
     if (typeof nativeGenerate === "function") {
       try {
         const raw = nativeGenerate.call(this.native, JSON.stringify(input));
