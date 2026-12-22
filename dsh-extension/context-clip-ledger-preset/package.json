@@ -1,0 +1,30 @@
+{
+  "name": "@trumansdo/context-clip-ledger-preset",
+  "version": "0.1.0",
+  "description": "DSH 智能体预设：复制随附 standard preset，仅将 compaction group 替换为 ContextClipLedger。",
+  "type": "module",
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "dependencies": {
+    "@trumansdo/context-clip-ledger": "0.3.0"
+  },
+  "scripts": {
+    "generate": "node scripts/generate-preset.mjs --write",
+    "check": "node scripts/generate-preset.mjs --check",
+    "link-dev": "node scripts/link-dev.mjs",
+    "test": "node scripts/generate-preset.mjs --check && node scripts/verify-preset.mjs"
+  },
+  "files": [
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=24.15.0",
+    "dsh": ">=0.3.0-rc.1 <0.4.0"
+  }
+}

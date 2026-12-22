@@ -19,35 +19,69 @@ DSH 0.3.0-rc.1 / rc.2 的剪报式上下文压缩 backend：常规 compact / cli
 - 重启后从 session log + sessionData 状态 clip-ledger 重建；档案馆（ctx_index / ctx_recall）按需扫日志还原历史原文。
 - ctx_index 优先走 Rust `rankArchive`：Tantivy 0.27 内存索引 + cang-jie（jieba-rs 0.11 ForSearch 分词）BM25 排序；旧 `.node` 或排序失败时回退线性子串检索。未引入 ort/candle 语义 embedding 层。
 - 模型只保留一个写入口 ctx_rebase：必须先收到剪报机的「最后重编」边界提示，按提示范围连续覆盖；其它情况调用会被拒绝。
-## 宿主已知限制（重要）
+## 宿主 Preset 限制与解决方案（重要）
 
-DSH 0.3.0-rc.2 的 agent preset（dsh-web-app/presets/*.patch.yml）在各自隔离域里自带 compaction-basic 与 tool-result-pruner，而根层 profile patch 只能禁根层 id，盖不到 preset 内部。
+DSH 0.3.0-rc.2 的 agent preset（dsh-web-app/presets/*.patch.yml）在各自隔离域里自带 compaction-basic 与 tool-result-pruner，根层 profile patch 只能禁根层 id，盖不到 preset 内部。
 
-- 在 headless / 自组根层 composition 中，本插件可直接接管 ctx.compaction。
-- 在 Desktop / TUI 的预设会话中，要实现真正唯一 backend，需要 DSH 提供 host-level compaction 覆盖点（或把 compaction provider 移回 host plane）。
-- 本插件不绑定自定义 preset；在上游提供覆盖点之前，不能宣称 Desktop/TUI 预设会话里已唯一接管 compaction。
+因此本仓库同时提供 companion preset bundle：`dsh-extension/context-clip-ledger-preset`，注册一个新的 agent preset：
 
-## 安装（从 GitHub）
+- preset id：`standard-clip`
+- 显示名：`Standard · 剪报`
+- 由已安装的 DSH 随附 `standard` preset 生成；persona、提示词、工具、skills、planning、delegation 全部原样保留；
+- 只替换隔离的 `compaction` group：
+  - `compaction-basic` → `@trumansdo/context-clip-ledger`
+  - 移除 `tool-result-pruner`
+  - 保留 `command-compact`，让 `/compact` 命中本插件的 `ctx.compaction`
+
+使用方式：
+
+- headless / 自组根层 composition：直接安装本插件包，根层 patch 会接管 `ctx.compaction`；
+- Desktop / TUI / Web 预设会话：安装 companion preset bundle，在新会话里选择 `Standard · 剪报`；内置 `standard` 等 preset 保持不动，可随时切回。
+- 不要同时把主插件和 companion 都作为同一 profile 的根 bundle 安装；预设场景只需要 companion（它声明主插件为依赖）。
+- DSH 升级后，在仓库 clone 的 companion 包内执行 `npm run generate && npm test` 同步随附 `standard` preset 的变化（复制的是完整插件列表，不自动继承上游更新）。该命令需要 `@deepseek-ai/dsh-web-app` 可在主插件、companion 或 cwd 中解析，或通过 `DSH_WEB_APP_PACKAGE` 指定其 package.json；发布包不携带生成脚本。
+- companion 的 `engines.dsh` 与主插件一致，不兼容的 DSH 大版本会被跳过；主插件依赖匹配平台的 `clip_ledger.<platform>.node`，当前本机只构建了 win32-x64-msvc，跨平台发布前需补齐目标二进制。
+
+## 安装
 
 面向普通用户，不需要手工改 ~/.dsh 的 profile patch；cordis.yml 只用于开发调试。
 
-注意：仓库 `.gitignore` 忽略 `*.node` 与 `target/`，`CLIP_QUALITY_REPORT.md` 与 `target/clip-quality-*.txt` 中提到的原生模块和 `target/` 报告是本机构建产物，不随 git 仓库分发；全新克隆后需先按构建说明生成 `clip_ledger.win32-x64-msvc.node`。先克隆仓库，再把插件包作为 bundle 安装到对应 profile：
+注意：仓库 `.gitignore` 忽略 `*.node` 与 `target/`，`CLIP_QUALITY_REPORT.md` 与 `target/clip-quality-*.txt` 中提到的原生模块和 `target/` 报告是本机构建产物，不随 git 仓库分发；全新克隆后需先按构建说明生成 `clip_ledger.win32-x64-msvc.node`（如果上传了预构建 `.node`，放进 `dsh-extension/context-clip-ledger/` 即可）。
+
+### 主插件：headless / 自组根层 composition
 
     git clone https://github.com/trumansdo/agent-extensions.git
-    dsh plugin --profile desktop add link:<clone 目录>/dsh-extension/context-clip-ledger
+    dsh plugin --profile headless add link:<clone 目录>/dsh-extension/context-clip-ledger
 
-TUI 同理：
+发布到 npm 后：
 
-    dsh plugin --profile dsh-tui add link:<clone 目录>/dsh-extension/context-clip-ledger
+    dsh plugin --profile headless add @trumansdo/context-clip-ledger
 
-发布到 npm 后可直接安装：
+### Companion preset：Desktop / TUI / Web
 
-    dsh plugin --profile desktop add @trumansdo/context-clip-ledger
+使用自定义 preset `Standard · 剪报`（见上一节），安装 companion 包即可；它会声明主插件为依赖，不要再把主插件同时加入同一 profile 的 bundles。
+
+本地 clone 使用 `link:` 时，先确保主插件依赖已安装且已构建匹配平台的 `.node`，再建立本地依赖链接（pnpm 不会为 linked package 安装依赖）：
+
+    cd dsh-extension/context-clip-ledger
+    npm install
+    node scripts/build-native.mjs
+    cd ../context-clip-ledger-preset
+    npm run link-dev
+    dsh plugin --profile web add link:<clone 目录>/dsh-extension/context-clip-ledger-preset
+
+发布到 npm 后：
+
+    dsh plugin --profile web add @trumansdo/context-clip-ledger-preset
+
+Web 用 `--profile web`，TUI 用 `--profile dsh-tui`。Desktop 的 `desktop` profile 由 Electron 独占，全局 `dsh plugin --profile desktop ...` 会拒绝；请使用 Desktop 安装目录自带的 CLI（或 Desktop 插件页）：
+
+    & "$env:ProgramFiles\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd" plugin --profile desktop add link:<clone 目录>/dsh-extension/context-clip-ledger-preset
+
+安装或更新后重启 Desktop 应用，再在新建会话的 agent preset 选择器里选择 `Standard · 剪报`。如需改阈值，优先改主插件包内 `config.yml`；预设场景里也可在 companion preset 的 `context-clip-ledger` 条目 config 中按插件支持字段覆盖。
 
 卸载：
 
-    dsh plugin --profile desktop remove @trumansdo/context-clip-ledger
-安装后 dsh.bundle.patch（cordis.patch.yml）会自动叠加；如需改阈值，优先改包内 config.yml，或在 profile 的 cordis.patch.yml 里按 id: context-clip-ledger 覆盖。Desktop/TUI 的 preset 隔离限制见上一节。
+    dsh plugin --profile web remove @trumansdo/context-clip-ledger-preset
 
 ## 开发期 overlay
 
