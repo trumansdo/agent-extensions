@@ -5,6 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { execFileSync } from "node:child_process";
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const target = path.resolve(packageRoot, "..", "context-clip-ledger");
@@ -34,3 +35,4 @@ try {
 }
 fs.symlinkSync(target, link, process.platform === "win32" ? "junction" : "dir");
 console.log(JSON.stringify({ linked: link, target, version: targetPkg.version }, null, 2));
+execFileSync(process.execPath, [path.join(packageRoot, "scripts", "build-client.mjs")], { stdio: "inherit" });

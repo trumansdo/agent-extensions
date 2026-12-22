@@ -11,7 +11,7 @@
 // 用法：node scripts/build-native.mjs [--debug]
 
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, renameSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 const debug = process.argv.includes("--debug");
@@ -38,5 +38,23 @@ if (!existsSync(src)) {
   process.exit(1);
 }
 const dest = "clip_ledger." + platformTag + ".node";
-copyFileSync(src, dest);
+try {
+  copyFileSync(src, dest);
+} catch (error) {
+  if (!error || (error.code !== "EBUSY" && error.code !== "EPERM") || !existsSync(dest)) throw error;
+  // Windows 上运行中的 Desktop 会锁住已加载的 .node；先改名为备份，再把新构建落到原名。
+  const staged = dest + ".new";
+  const backups = "target/native-backups";
+  mkdirSync(backups, { recursive: true });
+  const backup = join(backups, dest + "." + Date.now() + ".old");
+  copyFileSync(src, staged);
+  renameSync(dest, backup);
+  try {
+    renameSync(staged, dest);
+  } catch (swapError) {
+    renameSync(backup, dest);
+    throw swapError;
+  }
+  console.log("[build-native] " + dest + " was locked (Desktop running); old build moved to " + backup);
+}
 console.log("[build-native] " + src + " -> " + dest + " (" + statSync(dest).size + " bytes)");

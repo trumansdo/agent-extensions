@@ -62,6 +62,7 @@ describe("引擎契约", () => {
     const engine = testEngine();
     const messages = [
       { role: "system", content: "sys prompt must stay" },
+      { role: "tool", toolName: "grep", toolArgs: JSON.stringify({ pattern: "needle", path: "src" }), content: "Found 1 match\n\nsrc/a.ts\nLine 7: needle here\n" },
       ...Array.from({ length: 20 }, (_, i) => [
         { role: "user", content: `question ${i} ` + "x".repeat(500) },
         { role: "assistant", content: `answer ${i} ` + "y".repeat(500) },
@@ -83,6 +84,8 @@ describe("引擎契约", () => {
     expect(fold.role).toBe("assistant");
     expect(fold.content).toContain("<ctx_fold");
     expect(fold.content).toContain("ctx_recall");
+    expect(fold.content).toContain("〔工作与文件感知摘要〕");
+    expect(fold.content).toContain("[grep] 查询 \"needle\"（src）：命中 1 处：src/a.ts:7");
     expect(result.compressedMessages.slice(2)).toEqual(messages.slice(-6));
   });
 });

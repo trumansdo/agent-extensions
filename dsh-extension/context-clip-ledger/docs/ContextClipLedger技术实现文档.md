@@ -19,7 +19,7 @@
 
 | 模块 | 职责 |
 |---|---|
-| `ts-core/deterministic-clip.ts` | 零模型确定性剪报生成器：片段切分、线索评分、去重、指针化、预算裁剪、稳定渲染 |
+| `ts-core/deterministic-clip.ts` | 零模型确定性剪报生成器：片段切分、线索评分、去重、工具工作描述/文件感知摘要、指针化、预算裁剪、稳定渲染 |
 | `ts-core/surface-plan.ts` | surface 快照、保护区/baseMark/链尾、raw/rebase 区间、clip 版面、覆盖校验、claimed 消息投影 |
 | `ts-core/gate.ts` | 门控决策与策略解析（枚举保留 `nudge_*` 作为内部历史名，实际自动执行） |
 | `ts-core/checkpoint-frame.ts` | 剪报页模型可见框定 |
@@ -94,7 +94,7 @@
 - `protectedStartPosition` 按最近 N 轮真实用户消息计算，排除剪报页、nudge、runtime-context。
 - `selectRawRange` 跳过 system 头、baseMark、活跃剪报页链尾与保护区，并把边界吸附到工具配对安全位置。
 - `planClipLayout`：按 granularity 切格；每格至少 `minSegmentTokens`，过薄尾格并入前格，整段过薄返回 null；单次最多 `maxClipRounds` 轮。
-- `generateDeterministicClip`：切分句子/长行、按角色与约束/路径/数字线索打分、去重、每消息限 3 个保留片段、工具结果与旧剪报指针化、按 token 预算裁剪、固定顺序渲染；同输入字节一致。
+- `generateDeterministicClip`：切分句子/长行、按角色与约束/路径/数字线索打分、去重、每消息限 3 个保留片段、工具结果抽取工作描述与文件感知摘要（read/grep/glob/edit/write/apply_patch/通用工具参数；完整或大段输出不进入剪报），极紧预算下工具摘要优先于普通正文、旧剪报保留指针与高价值片段、按 token 预算裁剪、固定顺序渲染；同输入字节一致。
 - 同一页至少带整页指针与恢复指引，`ctx_recall` 可按页 ref 或 `m{N}` 调回原始事件。
 
 ### 5.3 工具与错误
@@ -106,7 +106,7 @@ DSH 热路径使用：
 
 - `countTokens(modelId, text)`：真实 tiktoken 计数；确定性剪报生成器用它做预算与裁剪。
 
-宿主无关端口（DSH 当前不调用，保留给其他宿主与测试）：`capacityCompute`、`gateCheck`、`evaluateCandidates`、`extractiveCompress`、`extractiveSummarize`、`updateDensity`、`invalidate`、`warmup`。
+宿主无关端口（DSH 当前不调用，保留给其他宿主与测试）：`capacityCompute`、`gateCheck`、`evaluateCandidates`、`extractiveCompress`（折页保留工作/文件感知摘要，不再只写一句指针）、`extractiveSummarize`（工具结果复用工作感知摘要）、`updateDensity`、`invalidate`、`warmup`。
 
 - 配置加载（高 → 低）：环境变量 `CLIP_LEDGER_*` → Cordis `models[modelId]` → Cordis 全局 profile config（按 `id: context-clip-ledger`，可用 `configFile` 指定外部 YAML）→ `config.yml` 的 `models[modelId]` → `config.yml` 共用配置；加载与按模型解析在 `ts-dsh/config-file.ts`，`provider/modelId` 优先于裸 `modelId`。
 - 校验：先过 zod schema，再过 `assertConfigInvariants()`；缺文件、未知字段、格式错误、关系冲突直接拒绝启动。

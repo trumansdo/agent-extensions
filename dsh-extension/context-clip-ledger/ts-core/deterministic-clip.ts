@@ -2,7 +2,7 @@
 //
 // 常规 compact / clip / rebase 由插件直接调用本模块生成剪报页正文：
 //   - 只做确定性选择与原文片段重组，不生成新叙事；
-//   - 保留高价值原文片段，工具结果与旧剪报折叠为可调阅指针；
+//   - 保留高价值原文片段；工具结果抽取工作描述与文件感知摘要（不保留大段文件内容）；
 //   - 同一输入、同一配置、同一分词器必须产出字节一致的文本。
 //
 // 模型只在确定性 rebase 到达压缩上限时，才由边界兜底路径介入一次。
@@ -15,6 +15,8 @@ export interface ClipSourceMessage {
   readonly seq: number;
   readonly role: string;
   readonly toolName?: string;
+  /** 工具调用参数（JSON 字符串），用于抽取工作描述与文件感知信息。 */
+  readonly toolArgs?: string;
   readonly content: string;
   readonly tokens?: number;
   /** 旧剪报页在重编时的编号，用于保留递归调阅链。 */
@@ -162,6 +164,332 @@ function scoreFragment(text: string, role: string, messageIndex: number): number
   score += Math.min(40, messageIndex * 2);
   return score;
 }
+function parseToolArgs(raw: string | undefined): Record<string, unknown> | undefined {
+  if (raw === undefined || raw.trim() === "") return undefined;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+      ? parsed as Record<string, unknown>
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function toolArg(args: Record<string, unknown> | undefined, keys: readonly string[]): string | undefined {
+  if (args === undefined) return undefined;
+  for (const key of keys) {
+    const value = args[key];
+    const text = typeof value === "string" ? value
+      : typeof value === "number" || typeof value === "boolean" ? String(value)
+        : undefined;
+    if (text !== undefined && text.trim() !== "") return text;
+  }
+  return undefined;
+}
+
+function toolBoolArg(args: Record<string, unknown> | undefined, keys: readonly string[]): boolean | undefined {
+  if (args === undefined) return undefined;
+  for (const key of keys) {
+    const value = args[key];
+    if (typeof value === "boolean") return value;
+  }
+  return undefined;
+}
+
+function inlineText(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
+}
+
+function previewInline(text: string, maxChars: number): string {
+  const inline = inlineText(text);
+  const chars = Array.from(inline);
+  return chars.length <= maxChars ? inline : chars.slice(0, Math.max(0, maxChars - 1)).join("") + "…";
+}
+
+function xmlElement(text: string, tag: string): string | undefined {
+  const open = "<" + tag + ">";
+  const close = "</" + tag + ">";
+  const start = text.indexOf(open);
+  if (start < 0) return undefined;
+  const bodyStart = start + open.length;
+  const end = text.indexOf(close, bodyStart);
+  if (end < 0) return undefined;
+  const value = text.slice(bodyStart, end).trim();
+  return value === "" ? undefined : value;
+}
+
+function readTotalLines(content: string): number | undefined {
+  const lower = content.toLowerCase();
+  for (const marker of ["total ", " of "]) {
+    const index = lower.lastIndexOf(marker);
+    if (index < 0) continue;
+    const match = /^(\d+)/u.exec(lower.slice(index + marker.length));
+    if (match !== null) return Number(match[1]);
+  }
+  return undefined;
+}
+
+function summarizeReadTool(args: Record<string, unknown> | undefined, content: string): string | null {
+  const path = xmlElement(content, "path") ?? toolArg(args, ["file_path", "path", "target_file"]);
+  let firstLine: number | undefined;
+  let lastLine: number | undefined;
+  for (const raw of content.split("\n").slice(0, 4000)) {
+    const trimmed = raw.trimStart();
+    const match = /^(\d+):/u.exec(trimmed);
+    if (match === null) continue;
+    const number = Number(match[1]);
+    if (!Number.isFinite(number)) continue;
+    if (firstLine === undefined) firstLine = number;
+    lastLine = number;
+  }
+  const total = readTotalLines(content);
+  const pathLabel = path === undefined ? undefined : previewInline(path, 120);
+  if (pathLabel !== undefined && firstLine !== undefined && lastLine !== undefined) {
+    return total === undefined
+      ? `读取文件 ${pathLabel}（第 ${firstLine}–${lastLine} 行）`
+      : `读取文件 ${pathLabel}（第 ${firstLine}–${lastLine} 行，共 ${total} 行）`;
+  }
+  if (pathLabel !== undefined) {
+    return total === undefined ? `读取文件 ${pathLabel}` : `读取文件 ${pathLabel}（共 ${total} 行）`;
+  }
+  return total === undefined ? null : `读取文件（共 ${total} 行）`;
+}
+
+function summarizeGrepTool(args: Record<string, unknown> | undefined, content: string): string | null {
+  const pattern = toolArg(args, ["pattern", "query", "regex", "search"]);
+  const path = toolArg(args, ["path", "directory", "dir"]);
+  const include = toolArg(args, ["include", "glob", "file_glob"]);
+  let count: number | undefined;
+  const refs: string[] = [];
+  let currentFile: string | undefined;
+  let noMatches = false;
+  for (const raw of content.split("\n").slice(0, 4000)) {
+    const trimmed = raw.trim();
+    if (trimmed === "") continue;
+    if (trimmed.startsWith("No matches found")) { noMatches = true; continue; }
+    if (trimmed.startsWith("Found ")) {
+      const match = /^Found\s+(\d+)/u.exec(trimmed);
+      if (match !== null) count = Number(match[1]);
+      continue;
+    }
+    if (trimmed.startsWith("(") || trimmed.startsWith("Full grep result") || trimmed.startsWith("The complete result")) continue;
+    if (trimmed.startsWith("Line ")) {
+      const match = /^Line\s+(\d+)\s*:/u.exec(trimmed);
+      if (match !== null && currentFile !== undefined && refs.length < 5) {
+        refs.push(`${previewInline(currentFile, 76)}:${match[1]}`);
+      }
+      continue;
+    }
+    if (!trimmed.startsWith("-")) currentFile = trimmed;
+  }
+  if (pattern === undefined && refs.length === 0 && count === undefined && !noMatches) return null;
+  let out = pattern === undefined ? "查询内容" : `查询 "${previewInline(pattern, 80)}"`;
+  const scopes: string[] = [];
+  if (path !== undefined) scopes.push(previewInline(path, 80));
+  if (include !== undefined) scopes.push(`include ${previewInline(include, 60)}`);
+  if (scopes.length > 0) out += `（${scopes.join("，")}）`;
+  if (noMatches || count === 0) {
+    out += "：无匹配";
+  } else if (refs.length > 0) {
+    const total = count ?? refs.length;
+    out += `：命中 ${total} 处：${refs.join("、")}`;
+    if (total > refs.length) out += `，等 ${total} 处`;
+  } else if (count !== undefined) {
+    out += `：命中 ${count} 处`;
+  } else if (content.trim() !== "") {
+    out += "：已执行";
+  }
+  return out;
+}
+
+function summarizeGlobTool(args: Record<string, unknown> | undefined, content: string): string | null {
+  const pattern = toolArg(args, ["pattern", "glob", "query"]);
+  const path = toolArg(args, ["path", "directory", "dir"]);
+  const paths: string[] = [];
+  let total: number | undefined;
+  for (const raw of content.split("\n").slice(0, 4000)) {
+    const trimmed = raw.trim();
+    if (trimmed === "") continue;
+    if (trimmed.startsWith("(Showing ")) {
+      const match = / of (\d+) paths/u.exec(trimmed);
+      if (match !== null) total = Number(match[1]);
+      continue;
+    }
+    if (trimmed.startsWith("(") || trimmed.startsWith("Full sorted result") || trimmed.startsWith("The complete result")) continue;
+    if (paths.length < 5) paths.push(previewInline(trimmed, 80));
+  }
+  if (pattern === undefined && paths.length === 0) return null;
+  let out = pattern === undefined ? "查找文件" : `查找路径模式 "${previewInline(pattern, 80)}"`;
+  if (path !== undefined) out += `（${previewInline(path, 80)}）`;
+  if (paths.length === 0) {
+    out += "：未找到路径";
+  } else {
+    const count = total ?? paths.length;
+    out += `：${count} 个路径：${paths.join("、")}`;
+    if (count > paths.length) out += " 等";
+  }
+  return out;
+}
+
+function summarizeEditTool(args: Record<string, unknown> | undefined, content: string): string | null {
+  let path = toolArg(args, ["file_path", "path", "target_file"]);
+  if (path === undefined) {
+    const start = content.indexOf("The file ");
+    if (start >= 0) {
+      const rest = content.slice(start + 9);
+      const end = rest.indexOf(" has been updated");
+      if (end >= 0) {
+        const value = rest.slice(0, end).trim();
+        if (value !== "") path = value;
+      }
+    }
+  }
+  if (path === undefined) return null;
+  const replaceAll = toolBoolArg(args, ["replace_all"]) === true || content.includes("All occurrences");
+  const oldText = toolArg(args, ["old_string", "old_str", "old"]);
+  const newText = toolArg(args, ["new_string", "new_str", "new"]);
+  let out = `修改文件 ${previewInline(path, 120)}（${replaceAll ? "全部替换" : "替换"}`;
+  if (oldText !== undefined && newText !== undefined) {
+    out += `："${previewInline(oldText, 48)}" → "${previewInline(newText, 48)}"`;
+  }
+  out += "）";
+  return out;
+}
+
+function summarizeWriteTool(args: Record<string, unknown> | undefined, content: string): string | null {
+  const path = xmlElement(content, "path") ?? toolArg(args, ["file_path", "path", "target_file"]);
+  if (path === undefined) return null;
+  const lower = content.toLowerCase();
+  const verb = lower.includes("created file") ? "创建" : lower.includes("updated file") ? "更新" : "写入";
+  return `${verb}文件 ${previewInline(path, 120)}`;
+}
+
+function summarizeApplyPatchTool(args: Record<string, unknown> | undefined, content: string): string | null {
+  const ops: string[] = [];
+  for (const raw of content.split("\n").slice(0, 2000)) {
+    const trimmed = raw.trimStart();
+    const match = /^([AMD]) (.+)$/u.exec(trimmed);
+    if (match === null) continue;
+    const path = match[2]!.trim();
+    if (path === "" || path.includes("*")) continue;
+    if (ops.length < 8) {
+      const verb = match[1] === "A" ? "新增" : match[1] === "M" ? "修改" : "删除";
+      ops.push(`${verb} ${previewInline(path, 88)}`);
+    }
+  }
+  if (ops.length === 0) {
+    const patch = toolArg(args, ["input", "patch"]);
+    if (patch !== undefined) {
+      for (const raw of patch.split("\n").slice(0, 4000)) {
+        const trimmed = raw.trim();
+        if (ops.length >= 8) break;
+        if (trimmed.startsWith("*** Add File:")) ops.push(`新增 ${previewInline(trimmed.slice("*** Add File:".length), 88)}`);
+        else if (trimmed.startsWith("*** Update File:")) ops.push(`修改 ${previewInline(trimmed.slice("*** Update File:".length), 88)}`);
+        else if (trimmed.startsWith("*** Delete File:")) ops.push(`删除 ${previewInline(trimmed.slice("*** Delete File:".length), 88)}`);
+        else if (trimmed.startsWith("*** Move to:")) ops.push(`移动至 ${previewInline(trimmed.slice("*** Move to:".length), 88)}`);
+      }
+    }
+  }
+  if (ops.length === 0) {
+    if (content.includes("Success. No operations") || content.trim() === "") return "应用补丁：无文件变更";
+    if (content.toLowerCase().includes("patch")) return "应用补丁（未列出文件）";
+    return null;
+  }
+  return `应用补丁：${ops.join("、")}`;
+}
+
+function summarizeCommandTool(args: Record<string, unknown> | undefined): string | null {
+  const command = toolArg(args, ["command", "cmd", "script"]);
+  return command === undefined ? null : `执行命令 "${previewInline(command, 140)}"`;
+}
+
+function genericArgSpec(key: string): readonly [string, boolean] | undefined {
+  switch (key) {
+    case "title": case "subject": case "task": case "topic": case "goal": return ["任务", true];
+    case "name": case "agent": return ["对象", true];
+    case "description": case "prompt": case "question": case "objective": return ["说明", true];
+    case "query": case "pattern": return ["查询", true];
+    case "command": return ["命令", true];
+    case "code": return ["代码", true];
+    case "note": case "notes": case "message": return ["备注", true];
+    case "taskId": case "task_id": return ["任务", false];
+    case "status": return ["状态", false];
+    case "file_path": case "path": case "target_file": case "file": return ["文件", false];
+    case "url": return ["链接", true];
+    default: return undefined;
+  }
+}
+
+function summarizeScopeFiles(args: Record<string, unknown> | undefined): string | undefined {
+  if (args === undefined) return undefined;
+  for (const key of ["write_scopes", "files", "paths"]) {
+    const value = args[key];
+    if (!Array.isArray(value)) continue;
+    const files = value
+      .filter((item): item is string => typeof item === "string" && item.trim() !== "")
+      .slice(0, 4)
+      .map((item) => previewInline(item, 56));
+    if (files.length > 0) return `文件 ${files.join("、")}`;
+  }
+  return undefined;
+}
+
+function summarizeGenericTool(name: string, args: Record<string, unknown> | undefined): string | null {
+  if (args === undefined) return null;
+  const parts: string[] = [];
+  for (const key of [
+    "title", "subject", "task", "topic", "name", "goal", "description", "prompt",
+    "question", "objective", "query", "pattern", "command", "code", "taskId",
+    "task_id", "status", "note", "notes", "file_path", "path", "target_file",
+    "file", "url", "message",
+  ]) {
+    const value = args[key];
+    const spec = genericArgSpec(key);
+    if (spec === undefined) continue;
+    const raw = typeof value === "string" ? value
+      : typeof value === "number" || typeof value === "boolean" ? String(value)
+        : undefined;
+    if (raw === undefined) continue;
+    const text = previewInline(raw, key === "code" ? 100 : 88);
+    if (text === "") continue;
+    const [label, quoted] = spec;
+    parts.push(quoted ? `${label} "${text}"` : `${label} ${text}`);
+    if (parts.length >= 2) break;
+  }
+  const scopeFiles = summarizeScopeFiles(args);
+  if (scopeFiles !== undefined && parts.length < 3) parts.push(scopeFiles);
+  if (parts.length === 0) return null;
+  return `调用 ${previewInline(name, 40)}：${parts.join("，")}`;
+}
+
+function summarizeContentHint(name: string, content: string): string | null {
+  const trimmed = content.trim();
+  if (trimmed === "" || Array.from(trimmed).length > 500) return null;
+  const path = xmlElement(trimmed, "path");
+  if (path !== undefined) return `文件 ${previewInline(path, 120)}`;
+  const lowerName = name.trim().toLowerCase();
+  if (lowerName.includes("working_directory") || lowerName.includes("cwd") || lowerName.includes("directory")) {
+    const line = trimmed.split("\n").map((raw) => inlineText(raw)).find((item) => item !== "");
+    if (line !== undefined) return `目录 "${previewInline(line, 120)}"`;
+  }
+  return null;
+}
+
+function summarizeToolResult(name: string, argsRaw: string | undefined, content: string): string | null {
+  const tool = name.trim().toLowerCase();
+  const args = parseToolArgs(argsRaw);
+  let summary: string | null = null;
+  if (tool === "read" || tool === "read_file") summary = summarizeReadTool(args, content);
+  else if (tool === "grep" || tool === "search" || tool === "search_files") summary = summarizeGrepTool(args, content);
+  else if (tool === "glob" || tool === "find" || tool === "find_files") summary = summarizeGlobTool(args, content);
+  else if (tool === "edit" || tool === "str_replace" || tool === "str_replace_editor") summary = summarizeEditTool(args, content);
+  else if (tool === "write" || tool === "write_file") summary = summarizeWriteTool(args, content);
+  else if (tool === "apply_patch" || tool === "patch") summary = summarizeApplyPatchTool(args, content);
+  else if (tool === "pwsh" || tool === "bash" || tool === "shell" || tool === "exec" || tool === "terminal") summary = summarizeCommandTool(args);
+  return summary ?? summarizeGenericTool(name, args) ?? summarizeContentHint(name, content);
+}
+
 function extractCandidates(messages: readonly ClipSourceMessage[], ref: string): Candidate[] {
   const raw: Candidate[] = [];
   let order = 0;
@@ -173,13 +501,24 @@ function extractCandidates(messages: readonly ClipSourceMessage[], ref: string):
     if (role === "tool") {
       const label = message.toolName ? `工具结果 · ${message.toolName}` : "工具结果";
       const suffix = tokens > 0 ? `，约 ${tokens} token` : "";
-      raw.push({
-        section: "pointer",
-        seq,
-        order: order++,
-        score: 360 + Math.min(20, index),
-        line: `- m${seq}（${label}${suffix}）：原文收进档案馆，需要时调阅。`,
-      });
+      const summary = summarizeToolResult(message.toolName ?? "", message.toolArgs, message.content);
+      if (summary !== null) {
+        raw.push({
+          section: "keep",
+          seq,
+          order: order++,
+          score: 720 + Math.min(20, index),
+          line: `- m${seq}（${label}${suffix}）：${summary}`,
+        });
+      } else {
+        raw.push({
+          section: "pointer",
+          seq,
+          order: order++,
+          score: 360 + Math.min(20, index),
+          line: `- m${seq}（${label}${suffix}）：原文收进档案馆，需要时调阅。`,
+        });
+      }
       const errorLines = splitFragments(message.content)
         .filter((line) => CONSTRAINT_RE.test(line))
         .slice(0, 2);
@@ -188,7 +527,7 @@ function extractCandidates(messages: readonly ClipSourceMessage[], ref: string):
           section: "keep",
           seq,
           order: order++,
-          score: 380,
+          score: 780,
           line: `- m${seq}（${label}）：${line}`,
         });
       }

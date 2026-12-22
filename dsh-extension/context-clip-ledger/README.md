@@ -13,12 +13,14 @@ DSH 0.3.0-rc.1 / rc.2 的剪报式上下文压缩 backend：常规 compact / cli
   - Rust 生成器锁定栈：text-splitter / chunk / jieba-rs / opencc-jieba-rs / tree-sitter（Rust/Java/Python/TS/JS/JSON）/ regex / strsim / txtfp / petgraph / tiktoken 5.9.2。
 - 质量评估与输入输出：见 `CLIP_QUALITY_REPORT.md`、`target/clip-quality-sample.txt`、`target/clip-quality-cases.txt`；复现脚本 `scripts/simulations/clip-quality-sample.mjs` 与 `scripts/simulations/clip-quality-benchmark.mjs`。
 - v12 无索引轻量语义切片：CompactionEngine 通过 Cordis `ctx.get` 无注入依赖读取 workingDirectory 与最新 workspace/changes 摘要，把 workspaceRoot/changedFiles 传入原生 generateClip；本次调用内纯内存只读扫描，不写任何索引/缓存文件；演示见 target/clip-quality-semantic.txt。
-- 剪报页正文只含：原文片段 + 指针 + 省略标记 + 调阅指引，不生成摘要叙事；同输入字节一致；不截断原文。
+- 剪报页正文只含：原文片段 + 确定性工具摘要 + 指针 + 省略标记 + 调阅指引，不调用模型生成叙事；文件工具结果（read/grep/edit/write/apply_patch/glob）会抽取「工作描述 + 文件路径/行号/命中位置/改动文件」等文件感知信息；通用工具（cua_run_code/team_task/skill 等）保留截断后的任务/代码/状态/文件范围描述；无法判断工作内容的大输出才回退指针。预算很紧时优先保住工具工作摘要，不保留大段文件正文，完整原文仍进档案馆；同输入字节一致；不截断原文。
 - 每次落页写紧邻四事件：compaction/start → compaction/summary（unmarked）→ user/message replace → compaction/end；被剪原文永不删除。
 - 模型可见文本一律剪报语言：报头、剪报册、桌上、档案馆；审计词只留在代码、事件、日志、规格。
 - 重启后从 session log + sessionData 状态 clip-ledger 重建；档案馆（ctx_index / ctx_recall）按需扫日志还原历史原文。
 - ctx_index 优先走 Rust `rankArchive`：Tantivy 0.27 内存索引 + cang-jie（jieba-rs 0.11 ForSearch 分词）BM25 排序；旧 `.node` 或排序失败时回退线性子串检索。未引入 ort/candle 语义 embedding 层。
 - 模型只保留一个写入口 ctx_rebase：必须先收到剪报机的「最后重编」边界提示，按提示范围连续覆盖；其它情况调用会被拒绝。
+- 浏览器可视化：companion preset 包同时提供 `./client` 面板，并在主视图「轨迹」旁注册「剪报上下文」标签页；仅当前会话实时按真实接口消息顺序平铺展示 `system/user/assistant/tool` 等角色与完整内容（含系统文本、运行时上下文、技能目录、剪报页）；通过 Host `clipLedgerSurface` 投影保证局部窗口下顺序/条数准确，打开时只做有上限的接口上下文补齐并停在首条，提供「直达尾部」、诊断面板与消息默认限高/展开收起，进入面板隐藏会话发送框；点击带剪报的消息会在右侧旁开剪报列，按剪报序号展示引用的剪报页，列内旧剪报可继续旁开下一列并支持横向滚动；工具栏可查看全部工具定义与全部剪报页索引。
+
 ## 宿主 Preset 限制与解决方案（重要）
 
 DSH 0.3.0-rc.2 的 agent preset（dsh-web-app/presets/*.patch.yml）在各自隔离域里自带 compaction-basic 与 tool-result-pruner，根层 profile patch 只能禁根层 id，盖不到 preset 内部。
@@ -77,7 +79,7 @@ Web 用 `--profile web`，TUI 用 `--profile dsh-tui`。Desktop 的 `desktop` pr
 
     & "$env:ProgramFiles\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd" plugin --profile desktop add link:<clone 目录>/dsh-extension/context-clip-ledger-preset
 
-安装或更新后重启 Desktop 应用，再在新建会话的 agent preset 选择器里选择 `Standard · 剪报`。如需改阈值，优先改主插件包内 `config.yml`；预设场景里也可在 companion preset 的 `context-clip-ledger` 条目 config 中按插件支持字段覆盖。
+安装或更新后重启 Desktop 应用，再在新建会话的 agent preset 选择器里选择 `Standard · 剪报`；打开会话后点击「轨迹」旁边的「剪报上下文」标签页打开实时面板。如需改阈值，优先改主插件包内 `config.yml`；预设场景里也可在 companion preset 的 `context-clip-ledger` 条目 config 中按插件支持字段覆盖。
 
 卸载：
 

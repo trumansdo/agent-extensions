@@ -66,6 +66,69 @@ pub struct ExtractiveResult {
     pub method: String,
 }
 
+fn message_tool_args(message: &serde_json::Value) -> Option<String> {
+    match message.get("toolArgs") {
+        Some(serde_json::Value::String(text)) if !text.trim().is_empty() => Some(text.clone()),
+        Some(value) if !value.is_null() => Some(value.to_string()),
+        _ => None,
+    }
+}
+
+fn first_meaningful_line(content: &str, max_chars: usize) -> Option<String> {
+    for raw in content.lines().take(200) {
+        let line = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+        if line.is_empty()
+            || line.starts_with('<')
+            || line.starts_with('(')
+            || line.starts_with('-')
+        {
+            continue;
+        }
+        return Some(crate::clip::preview_inline(&line, max_chars));
+    }
+    None
+}
+
+fn fold_work_notes(messages: &[serde_json::Value], protected_start: usize, max_tokens: u32) -> Vec<String> {
+    let budget_chars = (max_tokens as usize).saturating_mul(4).clamp(160, 1600);
+    let mut notes: Vec<String> = Vec::new();
+    let mut used = 0usize;
+    for message in &messages[..protected_start] {
+        let role = message.get("role").and_then(|value| value.as_str()).unwrap_or("");
+        let text = message_text(message);
+        if text.trim().is_empty() {
+            continue;
+        }
+        let note = match role {
+            "tool" => {
+                let tool_name = message
+                    .get("toolName")
+                    .and_then(|value| value.as_str())
+                    .filter(|value| !value.is_empty())
+                    .unwrap_or("工具");
+                let args = message_tool_args(message);
+                let summary = crate::clip::summarize_tool_work(tool_name, args.as_deref(), &text)
+                    .or_else(|| first_meaningful_line(&text, 140));
+                summary.map(|value| format!("[{}] {}", tool_name, value))
+            }
+            "user" => first_meaningful_line(&text, 140).map(|value| format!("用户：{}", value)),
+            "assistant" => first_meaningful_line(&text, 140).map(|value| format!("助手：{}", value)),
+            "developer" => first_meaningful_line(&text, 140).map(|value| format!("开发者：{}", value)),
+            _ => None,
+        };
+        let Some(note) = note else { continue; };
+        if notes.iter().any(|existing| existing == &note) {
+            continue;
+        }
+        if notes.len() >= 10 || (!notes.is_empty() && used + note.chars().count() > budget_chars) {
+            break;
+        }
+        used += note.chars().count();
+        notes.push(note);
+    }
+    notes
+}
+
 fn compress_messages(
     messages: &[serde_json::Value],
     max_tokens: u32,
@@ -148,14 +211,24 @@ fn compress_messages(
         };
     }
 
-    // 折叠成一页剪报：只写**事实**（覆盖范围、条数构成、去哪取回），
-    // 不臆造语义、不复制原文、更不截断原文。
+    // 折叠成一页剪报：保留覆盖统计、工作/文件感知摘要与档案馆调阅入口，
+    // 不保留大段正文，也不把整页退化成一句纯指针。
+    let notes = fold_work_notes(messages, protected_start, max_tokens);
+    let mut page_content = format!(
+        "<ctx_fold range=\"1-{}\" count=\"{}\">\n这一页替掉了最早的 {} 条原文（user {}、assistant {}、tool {}）。",
+        protected_start, folded, folded, user_n, assistant_n, tool_n
+    );
+    if !notes.is_empty() {
+        page_content.push_str("\n〔工作与文件感知摘要〕");
+        for note in &notes {
+            page_content.push_str("\n- ");
+            page_content.push_str(note);
+        }
+    }
+    page_content.push_str("\n原文没有被删改，已归档；需要细节时用 ctx_recall 取回。\n</ctx_fold>");
     let page = serde_json::json!({
         "role": "assistant",
-        "content": format!(
-            "<ctx_fold range=\"1-{}\" count=\"{}\">\n这一页替掉了最早的 {} 条原文（user {}、assistant {}、tool {}）。\n原文没有被删改，已归档；需要细节时用 ctx_recall 取回。\n</ctx_fold>",
-            protected_start, folded, folded, user_n, assistant_n, tool_n
-        )
+        "content": page_content
     });
 
     let mut compressed: Vec<serde_json::Value> = head;
@@ -421,20 +494,28 @@ fn summarize_messages(
                     .and_then(|v| v.as_str())
                     .filter(|s| !s.is_empty())
                     .unwrap_or("工具");
-                let lines = collect_lines(&text, 2, fragment_chars.min(180));
-                for (line_idx, line) in lines.into_iter().enumerate() {
-                    let text = if line_idx == 0 {
-                        format!("[{}] {}", tool_name, line)
-                    } else {
-                        format!("[{}] {}", tool_name, line)
-                    };
+                let tool_args = message_tool_args(message);
+                if let Some(summary) = crate::clip::summarize_tool_work(tool_name, tool_args.as_deref(), &text) {
+                    let rendered = format!("[{}] {}", tool_name, summary);
                     push_candidate(
                         &mut candidates,
                         &mut seen,
                         SECTION_TOOLS,
-                        80u32 + recency,
-                        &text,
+                        260u32 + recency,
+                        &rendered,
                     );
+                } else {
+                    let lines = collect_lines(&text, 2, fragment_chars.min(180));
+                    for line in lines {
+                        let rendered = format!("[{}] {}", tool_name, line);
+                        push_candidate(
+                            &mut candidates,
+                            &mut seen,
+                            SECTION_TOOLS,
+                            80u32 + recency,
+                            &rendered,
+                        );
+                    }
                 }
             }
             _ => {}
@@ -649,5 +730,64 @@ mod tests {
         let result = summarize_messages(&tokenizer, "deepseek-chat", &messages, 64).unwrap();
         assert!(result.summary_tokens <= 64);
         assert!(result.original_tokens > result.summary_tokens);
+    }
+
+    #[test]
+    fn test_extractive_compress_page_keeps_work_summary() {
+        let mut config = make_config();
+        config.protected_recent_rounds = 1;
+        let msgs = vec![
+            serde_json::json!({"role": "system", "content": "sys prompt"}),
+            serde_json::json!({
+                "role": "tool", "toolName": "grep",
+                "toolArgs": r#"{"pattern":"build_clip","path":"src"}"#,
+                "content": "Found 2 matches\n\nsrc/clip.rs\nLine 10: fn build_clip() {}\nLine 20: fn build_clip_two() {}\n"
+            }),
+            serde_json::json!({"role": "user", "content": "protected message"}),
+        ];
+        let out = compress_messages(&msgs, 500, &config);
+        assert_eq!(out.method, "fold_page");
+        let page = out
+            .compressed_messages
+            .iter()
+            .find(|m| m["content"].as_str().unwrap_or("").contains("<ctx_fold"))
+            .expect("fold page");
+        let content = page["content"].as_str().unwrap();
+        assert!(content.contains("〔工作与文件感知摘要〕"), "{}", content);
+        assert!(
+            content.contains("[grep] 查询 \"build_clip\"（src）：命中 2 处：src/clip.rs:10、src/clip.rs:20"),
+            "{}",
+            content
+        );
+    }
+
+    #[test]
+    fn test_extractive_summarize_uses_work_aware_tool_summary() {
+        let config = EngineConfig::default();
+        let tokenizer = crate::tokenizer::Tokenizer::new(&config);
+        let messages = vec![
+            serde_json::json!({"role": "user", "content": "必须保持文件感知。"}),
+            serde_json::json!({
+                "role": "tool", "toolName": "grep",
+                "toolArgs": r#"{"pattern":"build_clip","path":"src"}"#,
+                "content": "Found 2 matches\n\nsrc/clip.rs\nLine 10: fn build_clip() {}\nLine 20: fn build_clip_two() {}\n"
+            }),
+            serde_json::json!({
+                "role": "tool", "toolName": "read",
+                "content": "<path>src/clip.rs</path>\n<type>file</type>\n<content>\n1: fn a() {}\n2: let secret = \"SECRET_FILE_BODY\";\n\n(Showing lines 1-2 of 10. Use offset=3 to continue.)\n</content>"
+            }),
+        ];
+        let result = summarize_messages(&tokenizer, "deepseek-chat", &messages, 500).unwrap();
+        assert!(
+            result.summary.contains("[grep] 查询 \"build_clip\"（src）：命中 2 处：src/clip.rs:10、src/clip.rs:20"),
+            "{}",
+            result.summary
+        );
+        assert!(
+            result.summary.contains("[read] 读取文件 src/clip.rs（第 1–2 行，共 10 行）"),
+            "{}",
+            result.summary
+        );
+        assert!(!result.summary.contains("SECRET_FILE_BODY"), "{}", result.summary);
     }
 }

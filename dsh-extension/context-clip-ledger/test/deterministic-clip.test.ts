@@ -100,4 +100,68 @@ describe("确定性剪报生成器", () => {
   it("没有可读消息时返回 null", () => {
     expect(generateDeterministicClip(input([{ seq: 1, role: "user", content: "   " }]))).toBeNull();
   });
+
+  it("文件工具结果抽取工作描述与文件感知，不保留大段正文", () => {
+    const messages: ClipSourceMessage[] = [
+      { seq: 1, role: "user", content: "必须核对 grep 结果和 read 范围。", tokens: 30 },
+      {
+        seq: 2, role: "tool", toolName: "grep",
+        toolArgs: JSON.stringify({ pattern: "fn build_clip", path: "src", include: "*.rs" }),
+        content: "Found 3 matches\n\nsrc/clip.rs\nLine 101: fn build_clip() {}\nLine 202: fn build_clip_impl() {}\n\nsrc/other.rs\nLine 9: fn build_clip_other() {}\n",
+        tokens: 120,
+      },
+      {
+        seq: 3, role: "tool", toolName: "read",
+        toolArgs: JSON.stringify({ file_path: "src/clip.rs", offset: 95, limit: 20 }),
+        content: "<path>src/clip.rs</path>\n<type>file</type>\n<content>\n95: fn x() {}\n96: let secret = \"SECRET_FILE_BODY\";\n\n(Showing lines 95-96 of 500. Use offset=97 to continue.)\n</content>",
+        tokens: 200,
+      },
+      {
+        seq: 4, role: "tool", toolName: "edit",
+        toolArgs: JSON.stringify({ file_path: "src/clip.rs", old_string: "let old = 1;", new_string: "let old = 2;", replace_all: false }),
+        content: "The file src/clip.rs has been updated successfully.",
+        tokens: 40,
+      },
+      {
+        seq: 5, role: "tool", toolName: "apply_patch",
+        toolArgs: JSON.stringify({ input: "*** Add File: src/new.rs\n+pub fn new_fn() {}\n*** Update File: src/clip.rs\n@@\n-old\n+new" }),
+        content: "Success. Updated the following files:\nA src/new.rs\nM src/clip.rs",
+        tokens: 80,
+      },
+      {
+        seq: 6, role: "tool", toolName: "write",
+        toolArgs: JSON.stringify({ file_path: "src/out.rs", content: "SECRET_WRITE_BODY" }),
+        content: "<path>src/out.rs</path>\n<type>file</type>\n<content>\nCreated file\n</content>",
+        tokens: 80,
+      },
+    ];
+    const generated = generateDeterministicClip(input(messages, 1800));
+    expect(generated).not.toBeNull();
+    const text = generated!.text;
+    expect(text).toContain("查询 \"fn build_clip\"（src，include *.rs）：命中 3 处：src/clip.rs:101、src/clip.rs:202、src/other.rs:9");
+    expect(text).toContain("读取文件 src/clip.rs（第 95–96 行，共 500 行）");
+    expect(text).toContain("修改文件 src/clip.rs（替换：\"let old = 1;\" → \"let old = 2;\"）");
+    expect(text).toContain("应用补丁：新增 src/new.rs、修改 src/clip.rs");
+    expect(text).toContain("创建文件 src/out.rs");
+    expect(text).not.toContain("SECRET_FILE_BODY");
+    expect(text).not.toContain("SECRET_WRITE_BODY");
+  });
+
+  it("通用工具保留工作描述与文件范围，无描述的大输出仍回退指针", () => {
+    const messages: ClipSourceMessage[] = [
+      { seq: 1, role: "user", content: "必须记录通用工具做了什么。", tokens: 20 },
+      { seq: 2, role: "tool", toolName: "cua_run_code", toolArgs: JSON.stringify({ code: "console.log('x')", title: "验证构建" }), content: "ok", tokens: 40 },
+      { seq: 3, role: "tool", toolName: "team_task_create", toolArgs: JSON.stringify({ subject: "修复剪报摘要", description: "保留文件感知", write_scopes: ["src/a.ts", "src/b.ts"] }), content: "created task", tokens: 40 },
+      { seq: 4, role: "tool", toolName: "working_directory", toolArgs: "{}", content: "D:\\code_space\\demo", tokens: 20 },
+      { seq: 5, role: "tool", toolName: "unknown_huge_tool", content: "SECRET-HUGE-OUTPUT ".repeat(200), tokens: 1000 },
+    ];
+    const generated = generateDeterministicClip(input(messages, 2000));
+    expect(generated).not.toBeNull();
+    const text = generated!.text;
+    expect(text).toContain("调用 cua_run_code：任务 \"验证构建\"，代码 \"console.log('x')\"");
+    expect(text).toContain("调用 team_task_create：任务 \"修复剪报摘要\"，说明 \"保留文件感知\"，文件 src/a.ts、src/b.ts");
+    expect(text).toContain("目录 \"D:\\code_space\\demo\"");
+    expect(text).toContain("原文收进档案馆");
+    expect(text).not.toContain("SECRET-HUGE-OUTPUT");
+  });
 });

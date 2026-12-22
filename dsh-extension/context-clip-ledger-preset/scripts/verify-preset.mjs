@@ -26,6 +26,19 @@ assert.equal(presetPkg.name, "@trumansdo/context-clip-ledger-preset");
 assert.equal(presetPkg.dsh?.manifestVersion, 1);
 assert.equal(presetPkg.dsh?.bundle?.patch, "./cordis.patch.yml");
 assert.ok(Array.isArray(presetPkg.files) && presetPkg.files.includes("cordis.patch.yml"), "npm files must include cordis.patch.yml");
+assert.ok(presetPkg.files.includes("index.js"), "npm files must include the Host entry index.js");
+assert.ok(presetPkg.files.includes("lib/client.js"), "npm files must include the built client bundle");
+assert.equal(presetPkg.main, "./index.js");
+assert.equal(presetPkg.exports?.["./client"], "./lib/client.js");
+assert.equal(presetPkg.dsh?.client?.platform, "web");
+assert.ok(Array.isArray(presetPkg.dsh?.client?.inject) && presetPkg.dsh.client.inject.includes("@deepseek-ai/dsh-client-ui-conversation"));
+assert.ok(fs.existsSync(path.join(packageRoot, "index.js")), "Host entry index.js must exist");
+const clientBundlePath = path.join(packageRoot, "lib", "client.js");
+assert.ok(fs.existsSync(clientBundlePath), "built client bundle lib/client.js must exist (run npm run build:client)");
+const clientBundle = fs.readFileSync(clientBundlePath, "utf8");
+assert.ok(clientBundle.includes("window.__ModuleLoader__.load({id:`@trumansdo/context-clip-ledger-preset`"), "client bundle must register the package id");
+assert.ok(clientBundle.includes("conversation.view"), "client bundle must register a main conversation view tab");
+assert.ok(clientBundle.includes("id: \"clip-ledger\""), "client bundle must register the clip-ledger view id");
 assert.equal(presetPkg.dependencies?.["@trumansdo/context-clip-ledger"], mainPkg.version, "companion dependency must match the sibling plugin version");
 assert.equal(presetPkg.engines?.dsh, mainPkg.engines?.dsh, "companion engines.dsh must match the sibling plugin");
 assert.equal(presetPkg.engines?.node, mainPkg.engines?.node, "companion engines.node must match the sibling plugin");
@@ -48,10 +61,13 @@ function parsePreset(text) {
 const generatedDoc = parsePreset(generatedText);
 assert.ok(Array.isArray(sourceDoc) && sourceDoc.length === 1, "source preset must contain one patch list");
 assert.ok(Array.isArray(generatedDoc) && generatedDoc.length === 1, "generated patch must contain one patch list");
-assert.ok(Array.isArray(generatedDoc[0].insert) && generatedDoc[0].insert.length === 1, "generated patch must contain exactly one insert row");
+assert.ok(Array.isArray(generatedDoc[0].insert) && generatedDoc[0].insert.length === 2, "generated patch must contain the viewer host row and one preset row");
+const viewerRow = generatedDoc[0].insert.find((row) => row?.id === "context-clip-ledger-viewer");
+assert.deepEqual(viewerRow, { id: "context-clip-ledger-viewer", name: "@trumansdo/context-clip-ledger-preset" });
 const sourceRow = sourceDoc[0].insert.find((row) => row?.config?.id === "standard");
 assert.ok(sourceRow, "source standard preset row not found");
-const generatedRow = generatedDoc[0].insert[0];
+const generatedRow = generatedDoc[0].insert.find((row) => row?.id === "preset-standard-clip");
+assert.ok(generatedRow, "generated standard-clip preset row not found");
 assert.equal(generatedRow.id, "preset-standard-clip");
 assert.equal(generatedRow.name, "@deepseek-ai/dsh-agent-preset");
 assert.equal(generatedRow.config?.id, "standard-clip");
@@ -123,6 +139,8 @@ assert.ok(sourcePluginLines.remaining.some((line) => line.includes("tool-subagen
 const generatedCompactionMarker = generatedLines.findIndex((line) => /^        plugins:\s*$/.test(line));
 assert.deepEqual(generatedLines.slice(0, generatedCompactionMarker), [
   "- insert:",
+  "    - id: context-clip-ledger-viewer",
+  "      name: '@trumansdo/context-clip-ledger-preset'",
   "    - id: preset-standard-clip",
   "      name: '@deepseek-ai/dsh-agent-preset'",
   "      config:",

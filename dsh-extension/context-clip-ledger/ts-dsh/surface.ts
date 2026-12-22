@@ -219,6 +219,68 @@ export async function readSurfaceSnapshot(
  * 从选区 surface 节点构造给确定性剪报生成器的原文列表。
  * 旧剪报页标记为 clip 并保留其 ref；套用 NUDGE_SOURCE_KIND 的版面提示不进入剪报。
  */
+/** 只保留工具摘要需要的参数，避免把 write/apply_patch 的大块正文塞进剪报输入。 */
+function compactToolArgs(name: string, rawArgs: unknown): string | undefined {
+  const text = typeof rawArgs === "string"
+    ? rawArgs
+    : rawArgs === undefined ? undefined : JSON.stringify(rawArgs);
+  if (text === undefined) return undefined;
+  let parsed: unknown;
+  try { parsed = JSON.parse(text); } catch { return text.length <= 512 ? text : undefined; }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
+  const obj = parsed as Record<string, unknown>;
+  const pick = (keys: readonly string[]): Record<string, unknown> => {
+    const kept: Record<string, unknown> = {};
+    for (const key of keys) if (Object.hasOwn(obj, key)) kept[key] = obj[key];
+    return kept;
+  };
+  const tool = name.trim().toLowerCase();
+  let kept: Record<string, unknown> = {};
+  if (tool === "read" || tool === "read_file") {
+    kept = pick(["file_path", "path", "target_file", "offset", "limit"]);
+  } else if (tool === "grep" || tool === "search" || tool === "search_files") {
+    kept = pick(["pattern", "query", "regex", "search", "path", "directory", "dir", "include", "glob", "file_glob"]);
+  } else if (tool === "glob" || tool === "find" || tool === "find_files") {
+    kept = pick(["pattern", "glob", "query", "path", "directory", "dir"]);
+  } else if (tool === "edit" || tool === "str_replace" || tool === "str_replace_editor") {
+    kept = pick(["file_path", "path", "target_file", "replace_all"]);
+    for (const key of ["old_string", "old_str", "old", "new_string", "new_str", "new"]) {
+      const value = obj[key];
+      if (typeof value === "string") kept[key] = value.slice(0, 240);
+    }
+  } else if (tool === "write" || tool === "write_file") {
+    kept = pick(["file_path", "path", "target_file"]);
+  } else if (tool === "apply_patch" || tool === "patch") {
+    const input = typeof obj.input === "string" ? obj.input
+      : typeof obj.patch === "string" ? obj.patch : "";
+    const headers = input.split(/\r?\n/u)
+      .filter((line) => /^\*\*\* (Add File|Update File|Delete File|Move to):/u.test(line))
+      .slice(0, 20)
+      .join("\n");
+    kept = headers === "" ? {} : { input: headers };
+  } else if (["pwsh", "bash", "shell", "exec", "terminal"].includes(tool)) {
+    for (const key of ["command", "cmd", "script"]) {
+      const value = obj[key];
+      if (typeof value === "string") kept[key] = value.slice(0, 500);
+    }
+  } else {
+    kept = pick([
+      "title", "subject", "task", "topic", "name", "goal", "description", "prompt",
+      "question", "objective", "query", "pattern", "command", "code", "taskId",
+      "task_id", "status", "note", "notes", "file_path", "path", "target_file",
+      "file", "url", "message", "write_scopes", "files", "paths",
+    ]);
+    for (const key of Object.keys(kept)) {
+      const value = kept[key];
+      if (typeof value === "string" && value.length > 400) kept[key] = value.slice(0, 400);
+      else if (Array.isArray(value)) {
+        kept[key] = value.slice(0, 6).map((item) => typeof item === "string" ? item.slice(0, 200) : item);
+      }
+    }
+  }
+  return Object.keys(kept).length === 0 ? undefined : JSON.stringify(kept);
+}
+
 export function clipSourceMessagesForSeqs(
   events: readonly SessionEvent[],
   seqs: readonly number[],
@@ -226,10 +288,16 @@ export function clipSourceMessagesForSeqs(
   tokensBySeq?: ReadonlyMap<number, number>,
 ): ClipSourceMessage[] {
   const eventBySeq = new Map<number, SessionEvent>();
-  const toolNames = new Map<string, string>();
+  const toolCalls = new Map<string, { name: string; args?: string }>();
   for (const event of events) {
     eventBySeq.set(event.seq, event);
-    if (event.type === "tool/call") toolNames.set(event.data.callId, event.data.name);
+    if (event.type === "tool/call") {
+      const args = compactToolArgs(event.data.name, event.data.arguments);
+      toolCalls.set(event.data.callId, {
+        name: event.data.name,
+        ...(args === undefined ? {} : { args }),
+      });
+    }
   }
 
   const out: ClipSourceMessage[] = [];
@@ -265,9 +333,17 @@ export function clipSourceMessagesForSeqs(
     };
     if (event.type === "tool/result") {
       const callId = event.data.message.source.callId;
-      const name = toolNames.get(callId);
-      if (name) out.push({ ...item, role: "tool", toolName: name });
-      else out.push({ ...item, role: "tool" });
+      const call = toolCalls.get(callId);
+      if (call) {
+        out.push({
+          ...item,
+          role: "tool",
+          toolName: call.name,
+          ...(call.args === undefined ? {} : { toolArgs: call.args }),
+        });
+      } else {
+        out.push({ ...item, role: "tool" });
+      }
     } else {
       out.push(item);
     }
@@ -280,15 +356,18 @@ export function extractiveMessagesForSeqs(
   events: readonly SessionEvent[],
   seqs: readonly number[],
   session?: Session,
-): Array<{ role: string; content: string; toolName?: string }> {
+): Array<{ role: string; content: string; toolName?: string; toolArgs?: string }> {
   const eventBySeq = new Map<number, SessionEvent>();
-  const toolNames = new Map<string, string>();
+  const toolCalls = new Map<string, { name: string; args?: string }>();
   for (const event of events) {
     eventBySeq.set(event.seq, event);
-    if (event.type === "tool/call") toolNames.set(event.data.callId, event.data.name);
+    if (event.type === "tool/call") {
+      const args = compactToolArgs(event.data.name, event.data.arguments);
+      toolCalls.set(event.data.callId, { name: event.data.name, ...(args === undefined ? {} : { args }) });
+    }
   }
 
-  const out: Array<{ role: string; content: string; toolName?: string }> = [];
+  const out: Array<{ role: string; content: string; toolName?: string; toolArgs?: string }> = [];
   for (const seq of seqs) {
     const event = eventBySeq.get(seq);
     if (!event) continue;
@@ -303,15 +382,16 @@ export function extractiveMessagesForSeqs(
       content = textOfEvent(event);
     }
     if (!content.trim()) continue;
-    const item: { role: string; content: string; toolName?: string } = { role, content };
+    const item: { role: string; content: string; toolName?: string; toolArgs?: string } = { role, content };
     if (event.type === "tool/result") {
       const callId = event.data.message.source.callId;
-      const name = toolNames.get(callId);
-      if (name) item.toolName = name;
+      const call = toolCalls.get(callId);
+      if (call) {
+        item.toolName = call.name;
+        if (call.args !== undefined) item.toolArgs = call.args;
+      }
     }
     out.push(item);
   }
   return out;
 }
-
-

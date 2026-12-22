@@ -1,7 +1,7 @@
 // src/clip.rs —— Rust 确定性剪报生成器
 //
 // 输入一段 source messages（来自被剪区间）与预算，输出固定排序、逐字节稳定的
-// 剪报页正文：原文片段 + 指针 + 省略/调阅指引；不调用模型、不使用时间或随机数。
+// 剪报页正文：原文片段 + 工具工作描述/文件感知摘要 + 指针 + 省略/调阅指引；不调用模型、不使用时间或随机数。
 //
 // 使用的确定性栈：
 //   - tiktoken：计价与预算；
@@ -60,6 +60,8 @@ pub struct ClipMessage {
     pub role: String,
     #[serde(default)]
     pub tool_name: Option<String>,
+    #[serde(default)]
+    pub tool_args: Option<String>,
     pub content: String,
     #[serde(default)]
     pub tokens: Option<u64>,
@@ -1806,6 +1808,493 @@ fn workspace_semantic_lines(input: &ClipInput) -> Vec<(i32, String)> {
     }
     lines
 }
+pub(crate) fn parse_tool_args(raw: Option<&str>) -> Option<serde_json::Value> {
+    let text = raw?.trim();
+    if text.is_empty() {
+        return None;
+    }
+    serde_json::from_str(text).ok()
+}
+
+fn tool_arg(args: &Option<serde_json::Value>, keys: &[&str]) -> Option<String> {
+    let object = args.as_ref()?.as_object()?;
+    for key in keys {
+        let Some(value) = object.get(*key) else { continue; };
+        let text = match value {
+            serde_json::Value::String(text) => text.clone(),
+            serde_json::Value::Number(number) => number.to_string(),
+            serde_json::Value::Bool(value) => value.to_string(),
+            _ => continue,
+        };
+        if !text.trim().is_empty() {
+            return Some(text);
+        }
+    }
+    None
+}
+
+fn tool_bool_arg(args: &Option<serde_json::Value>, keys: &[&str]) -> Option<bool> {
+    let object = args.as_ref()?.as_object()?;
+    for key in keys {
+        if let Some(serde_json::Value::Bool(value)) = object.get(*key) {
+            return Some(*value);
+        }
+    }
+    None
+}
+
+fn inline_text(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+pub(crate) fn preview_inline(text: &str, max_chars: usize) -> String {
+    let inline = inline_text(text);
+    if inline.chars().count() <= max_chars {
+        inline
+    } else {
+        format!("{}…", cap_chars(&inline, max_chars.saturating_sub(1)))
+    }
+}
+
+fn xml_element(text: &str, tag: &str) -> Option<String> {
+    let open = format!("<{}>", tag);
+    let close = format!("</{}>", tag);
+    let start = text.find(&open)? + open.len();
+    let end = text[start..].find(&close)? + start;
+    let value = text[start..end].trim();
+    if value.is_empty() { None } else { Some(value.to_string()) }
+}
+
+fn read_total_lines(content: &str) -> Option<u64> {
+    let lower = content.to_ascii_lowercase();
+    if let Some(index) = lower.rfind("total ") {
+        let digits: String = lower[index + 6..]
+            .chars()
+            .take_while(|ch| ch.is_ascii_digit())
+            .collect();
+        if let Ok(value) = digits.parse::<u64>() {
+            return Some(value);
+        }
+    }
+    if let Some(index) = lower.rfind(" of ") {
+        let digits: String = lower[index + 4..]
+            .chars()
+            .take_while(|ch| ch.is_ascii_digit())
+            .collect();
+        if let Ok(value) = digits.parse::<u64>() {
+            return Some(value);
+        }
+    }
+    None
+}
+
+fn summarize_read_tool(args: &Option<serde_json::Value>, content: &str) -> Option<String> {
+    let path = xml_element(content, "path")
+        .or_else(|| tool_arg(args, &["file_path", "path", "target_file"]));
+    let mut first_line = None;
+    let mut last_line = None;
+    for raw in content.lines().take(4000) {
+        let trimmed = raw.trim_start();
+        let digits: String = trimmed
+            .chars()
+            .take_while(|ch| ch.is_ascii_digit())
+            .collect();
+        if digits.is_empty() || !trimmed[digits.len()..].starts_with(':') {
+            continue;
+        }
+        if let Ok(number) = digits.parse::<u64>() {
+            if first_line.is_none() {
+                first_line = Some(number);
+            }
+            last_line = Some(number);
+        }
+    }
+    let total = read_total_lines(content);
+    let path_label = path.as_deref().map(|value| preview_inline(value, 120));
+    match (path_label, first_line, last_line, total) {
+        (Some(path), Some(start), Some(end), Some(total)) => Some(format!(
+            "读取文件 {}（第 {}–{} 行，共 {} 行）",
+            path, start, end, total
+        )),
+        (Some(path), Some(start), Some(end), None) => {
+            Some(format!("读取文件 {}（第 {}–{} 行）", path, start, end))
+        }
+        (Some(path), _, _, Some(total)) => {
+            Some(format!("读取文件 {}（共 {} 行）", path, total))
+        }
+        (Some(path), _, _, None) => Some(format!("读取文件 {}", path)),
+        (None, _, _, Some(total)) => Some(format!("读取文件（共 {} 行）", total)),
+        _ => None,
+    }
+}
+
+fn summarize_grep_tool(args: &Option<serde_json::Value>, content: &str) -> Option<String> {
+    let pattern = tool_arg(args, &["pattern", "query", "regex", "search"]);
+    let path = tool_arg(args, &["path", "directory", "dir"]);
+    let include = tool_arg(args, &["include", "glob", "file_glob"]);
+    let mut count: Option<u64> = None;
+    let mut refs: Vec<String> = Vec::new();
+    let mut current_file: Option<String> = None;
+    let mut no_matches = false;
+    for raw in content.lines().take(4000) {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.starts_with("No matches found") {
+            no_matches = true;
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix("Found ") {
+            let digits: String = rest
+                .chars()
+                .take_while(|ch| ch.is_ascii_digit())
+                .collect();
+            if let Ok(value) = digits.parse::<u64>() {
+                count = Some(value);
+            }
+            continue;
+        }
+        if trimmed.starts_with('(')
+            || trimmed.starts_with("Full grep result")
+            || trimmed.starts_with("The complete result")
+        {
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix("Line ") {
+            let digits: String = rest
+                .chars()
+                .take_while(|ch| ch.is_ascii_digit())
+                .collect();
+            if let Ok(line_number) = digits.parse::<u64>() {
+                if let Some(file) = &current_file {
+                    if refs.len() < 5 {
+                        refs.push(format!("{}:{}", preview_inline(file, 76), line_number));
+                    }
+                }
+            }
+            continue;
+        }
+        if !trimmed.starts_with('-') {
+            current_file = Some(trimmed.to_string());
+        }
+    }
+    if pattern.is_none() && refs.is_empty() && count.is_none() && !no_matches {
+        return None;
+    }
+    let mut out = match &pattern {
+        Some(value) => format!("查询 \"{}\"", preview_inline(value, 80)),
+        None => "查询内容".to_string(),
+    };
+    let mut scopes: Vec<String> = Vec::new();
+    if let Some(value) = &path {
+        scopes.push(preview_inline(value, 80));
+    }
+    if let Some(value) = &include {
+        scopes.push(format!("include {}", preview_inline(value, 60)));
+    }
+    if !scopes.is_empty() {
+        out.push_str(&format!("（{}）", scopes.join("，")));
+    }
+    if no_matches || count == Some(0) {
+        out.push_str("：无匹配");
+    } else if !refs.is_empty() {
+        let total = count.unwrap_or(refs.len() as u64);
+        out.push_str(&format!("：命中 {} 处：{}", total, refs.join("、")));
+        if total as usize > refs.len() {
+            out.push_str(&format!("，等 {} 处", total));
+        }
+    } else if let Some(total) = count {
+        out.push_str(&format!("：命中 {} 处", total));
+    } else if !content.trim().is_empty() {
+        out.push_str("：已执行");
+    }
+    Some(out)
+}
+
+fn summarize_glob_tool(args: &Option<serde_json::Value>, content: &str) -> Option<String> {
+    let pattern = tool_arg(args, &["pattern", "glob", "query"]);
+    let path = tool_arg(args, &["path", "directory", "dir"]);
+    let mut paths: Vec<String> = Vec::new();
+    let mut total: Option<u64> = None;
+    for raw in content.lines().take(4000) {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.starts_with("(Showing ") {
+            if let Some(index) = trimmed.find(" of ") {
+                let digits: String = trimmed[index + 4..]
+                    .chars()
+                    .take_while(|ch| ch.is_ascii_digit())
+                    .collect();
+                if let Ok(value) = digits.parse::<u64>() {
+                    total = Some(value);
+                }
+            }
+            continue;
+        }
+        if trimmed.starts_with('(')
+            || trimmed.starts_with("Full sorted result")
+            || trimmed.starts_with("The complete result")
+        {
+            continue;
+        }
+        if paths.len() < 5 {
+            paths.push(preview_inline(trimmed, 80));
+        }
+    }
+    if pattern.is_none() && paths.is_empty() {
+        return None;
+    }
+    let mut out = match &pattern {
+        Some(value) => format!("查找路径模式 \"{}\"", preview_inline(value, 80)),
+        None => "查找文件".to_string(),
+    };
+    if let Some(dir) = &path {
+        out.push_str(&format!("（{}）", preview_inline(dir, 80)));
+    }
+    if paths.is_empty() {
+        out.push_str("：未找到路径");
+    } else {
+        let count = total.unwrap_or(paths.len() as u64);
+        out.push_str(&format!("：{} 个路径：{}", count, paths.join("、")));
+        if count as usize > paths.len() {
+            out.push_str(" 等");
+        }
+    }
+    Some(out)
+}
+
+fn summarize_edit_tool(args: &Option<serde_json::Value>, content: &str) -> Option<String> {
+    let mut path = tool_arg(args, &["file_path", "path", "target_file"]);
+    if path.is_none() {
+        if let Some(start) = content.find("The file ") {
+            let rest = &content[start + 9..];
+            if let Some(end) = rest.find(" has been updated") {
+                let value = rest[..end].trim();
+                if !value.is_empty() {
+                    path = Some(value.to_string());
+                }
+            }
+        }
+    }
+    let path = path?;
+    let replace_all = tool_bool_arg(args, &["replace_all"]).unwrap_or(false)
+        || content.contains("All occurrences");
+    let old = tool_arg(args, &["old_string", "old_str", "old"]);
+    let new = tool_arg(args, &["new_string", "new_str", "new"]);
+    let mut out = format!(
+        "修改文件 {}（{}",
+        preview_inline(&path, 120),
+        if replace_all { "全部替换" } else { "替换" }
+    );
+    if let (Some(old), Some(new)) = (old, new) {
+        out.push_str(&format!(
+            "：\"{}\" → \"{}\"",
+            preview_inline(&old, 48),
+            preview_inline(&new, 48)
+        ));
+    }
+    out.push('）');
+    Some(out)
+}
+
+fn summarize_write_tool(args: &Option<serde_json::Value>, content: &str) -> Option<String> {
+    let path = xml_element(content, "path")
+        .or_else(|| tool_arg(args, &["file_path", "path", "target_file"]))?;
+    let lower = content.to_ascii_lowercase();
+    let verb = if lower.contains("created file") {
+        "创建"
+    } else if lower.contains("updated file") {
+        "更新"
+    } else {
+        "写入"
+    };
+    Some(format!("{}文件 {}", verb, preview_inline(&path, 120)))
+}
+
+fn summarize_apply_patch_tool(args: &Option<serde_json::Value>, content: &str) -> Option<String> {
+    let mut ops: Vec<String> = Vec::new();
+    for raw in content.lines().take(2000) {
+        let trimmed = raw.trim_start();
+        let mut chars = trimmed.chars();
+        let Some(mark) = chars.next() else { continue; };
+        if !matches!(mark, 'A' | 'M' | 'D') || chars.next() != Some(' ') {
+            continue;
+        }
+        let path = trimmed[2..].trim();
+        if path.is_empty() || path.contains('*') {
+            continue;
+        }
+        if ops.len() < 8 {
+            let verb = match mark {
+                'A' => "新增",
+                'M' => "修改",
+                _ => "删除",
+            };
+            ops.push(format!("{} {}", verb, preview_inline(path, 88)));
+        }
+    }
+    if ops.is_empty() {
+        if let Some(patch) = tool_arg(args, &["input", "patch"]) {
+            for raw in patch.lines().take(4000) {
+                let trimmed = raw.trim();
+                if let Some(path) = trimmed.strip_prefix("*** Add File:") {
+                    if ops.len() < 8 { ops.push(format!("新增 {}", preview_inline(path.trim(), 88))); }
+                } else if let Some(path) = trimmed.strip_prefix("*** Update File:") {
+                    if ops.len() < 8 { ops.push(format!("修改 {}", preview_inline(path.trim(), 88))); }
+                } else if let Some(path) = trimmed.strip_prefix("*** Delete File:") {
+                    if ops.len() < 8 { ops.push(format!("删除 {}", preview_inline(path.trim(), 88))); }
+                } else if let Some(path) = trimmed.strip_prefix("*** Move to:") {
+                    if ops.len() < 8 { ops.push(format!("移动至 {}", preview_inline(path.trim(), 88))); }
+                }
+            }
+        }
+    }
+    if ops.is_empty() {
+        if content.contains("Success. No operations") || content.trim().is_empty() {
+            return Some("应用补丁：无文件变更".to_string());
+        }
+        if content.to_ascii_lowercase().contains("patch") {
+            return Some("应用补丁（未列出文件）".to_string());
+        }
+        return None;
+    }
+    Some(format!("应用补丁：{}", ops.join("、")))
+}
+
+fn summarize_command_tool(args: &Option<serde_json::Value>) -> Option<String> {
+    let command = tool_arg(args, &["command", "cmd", "script"])?;
+    Some(format!("执行命令 \"{}\"", preview_inline(&command, 140)))
+}
+
+fn generic_arg_spec(key: &str) -> Option<(&'static str, bool)> {
+    match key {
+        "title" | "subject" | "task" | "topic" | "goal" => Some(("任务", true)),
+        "name" | "agent" => Some(("对象", true)),
+        "description" | "prompt" | "question" | "objective" => Some(("说明", true)),
+        "query" | "pattern" => Some(("查询", true)),
+        "command" => Some(("命令", true)),
+        "code" => Some(("代码", true)),
+        "note" | "notes" | "message" => Some(("备注", true)),
+        "taskId" | "task_id" => Some(("任务", false)),
+        "status" => Some(("状态", false)),
+        "file_path" | "path" | "target_file" | "file" => Some(("文件", false)),
+        "url" => Some(("链接", true)),
+        _ => None,
+    }
+}
+
+fn summarize_scope_files(object: &serde_json::Map<String, serde_json::Value>) -> Option<String> {
+    for key in ["write_scopes", "files", "paths"] {
+        let Some(serde_json::Value::Array(items)) = object.get(key) else { continue; };
+        let files: Vec<String> = items
+            .iter()
+            .filter_map(|item| item.as_str())
+            .filter(|item| !item.trim().is_empty())
+            .take(4)
+            .map(|item| preview_inline(item, 56))
+            .collect();
+        if !files.is_empty() {
+            return Some(format!("文件 {}", files.join("、")));
+        }
+    }
+    None
+}
+
+fn summarize_generic_tool(name: &str, args: &Option<serde_json::Value>) -> Option<String> {
+    let object = args.as_ref()?.as_object()?;
+    let mut parts: Vec<String> = Vec::new();
+    for key in [
+        "title", "subject", "task", "topic", "name", "goal", "description", "prompt",
+        "question", "objective", "query", "pattern", "command", "code", "taskId",
+        "task_id", "status", "note", "notes", "file_path", "path", "target_file",
+        "file", "url", "message",
+    ] {
+        let Some(value) = object.get(key) else { continue; };
+        let Some((label, quoted)) = generic_arg_spec(key) else { continue; };
+        let text = match value {
+            serde_json::Value::String(text) => text.clone(),
+            serde_json::Value::Number(number) => number.to_string(),
+            serde_json::Value::Bool(value) => value.to_string(),
+            _ => continue,
+        };
+        let text = preview_inline(&text, if key == "code" { 100 } else { 88 });
+        if text.is_empty() {
+            continue;
+        }
+        parts.push(if quoted {
+            format!("{} \"{}\"", label, text)
+        } else {
+            format!("{} {}", label, text)
+        });
+        if parts.len() >= 2 {
+            break;
+        }
+    }
+    if let Some(files) = summarize_scope_files(object) {
+        if parts.len() < 3 {
+            parts.push(files);
+        }
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    Some(format!("调用 {}：{}", preview_inline(name, 40), parts.join("，")))
+}
+
+fn summarize_content_hint(name: &str, content: &str) -> Option<String> {
+    let trimmed = content.trim();
+    if trimmed.is_empty() || trimmed.chars().count() > 500 {
+        return None;
+    }
+    if let Some(path) = xml_element(trimmed, "path") {
+        return Some(format!("文件 {}", preview_inline(&path, 120)));
+    }
+    let lower_name = name.trim().to_ascii_lowercase();
+    if lower_name.contains("working_directory")
+        || lower_name.contains("cwd")
+        || lower_name.contains("directory")
+    {
+        if let Some(line) = trimmed.lines().map(clean_line).find(|line| !line.is_empty()) {
+            return Some(format!("目录 \"{}\"", preview_inline(&line, 120)));
+        }
+    }
+    None
+}
+
+pub(crate) fn summarize_tool_result(
+    name: &str,
+    args: &Option<serde_json::Value>,
+    content: &str,
+) -> Option<String> {
+    let tool = name.trim().to_ascii_lowercase();
+    let summary = match tool.as_str() {
+        "read" | "read_file" => summarize_read_tool(args, content),
+        "grep" | "search" | "search_files" => summarize_grep_tool(args, content),
+        "glob" | "find" | "find_files" => summarize_glob_tool(args, content),
+        "edit" | "str_replace" | "str_replace_editor" => summarize_edit_tool(args, content),
+        "write" | "write_file" => summarize_write_tool(args, content),
+        "apply_patch" | "patch" => summarize_apply_patch_tool(args, content),
+        "pwsh" | "bash" | "shell" | "exec" | "terminal" => summarize_command_tool(args),
+        _ => None,
+    };
+    summary
+        .or_else(|| summarize_generic_tool(name, args))
+        .or_else(|| summarize_content_hint(name, content))
+}
+
+/** 供遗留 compactor / 其它抽取路径复用同一套工具工作描述。 */
+pub(crate) fn summarize_tool_work(
+    name: &str,
+    tool_args: Option<&str>,
+    content: &str,
+) -> Option<String> {
+    let args = parse_tool_args(tool_args);
+    summarize_tool_result(name, &args, content)
+}
+
 fn extract_candidates(
     input: &ClipInput,
     messages: &[ClipMessage],
@@ -1828,20 +2317,37 @@ fn extract_candidates(
                 Some(name) if !name.trim().is_empty() => format!("工具结果 · {}", name.trim()),
                 _ => "工具结果".to_string(),
             };
-            let pointer_line = format!(
-                "- m{}（{}{}）：原文收进档案馆，需要时调阅。",
-                seq, label, token_note
-            );
-            push_candidate(
-                &mut raw,
-                &mut order,
-                Section::Pointer,
-                seq,
-                360 + (index as i32).min(20),
-                pointer_line.clone(),
-                pointer_line,
-                false,
-            );
+            let args = parse_tool_args(message.tool_args.as_deref());
+            let tool_name = message.tool_name.as_deref().unwrap_or("");
+            if let Some(summary) = summarize_tool_result(tool_name, &args, &message.content) {
+                let rendered = format!("- m{}（{}{}）：{}", seq, label, token_note, summary);
+                let score = 620 + (index as i32).min(20);
+                push_candidate(
+                    &mut raw,
+                    &mut order,
+                    Section::Keep,
+                    seq,
+                    score,
+                    rendered,
+                    summary,
+                    false,
+                );
+            } else {
+                let pointer_line = format!(
+                    "- m{}（{}{}）：原文收进档案馆，需要时调阅。",
+                    seq, label, token_note
+                );
+                push_candidate(
+                    &mut raw,
+                    &mut order,
+                    Section::Pointer,
+                    seq,
+                    360 + (index as i32).min(20),
+                    pointer_line.clone(),
+                    pointer_line,
+                    false,
+                );
+            }
             for line in tool_error_lines(&message.content) {
                 let rendered = format!("- m{}（{}）：{}", seq, label, line);
                 let score = score_fragment(&line, "tool", index, false, &[]);
@@ -2486,16 +2992,22 @@ fn resolve_quality_profile(input: &ClipInput, messages: &[ClipMessage]) -> Quali
 fn mandatory_candidates(all_keeps: &[Candidate]) -> Vec<Candidate> {
     let mut out = Vec::new();
     let mut seen: HashSet<usize> = HashSet::new();
+    // 预算再紧也优先保住工具的工作描述/文件感知摘要（最多 4 条），
+    // 然后才是一段普通正文与一个代码签名，避免整页只剩页级指针。
+    for candidate in all_keeps
+        .iter()
+        .filter(|candidate| !candidate.is_tool_error && candidate.line.contains("（工具结果"))
+        .take(4)
+    {
+        if seen.insert(candidate.order) {
+            out.push(candidate.clone());
+        }
+    }
     let short_code = all_keeps
         .iter()
         .filter(|candidate| candidate.is_code && candidate.text.chars().count() <= 300)
         .min_by_key(|candidate| candidate.text.chars().count());
     let code = short_code.or_else(|| all_keeps.iter().find(|candidate| candidate.is_code));
-    if let Some(candidate) = code {
-        if seen.insert(candidate.order) {
-            out.push(candidate.clone());
-        }
-    }
     if let Some(candidate) = all_keeps
         .iter()
         .find(|candidate| !candidate.is_code && !candidate.line.contains("（工具结果"))
@@ -2504,16 +3016,14 @@ fn mandatory_candidates(all_keeps: &[Candidate]) -> Vec<Candidate> {
             out.push(candidate.clone());
         }
     }
-    if let Some(candidate) = all_keeps
-        .iter()
-        .find(|candidate| candidate.line.contains("（工具结果"))
-    {
+    if let Some(candidate) = code {
         if seen.insert(candidate.order) {
             out.push(candidate.clone());
         }
     }
     out
 }
+
 pub fn generate_clip(tokenizer: &Tokenizer, input_json: &str) -> Result<String, String> {
     let input: ClipInput = serde_json::from_str(input_json)
         .map_err(|error| format!("clip_input_invalid: {}", error))?;
@@ -3884,5 +4394,108 @@ mod tests {
             generate_clip(&tokenizer, &input.to_string()).expect("empty"),
             "null"
         );
+    }
+
+    #[test]
+    fn file_tool_results_keep_work_description_and_file_awareness_only() {
+        let tokenizer = Tokenizer::new(&EngineConfig::default());
+        let payload = serde_json::json!({
+            "kind": "compact",
+            "ref": "seg8",
+            "rangeStartSeq": 1,
+            "rangeEndSeq": 6,
+            "originalTokens": 3000,
+            "targetTokens": 1800,
+            "modelId": "deepseek-chat",
+            "messages": [
+                { "seq": 1, "role": "user", "content": "必须核对 grep 结果和 read 范围。", "tokens": 30 },
+                {
+                    "seq": 2, "role": "tool", "toolName": "grep",
+                    "toolArgs": r#"{"pattern":"fn build_clip","path":"src","include":"*.rs"}"#,
+                    "content": "Found 3 matches\n\nsrc/clip.rs\nLine 101: fn build_clip() {}\nLine 202: fn build_clip_impl() {}\n\nsrc/other.rs\nLine 9: fn build_clip_other() {}\n",
+                    "tokens": 120
+                },
+                {
+                    "seq": 3, "role": "tool", "toolName": "read",
+                    "toolArgs": r#"{"file_path":"src/clip.rs","offset":95,"limit":20}"#,
+                    "content": "<path>src/clip.rs</path>\n<type>file</type>\n<content>\n95: fn x() {}\n96: let secret = \"SECRET_FILE_BODY\";\n\n(Showing lines 95-96 of 500. Use offset=97 to continue.)\n</content>",
+                    "tokens": 200
+                },
+                {
+                    "seq": 4, "role": "tool", "toolName": "edit",
+                    "toolArgs": r#"{"file_path":"src/clip.rs","old_string":"let old = 1;","new_string":"let old = 2;","replace_all":false}"#,
+                    "content": "The file src/clip.rs has been updated successfully.",
+                    "tokens": 40
+                },
+                {
+                    "seq": 5, "role": "tool", "toolName": "apply_patch",
+                    "toolArgs": r#"{"input":"*** Add File: src/new.rs\n+pub fn new_fn() {}\n*** Update File: src/clip.rs\n@@\n-old\n+new"}"#,
+                    "content": "Success. Updated the following files:\nA src/new.rs\nM src/clip.rs",
+                    "tokens": 80
+                },
+                {
+                    "seq": 6, "role": "tool", "toolName": "write",
+                    "toolArgs": r#"{"file_path":"src/out.rs","content":"SECRET_WRITE_BODY"}"#,
+                    "content": "<path>src/out.rs</path>\n<type>file</type>\n<content>\nCreated file\n</content>",
+                    "tokens": 80
+                }
+            ]
+        });
+        let parsed: Value = serde_json::from_str(
+            &generate_clip(&tokenizer, &payload.to_string()).expect("clip"),
+        )
+        .expect("json");
+        let text = parsed["text"].as_str().expect("text");
+        assert!(
+            text.contains("查询 \"fn build_clip\"（src，include *.rs）：命中 3 处：src/clip.rs:101、src/clip.rs:202、src/other.rs:9"),
+            "{}",
+            text
+        );
+        assert!(text.contains("读取文件 src/clip.rs（第 95–96 行，共 500 行）"), "{}", text);
+        assert!(text.contains("修改文件 src/clip.rs（替换：\"let old = 1;\" → \"let old = 2;\"）"), "{}", text);
+        assert!(text.contains("应用补丁：新增 src/new.rs、修改 src/clip.rs"), "{}", text);
+        assert!(text.contains("创建文件 src/out.rs"), "{}", text);
+        assert!(!text.contains("SECRET_FILE_BODY"), "{}", text);
+        assert!(!text.contains("SECRET_WRITE_BODY"), "{}", text);
+    }
+
+    #[test]
+    fn generic_tools_get_work_descriptions_without_leaking_large_outputs() {
+        let tokenizer = Tokenizer::new(&EngineConfig::default());
+        let payload = serde_json::json!({
+            "kind": "compact", "ref": "seg9", "rangeStartSeq": 1, "rangeEndSeq": 5,
+            "originalTokens": 3000, "targetTokens": 2000, "modelId": "deepseek-chat",
+            "messages": [
+                { "seq": 1, "role": "user", "content": "必须记录通用工具做了什么。", "tokens": 20 },
+                {
+                    "seq": 2, "role": "tool", "toolName": "cua_run_code",
+                    "toolArgs": r#"{"code":"console.log('x')","title":"验证构建"}"#,
+                    "content": "ok", "tokens": 40
+                },
+                {
+                    "seq": 3, "role": "tool", "toolName": "team_task_create",
+                    "toolArgs": r#"{"subject":"修复剪报摘要","description":"保留文件感知","write_scopes":["src/a.ts","src/b.ts"]}"#,
+                    "content": "created task", "tokens": 40
+                },
+                {
+                    "seq": 4, "role": "tool", "toolName": "working_directory",
+                    "toolArgs": "{}", "content": "D:\\code_space\\demo", "tokens": 20
+                },
+                {
+                    "seq": 5, "role": "tool", "toolName": "unknown_huge_tool",
+                    "content": "SECRET-HUGE-OUTPUT ".repeat(200), "tokens": 1000
+                }
+            ]
+        });
+        let parsed: Value = serde_json::from_str(
+            &generate_clip(&tokenizer, &payload.to_string()).expect("clip"),
+        )
+        .expect("json");
+        let text = parsed["text"].as_str().expect("text");
+        assert!(text.contains("调用 cua_run_code：任务 \"验证构建\"，代码 \"console.log('x')\""), "{}", text);
+        assert!(text.contains("调用 team_task_create：任务 \"修复剪报摘要\"，说明 \"保留文件感知\"，文件 src/a.ts、src/b.ts"), "{}", text);
+        assert!(text.contains("目录 \"D:\\code_space\\demo\""), "{}", text);
+        assert!(text.contains("原文收进档案馆"), "无描述的大输出仍应保留调阅指针: {}", text);
+        assert!(!text.contains("SECRET-HUGE-OUTPUT"), "{}", text);
     }
 }

@@ -70,6 +70,31 @@ describe("Rust 确定性剪报生成器（text-splitter/chunk/jieba/opencc/tree-
     expect(parsed.tokens).toBeGreaterThan(0);
   });
 
+  it("文件工具结果抽取工作描述与文件感知，不保留大段文件正文", () => {
+    expect(hasClip).toBe(true);
+    const payload = {
+      kind: "compact", ref: "seg8", rangeStartSeq: 1, rangeEndSeq: 6,
+      originalTokens: 3000, targetTokens: 1800, modelId: "deepseek-chat",
+      messages: [
+        { seq: 1, role: "user", content: "必须核对 grep 结果和 read 范围。", tokens: 30 },
+        { seq: 2, role: "tool", toolName: "grep", toolArgs: JSON.stringify({ pattern: "fn build_clip", path: "src", include: "*.rs" }), content: "Found 3 matches\n\nsrc/clip.rs\nLine 101: fn build_clip() {}\nLine 202: fn build_clip_impl() {}\n\nsrc/other.rs\nLine 9: fn build_clip_other() {}\n", tokens: 120 },
+        { seq: 3, role: "tool", toolName: "read", toolArgs: JSON.stringify({ file_path: "src/clip.rs", offset: 95, limit: 20 }), content: "<path>src/clip.rs</path>\n<type>file</type>\n<content>\n95: fn x() {}\n96: let secret = \"SECRET_FILE_BODY\";\n\n(Showing lines 95-96 of 500. Use offset=97 to continue.)\n</content>", tokens: 200 },
+        { seq: 4, role: "tool", toolName: "edit", toolArgs: JSON.stringify({ file_path: "src/clip.rs", old_string: "let old = 1;", new_string: "let old = 2;", replace_all: false }), content: "The file src/clip.rs has been updated successfully.", tokens: 40 },
+        { seq: 5, role: "tool", toolName: "apply_patch", toolArgs: JSON.stringify({ input: "*** Add File: src/new.rs\n+pub fn new_fn() {}\n*** Update File: src/clip.rs\n@@\n-old\n+new" }), content: "Success. Updated the following files:\nA src/new.rs\nM src/clip.rs", tokens: 80 },
+        { seq: 6, role: "tool", toolName: "write", toolArgs: JSON.stringify({ file_path: "src/out.rs", content: "SECRET_WRITE_BODY" }), content: "<path>src/out.rs</path>\n<type>file</type>\n<content>\nCreated file\n</content>", tokens: 80 },
+      ],
+    };
+    const parsed = JSON.parse(engine.generateClip!(JSON.stringify(payload))) as { text: string; tokens: number };
+    expect(parsed.text).toContain("查询 \"fn build_clip\"（src，include *.rs）：命中 3 处：src/clip.rs:101、src/clip.rs:202、src/other.rs:9");
+    expect(parsed.text).toContain("读取文件 src/clip.rs（第 95–96 行，共 500 行）");
+    expect(parsed.text).toContain("修改文件 src/clip.rs（替换：\"let old = 1;\" → \"let old = 2;\"）");
+    expect(parsed.text).toContain("应用补丁：新增 src/new.rs、修改 src/clip.rs");
+    expect(parsed.text).toContain("创建文件 src/out.rs");
+    expect(parsed.text).not.toContain("SECRET_FILE_BODY");
+    expect(parsed.text).not.toContain("SECRET_WRITE_BODY");
+    expect(parsed.tokens).toBeGreaterThan(0);
+  });
+
   it("档案馆 Tantivy + cang-jie BM25 排序：中文查询命中并稳定排序", () => {
     expect(hasRank).toBe(true);
     const payload = {

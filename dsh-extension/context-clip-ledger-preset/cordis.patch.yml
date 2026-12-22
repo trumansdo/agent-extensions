@@ -2,9 +2,11 @@
 # 在本包内运行 `npm run generate`，从已安装的 DSH standard 预设重新生成。
 # 源文件：@deepseek-ai/dsh-web-app@0.3.0-rc.2 presets/standard.patch.yml
 # 源文件 SHA-256：c218f397bd59dc25064388c06e0940d21d6bf303bb8e2575c23eda283fbb6a2a
-# 变换：预设 id 改为 standard-clip；仅将 compaction group 的内置 compactor/pruner 替换为 context-clip-ledger + command-compact。
+# 变换：预设 id 改为 standard-clip；仅将 compaction group 的内置 compactor/pruner 替换为 context-clip-ledger + command-compact；另插入 viewer Host 行以挂载本包的 ./client 界面。
 # 其余提示词、工具、skills、planning、delegation 条目均逐字复制自随附 standard 预设。
 - insert:
+    - id: context-clip-ledger-viewer
+      name: '@trumansdo/context-clip-ledger-preset'
     - id: preset-standard-clip
       name: '@deepseek-ai/dsh-agent-preset'
       config:

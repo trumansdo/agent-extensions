@@ -79,13 +79,18 @@ const replacement = [
   `${indent}      name: '@deepseek-ai/dsh-command-compact'`,
 ];
 lines.splice(compactionStart, compactionEnd - compactionStart, ...replacement);
+// The companion bundle also mounts its own inert Host entry so dsh-client-modules can attach the browser UI half.
+lines.splice(firstContent + 1, 0,
+  "    - id: context-clip-ledger-viewer",
+  "      name: '@trumansdo/context-clip-ledger-preset'",
+);
 
 const header = [
   "# 本文件由脚本生成，请勿手工修改。",
   "# 在本包内运行 `npm run generate`，从已安装的 DSH standard 预设重新生成。",
   `# 源文件：@deepseek-ai/dsh-web-app@${webAppVersion} presets/standard.patch.yml`,
   `# 源文件 SHA-256：${sourceHash}`,
-  "# 变换：预设 id 改为 standard-clip；仅将 compaction group 的内置 compactor/pruner 替换为 context-clip-ledger + command-compact。",
+  "# 变换：预设 id 改为 standard-clip；仅将 compaction group 的内置 compactor/pruner 替换为 context-clip-ledger + command-compact；另插入 viewer Host 行以挂载本包的 ./client 界面。",
   "# 其余提示词、工具、skills、planning、delegation 条目均逐字复制自随附 standard 预设。",
   "",
 ];

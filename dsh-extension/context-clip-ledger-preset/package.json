@@ -7,6 +7,13 @@
     "manifestVersion": 1,
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-api-session-controller",
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
     }
   },
   "dependencies": {
@@ -16,15 +23,25 @@
     "generate": "node scripts/generate-preset.mjs --write",
     "check": "node scripts/generate-preset.mjs --check",
     "link-dev": "node scripts/link-dev.mjs",
-    "test": "node scripts/generate-preset.mjs --check && node scripts/verify-preset.mjs"
+    "test": "node scripts/build-client.mjs && node scripts/generate-preset.mjs --check && node scripts/verify-preset.mjs && node scripts/test-client-model.mjs",
+    "build:client": "node scripts/build-client.mjs",
+    "test:client": "node scripts/test-client-model.mjs"
   },
   "files": [
     "cordis.patch.yml",
+    "index.js",
+    "lib/client.js",
     "README.md"
   ],
   "license": "MIT",
   "engines": {
     "node": ">=24.15.0",
     "dsh": ">=0.3.0-rc.1 <0.4.0"
+  },
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./lib/client.js",
+    "./package.json": "./package.json"
   }
 }

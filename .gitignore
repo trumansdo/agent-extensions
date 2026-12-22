@@ -22,3 +22,7 @@ Thumbs.db
 nul
 qoder-extension/
 __pycache__/
+
+# Built browser bundle shipped by the companion preset package
+!dsh-extension/context-clip-ledger-preset/lib/
+!dsh-extension/context-clip-ledger-preset/lib/client.js

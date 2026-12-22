@@ -58,5 +58,19 @@ describe("Rust 抽取式接续摘要（unmarked-summary 内容源）", () => {
     const native = testEngine();
     expect(() => native.extractiveSummarize("deepseek-chat", "{bad", 100)).toThrow();
   });
+
+  it("工具结果使用同一套工作描述/文件感知摘要，不输出原始文件正文", () => {
+    const native = testEngine();
+    const messages = [
+      { role: "user", content: "必须保持文件感知。" },
+      { role: "tool", toolName: "grep", toolArgs: JSON.stringify({ pattern: "build_clip", path: "src" }), content: "Found 2 matches\n\nsrc/clip.rs\nLine 10: fn build_clip() {}\nLine 20: fn build_clip_two() {}\n" },
+      { role: "tool", toolName: "read", content: "<path>src/clip.rs</path>\n<type>file</type>\n<content>\n1: fn a() {}\n2: let secret = \"SECRET_FILE_BODY\";\n\n(Showing lines 1-2 of 10. Use offset=3 to continue.)\n</content>" },
+    ];
+    const result = JSON.parse(native.extractiveSummarize("deepseek-chat", JSON.stringify(messages), 500)) as ExtractiveSummary;
+    expect(result.summary).toContain("[grep] 查询 \"build_clip\"（src）：命中 2 处：src/clip.rs:10、src/clip.rs:20");
+    expect(result.summary).toContain("[read] 读取文件 src/clip.rs（第 1–2 行，共 10 行）");
+    expect(result.summary).not.toContain("SECRET_FILE_BODY");
+    expect(result.summaryTokens).toBeLessThanOrEqual(500);
+  });
 });
 
