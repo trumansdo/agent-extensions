@@ -37,6 +37,74 @@ export interface SnapshotRead {
   readonly measurement: ReturnType<TokenMeter["measure"]>;
 }
 
+function stringifyBlockValue(value: unknown): string {
+  if (typeof value === "string") return value;
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return String(value);
+  }
+}
+
+function attachmentLabel(block: Record<string, unknown>): string {
+  const attachment = block.attachment;
+  if (attachment !== null && typeof attachment === "object" && !Array.isArray(attachment)) {
+    const record = attachment as Record<string, unknown>;
+    for (const key of ["attachmentId", "id", "name", "displayName", "mediaType"]) {
+      const value = record[key];
+      if (typeof value === "string" && value.trim() !== "") return value.trim();
+    }
+  }
+  return "";
+}
+
+function renderContentBlock(block: unknown): string {
+  if (block === null || typeof block !== "object" || Array.isArray(block)) return "";
+  const record = block as Record<string, unknown>;
+  const type = typeof record.type === "string" ? record.type : "";
+  switch (type) {
+    case "text":
+      return typeof record.text === "string" ? record.text : "";
+    case "reasoning":
+      return typeof record.text === "string" && record.text.trim() !== ""
+        ? `思考：${record.text}`
+        : "";
+    case "tool-call": {
+      const name = typeof record.name === "string" && record.name.trim() !== ""
+        ? record.name.trim()
+        : "未知工具";
+      const args = record.arguments === undefined ? "" : stringifyBlockValue(record.arguments).trim();
+      return args === "" ? `工具调用 ${name}` : `工具调用 ${name}：${args}`;
+    }
+    case "image": {
+      const label = attachmentLabel(record);
+      return label === "" ? "[图片]" : `[图片 ${label}]`;
+    }
+    case "file": {
+      const label = attachmentLabel(record);
+      return label === "" ? "[文件]" : `[文件 ${label}]`;
+    }
+    case "tool-addition":
+      return `[工具新增 ${typeof record.toolName === "string" ? record.toolName : ""}]`.trimEnd();
+    case "tool-removal":
+      return `[工具移除 ${typeof record.toolName === "string" ? record.toolName : ""}]`.trimEnd();
+    default:
+      return type === "" ? "" : `[${type}]`;
+  }
+}
+
+/** 把消息 content 的全部内容块渲染成文本：剪报与档案馆共用，不丢弃 reasoning / tool-call / 图片。 */
+export function renderContentBlocks(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  const parts: string[] = [];
+  for (const block of content) {
+    const rendered = renderContentBlock(block);
+    if (rendered.trim() !== "") parts.push(rendered);
+  }
+  return parts.join("\n");
+}
+
 export function textOfContent(content: unknown): string {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";
@@ -49,20 +117,18 @@ export function textOfContent(content: unknown): string {
   return parts.join("\n");
 }
 
-/** 取一条已提交事件给模型看的纯文本（不包含 reasoning）。 */
+/** 取一条已提交事件给模型与档案馆的全部内容块文本（含 reasoning / tool-call / 图片占位）。 */
 export function textOfEvent(event: SessionEvent, message?: Message | null): string {
   switch (event.type) {
     case "user/message":
-      return textOfContent(event.data.content);
+      return renderContentBlocks(event.data.content);
     case "system/message":
     case "developer/message":
-      return textOfContent(event.data.message.content);
     case "assistant/message":
-      return textOfContent(event.data.message.content);
     case "tool/result":
-      return textOfContent(event.data.message.content);
+      return renderContentBlocks(event.data.message.content);
     default:
-      return message ? textOfContent(message.content) : "";
+      return message ? renderContentBlocks(message.content) : "";
   }
 }
 

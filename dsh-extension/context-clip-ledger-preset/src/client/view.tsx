@@ -144,6 +144,8 @@ function kindLabel(kind: PageKind): string {
 }
 function displayText(text: string): string {
   return text
+    .replace(/^<ctx\s+ref\s*=\s*(?:"[^"]+"|[^\s/>]+)\s*\/?>[ \t]*(?:\r?\n)?/u, '')
+    .replace(/(?:\r?\n)?<ctx\s+ref\s*=\s*(?:"[^"]+"|[^\s/>]+)\s*\/?>[ \t]*$/u, '')
     .replace(/\n?<ctx\s+ref\s*=\s*(?:"[^"]+"|[^\s/>]+)\s*\/?>/gu, '')
     .replace(/[ \t]+$/gmu, '')
     .trimEnd();

@@ -6,6 +6,9 @@
 //   - 编号映射以 DSH 原生 plugin record（ignorable）写入 session log，不另建文件/库；
 //     关闭恢复时 DSH 重放该 projection，同一 message 得到同一编号。
 //   - 编号格式：前缀 + 每前缀独立自增数字，如 m1、m2；每个前缀都从 1 开始。
+//   - 标签统一放在 text block 开头；无 text 时在 reasoning 之后、tool-call 之前补一个编号块，
+//     并同步镜像 assistant 的 replayState.blocks，保证块数与类型逐下标对齐。
+//   - 剪报源与档案馆渲染全部内容块（text/reasoning/tool-call/图片），不丢消息。
 //   - 恢复时从最新消息倒序扫描每个前缀已编号的最大值，next = max + 1。
 //   - 不回填未编号的旧消息；system prompt 永不编号。
 
@@ -41,7 +44,10 @@ declare module "@deepseek-ai/dsh-session/types" {
 }
 
 const CTX_REF_GLOBAL = /<ctx\s+ref\s*=\s*(?:"([^"]+)"|([^\s/>]+))\s*\/?>/gu;
-const CTX_TAG_GLOBAL = /\n?<ctx\s+ref\s*=\s*(?:"[^"]+"|[^\s/>]+)\s*\/?>/gu;
+const CTX_TAG_SOURCE = "<ctx\\s+ref\\s*=\\s*(?:\"[^\"]+\"|[^\\s/>]+)\\s*\\/?>";
+const CTX_TAG_GLOBAL = new RegExp(`\\n?${CTX_TAG_SOURCE}`, "gu");
+const CTX_TAG_PREFIX = new RegExp(`^${CTX_TAG_SOURCE}[ \\t]*(?:\\r?\\n)?`, "u");
+const CTX_TAG_SUFFIX = new RegExp(`(?:\\r?\\n)?${CTX_TAG_SOURCE}[ \\t]*$`, "u");
 const REF_PATTERN = /^([A-Za-z]+)(\d+)(?:-\d+)?$/u;
 const M_REF_PATTERN = /^m\d+$/u;
 
@@ -75,14 +81,85 @@ function textBlocksOf(message: Message): TextBlock[] {
 }
 
 function stripCtxTags(text: string): string {
-  return text.replace(CTX_TAG_GLOBAL, "").replace(/[ \t]+$/gmu, "").trimEnd();
+  const strippedPrefix = text.replace(CTX_TAG_PREFIX, "");
+  const strippedSuffix = strippedPrefix.replace(CTX_TAG_SUFFIX, "");
+  return strippedSuffix.replace(CTX_TAG_GLOBAL, "").replace(/[ \t]+$/gmu, "").trimEnd();
 }
 
-function appendCtxTag(text: string, ref: string): string {
+/** 统一前缀：每个 text block 的规范编号固定在实际内容开头。 */
+function prefixCtxTag(text: string, ref: string): string {
   const cleaned = stripCtxTags(text);
-  return cleaned === "" ? `<ctx ref="${ref}" />` : `${cleaned}\n<ctx ref="${ref}" />`;
+  const tag = `<ctx ref="${ref}" />`;
+  return cleaned === "" ? tag : `${tag}\n${cleaned}`;
 }
 
+interface ReplayBlockLike {
+  readonly type: string;
+  readonly [key: string]: unknown;
+}
+
+interface ReplayEnvelopeLike {
+  readonly response: { readonly kind: string; readonly [key: string]: unknown };
+  readonly blocks: readonly ReplayBlockLike[];
+  readonly [key: string]: unknown;
+}
+
+/**
+ * 只接受与 content 块一一对齐、且来自已知适配器的 replay 信封。
+ * DeepSeek Messages 与 pi-ai 都按 content 下标校验 replay block 数量与类型；
+ * 结构改动必须同步镜像，否则会触发 replay 降级。
+ */
+function parseBlockAlignedReplayState(value: unknown, contentLength: number): ReplayEnvelopeLike | null {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  const response = record.response;
+  if (response === null || typeof response !== "object" || Array.isArray(response)) return null;
+  const kind = (response as { kind?: unknown }).kind;
+  if (kind !== "deepseek-messages" && kind !== "pi-ai") return null;
+  const blocks = record.blocks;
+  if (!Array.isArray(blocks) || blocks.length !== contentLength) return null;
+  const aligned = blocks.every((block) => (
+    block !== null
+    && typeof block === "object"
+    && !Array.isArray(block)
+    && typeof (block as { type?: unknown }).type === "string"
+  ));
+  if (!aligned) return null;
+  return record as unknown as ReplayEnvelopeLike;
+}
+
+function patchReplaySource(
+  source: unknown,
+  originalContentLength: number,
+  edit: { readonly insertAt: number | null; readonly modifiedTextIndexes: ReadonlySet<number> },
+): unknown {
+  if (source === null || typeof source !== "object" || Array.isArray(source)) return source;
+  const src = source as Record<string, unknown>;
+  if (src.kind !== "model" || src.replayState === undefined) return source;
+  const envelope = parseBlockAlignedReplayState(src.replayState, originalContentLength);
+  if (envelope === null) return source;
+
+  let changed = false;
+  const blocks: ReplayBlockLike[] = envelope.blocks.map((block, index) => {
+    if (edit.modifiedTextIndexes.has(index) && block.type === "text" && "textSignature" in block) {
+      changed = true;
+      const rest: Record<string, unknown> = { ...block };
+      delete rest.textSignature;
+      return rest as ReplayBlockLike;
+    }
+    return block;
+  });
+  if (edit.insertAt !== null) {
+    const at = Math.max(0, Math.min(edit.insertAt, blocks.length));
+    blocks.splice(at, 0, { type: "text" });
+    changed = true;
+  }
+  if (!changed) return source;
+  return {
+    ...src,
+    replayState: { ...envelope, blocks },
+  };
+}
 function messageKey(message: Message, state: SessionRefState): string {
   const id = (message as { id?: unknown }).id;
   if (typeof id === "string" && id !== "") return `id:${id}`;
@@ -173,27 +250,61 @@ function rawMessageOfEvent(event: SessionEvent): Message | undefined {
   }
 }
 
+function isReasoningBlock(block: unknown): boolean {
+  return block !== null
+    && typeof block === "object"
+    && (block as { type?: unknown }).type === "reasoning";
+}
+
 function applyRefsToMessage(message: Message, refs: readonly string[]): Message {
   if (refs.length === 0) return message;
+  const syntheticText = (): ContentBlock => ({ type: "text", text: `<ctx ref="${refs[0]!}" />` });
   if (!Array.isArray(message.content)) {
-    return { ...message, content: [{ type: "text", text: `<ctx ref="${refs[0]!}" />` }] } as Message;
-  }
-  const textCount = textBlocksOf(message).length;
-  let textIndex = 0;
-  const tagged: ContentBlock[] = [];
-  for (const block of message.content) {
-    if (isTextBlock(block)) {
-      const ref = refs[Math.min(textIndex, refs.length - 1)]!;
-      tagged.push({ ...block, text: appendCtxTag(block.text, ref) });
-      textIndex += 1;
-    } else {
-      tagged.push(block);
+    const content = [syntheticText()];
+    const source = (message as { source?: unknown }).source;
+    const patchedSource = message.role === "assistant"
+      ? patchReplaySource(source, 0, { insertAt: 0, modifiedTextIndexes: new Set<number>() })
+      : source;
+    const next = { ...message, content } as Message;
+    if (message.role === "assistant" && patchedSource !== source) {
+      (next as { source?: unknown }).source = patchedSource;
     }
+    return next;
   }
-  if (textCount === 0) {
-    tagged.push({ type: "text", text: `<ctx ref="${refs[0]!}" />` });
+
+  const originalContent = message.content;
+  const textCount = textBlocksOf(message).length;
+  const modifiedTextIndexes = new Set<number>();
+  let insertAt: number | null = null;
+  let tagged: ContentBlock[];
+  if (textCount > 0) {
+    let textIndex = 0;
+    tagged = originalContent.map((block, index) => {
+      if (!isTextBlock(block)) return block;
+      const ref = refs[Math.min(textIndex, refs.length - 1)]!;
+      modifiedTextIndexes.add(index);
+      textIndex += 1;
+      return { ...block, text: prefixCtxTag(block.text, ref) };
+    });
+  } else {
+    // 安全锚点：跳过前导 reasoning，在第一个实际内容块（或 tool-call）之前
+    // 插入编号 text block；这样 reasoning 仍在最前，tool-call 仍在最后，
+    // 也不会破坏 tool_use → tool_result 的紧邻配对。
+    const firstNonReasoning = originalContent.findIndex((block) => !isReasoningBlock(block));
+    insertAt = firstNonReasoning === -1 ? originalContent.length : firstNonReasoning;
+    tagged = [...originalContent];
+    tagged.splice(insertAt, 0, syntheticText());
   }
-  return { ...message, content: tagged } as Message;
+
+  const source = (message as { source?: unknown }).source;
+  const patchedSource = message.role === "assistant"
+    ? patchReplaySource(source, originalContent.length, { insertAt, modifiedTextIndexes })
+    : source;
+  const next = { ...message, content: tagged } as Message;
+  if (message.role === "assistant" && patchedSource !== source) {
+    (next as { source?: unknown }).source = patchedSource;
+  }
+  return next;
 }
 /** DSH 原生 message projection：只改模型可见派生 message，原始事件与 UI 渲染不变。 */
 export const textRefProjection: SessionMessageProjection<typeof TEXT_REF_EVENT_TYPE> = {

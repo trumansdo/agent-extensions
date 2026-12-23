@@ -192,7 +192,7 @@ function kindLabel(kind) {
   }
 }
 function displayText(text) {
-  return text.replace(/\n?<ctx\s+ref\s*=\s*(?:"[^"]+"|[^\s/>]+)\s*\/?>/gu, "").replace(/[ \t]+$/gmu, "").trimEnd();
+  return text.replace(/^<ctx\s+ref\s*=\s*(?:"[^"]+"|[^\s/>]+)\s*\/?>[ \t]*(?:\r?\n)?/u, "").replace(/(?:\r?\n)?<ctx\s+ref\s*=\s*(?:"[^"]+"|[^\s/>]+)\s*\/?>[ \t]*$/u, "").replace(/\n?<ctx\s+ref\s*=\s*(?:"[^"]+"|[^\s/>]+)\s*\/?>/gu, "").replace(/[ \t]+$/gmu, "").trimEnd();
 }
 function uniqueCtxRefs(refs) {
   if (!refs || refs.length === 0) return [];

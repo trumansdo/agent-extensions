@@ -26,6 +26,7 @@ describe("真实 DSH 请求链路：文本块自动编号", () => {
     expect(JSON.stringify(system)).not.toContain("<ctx ref=");
     expect(textOf(user!.content)).toContain('用户原始文本');
     expect(textOf(user!.content)).toContain('<ctx ref="m1" />');
+    expect(textOf(user!.content).startsWith('<ctx ref="m1" />\n')).toBe(true);
     expect(textOf(assistant!.content)).toContain('助手原始回答');
     expect(textOf(assistant!.content)).toContain('<ctx ref="m2" />');
 
@@ -45,6 +46,7 @@ describe("真实 DSH 请求链路：文本块自动编号", () => {
     const restoredUser = folded.projectedMessages.get(rawUser!.seq);
     const restoredAssistant = folded.projectedMessages.get(rawAssistant!.seq);
     expect(textOf(restoredUser!.content)).toContain('<ctx ref="m1" />');
+    expect(textOf(restoredUser!.content).startsWith('<ctx ref="m1" />\n')).toBe(true);
     expect(textOf(restoredAssistant!.content)).toContain('<ctx ref="m2" />');
     expect(folded.projectedMessages.has(rawSystem!.seq)).toBe(false);
 
