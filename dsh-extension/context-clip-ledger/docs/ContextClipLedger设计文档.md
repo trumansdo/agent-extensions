@@ -61,6 +61,7 @@ m1  m2  m3  ...  m140  m141  m142  | m143  m144  m145 |
 | C：活跃剪报页 | 剪报册 |
 | R：可剪原文 | 桌上还没剪的报纸 |
 | T：最近 N 轮原文 | 保护区 |
+| m{N} | 规范消息编号：请求层按 text block 会话内自增；剪报页、边界提示、ctx_rebase 与 ctx_recall 统一使用，不是事件 seq |
 | seg{N} / c{N} / R{N} / fc{N} | 剪报页编号 |
 | archive / ctx_index / ctx_recall | 档案馆检索 / 调阅 |
 | compact / clip / rebase | 成批装订 / 日常补页 / 整本重编 |

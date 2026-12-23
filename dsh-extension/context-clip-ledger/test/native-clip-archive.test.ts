@@ -17,18 +17,22 @@ describe("Rust 确定性剪报生成器（text-splitter/chunk/jieba/opencc/tree-
       ref: "seg7",
       rangeStartSeq: 7,
       rangeEndSeq: 9,
+      rangeStartRef: "m1",
+      rangeEndRef: "m3",
       originalTokens: 4000,
       targetTokens: 420,
       modelId: "deepseek-chat",
       messages: [
         {
           seq: 7,
+          ref: "m1",
           role: "user",
           content: "必须保留：不要动 src/core.ts；目标版本 1.2.3。",
           tokens: 80,
         },
         {
           seq: 8,
+          ref: "m2",
           role: "assistant",
           content:
             "决定采用方案 B。\n```rust\npub fn clip_page(input: &str) -> usize { input.len() }\nstruct ClipPage { pages: usize }\n```\n" +
@@ -37,6 +41,7 @@ describe("Rust 确定性剪报生成器（text-splitter/chunk/jieba/opencc/tree-
         },
         {
           seq: 9,
+          ref: "m3",
           role: "tool",
           toolName: "pwsh",
           content: "TOOL-BODY-SHOULD-NOT-APPEAR ".repeat(1000),
@@ -54,7 +59,7 @@ describe("Rust 确定性剪报生成器（text-splitter/chunk/jieba/opencc/tree-
       pointerLines: number;
       generatorVersion: string;
     };
-    expect(parsed.generatorVersion).toBe("clip-rules-v12-rust");
+    expect(parsed.generatorVersion).toBe("clip-rules-v13-rust");
     expect(parsed.text).toContain("不要动 src/core.ts");
     expect(parsed.text).toContain("决定采用方案 B");
     expect(parsed.text).toContain("pub fn clip_page");
@@ -62,7 +67,8 @@ describe("Rust 确定性剪报生成器（text-splitter/chunk/jieba/opencc/tree-
     expect(parsed.text).toContain("中文约束");
     expect(parsed.text).toContain("ctx_recall");
     expect(parsed.text).toContain("\"seg7\"");
-    expect(parsed.text).toContain("m9");
+    expect(parsed.text).toContain("m3");
+    expect(parsed.text).toContain("m1–m3");
     expect(parsed.text).not.toContain("TOOL-BODY-SHOULD-NOT-APPEAR");
     expect(parsed.text).not.toMatch(/账本|ledger|checkpoint|compaction|epoch/i);
     expect(parsed.keptFragments).toBeGreaterThanOrEqual(3);
@@ -154,7 +160,7 @@ describe("真实 DSH harness 集成（SessionStore / TokenMeter / ToolsService /
         .map((block) => (block.type === "text" ? block.text : ""))
         .join("\n");
       expect(summary.data.provider).toBe("context-clip-ledger");
-      expect(summary.data.model).toBe("clip-rules-v12-rust");
+      expect(summary.data.model).toBe("clip-rules-v13-rust");
       expect(text).toContain("留着的话");
       expect(text).toContain("src/core.ts");
       expect(text).toContain("pub fn clip_page");

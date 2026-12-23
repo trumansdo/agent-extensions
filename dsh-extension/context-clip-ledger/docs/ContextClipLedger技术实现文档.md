@@ -95,7 +95,7 @@
 - `selectRawRange` 跳过 system 头与保护区；有活跃剪报页链时从链尾之后开始（链尾优先于 baseMark，避免检查点之间出现 raw 断点），无链时才从 baseMark 之后开始，并把边界吸附到工具配对安全位置。
 - `planClipLayout`：按 granularity 切格；每格至少 `minSegmentTokens`，过薄尾格并入前格，整段过薄返回 null；单次最多 `maxClipRounds` 轮。
 - `generateDeterministicClip`：切分句子/长行、按角色与约束/路径/数字线索打分、去重、每消息限 3 个保留片段、工具结果抽取工作描述与文件感知摘要（read/grep/glob/edit/write/apply_patch/通用工具参数；完整或大段输出不进入剪报），极紧预算下工具摘要优先于普通正文、旧剪报保留指针与高价值片段、按 token 预算裁剪、固定顺序渲染；同输入字节一致。
-- 同一页至少带整页指针与恢复指引，`ctx_recall` 可按页 ref 或 `m{N}` 调回原始事件。
+- 同一页至少带整页指针与恢复指引；`ctx_recall` 可按页 ref 或请求层规范 `m{N}` 调回原始事件。剪报页正文、边界提示、`ctx_status` 与 `ctx_recall` 统一使用请求层规范 m 编号，内部事件 seq 只用于日志定位。
 
 ### 5.3 工具与错误
 

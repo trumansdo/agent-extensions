@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { ContentBlock } from "@deepseek-ai/dsh-llm";
-import { foldSurface } from "@deepseek-ai/dsh-session-store";
-import { TEXT_REF_EVENT_TYPE } from "../ts-dsh/text-refs.ts";
+import { createUserMessage, type ContentBlock } from "@deepseek-ai/dsh-llm";
+import { appendPluginRecord, foldSurface, validateSessionLog, type SessionStore } from "@deepseek-ai/dsh-session-store";
+import { TEXT_REF_EVENT_TYPE, TEXT_REF_MAP_EVENT_TYPE } from "../ts-dsh/text-refs.ts";
 import { createDshHarness } from "./helpers/dsh-harness.ts";
 
 function textOf(content: readonly ContentBlock[]): string {
@@ -54,5 +54,28 @@ describe("真实 DSH 请求链路：文本块自动编号", () => {
     expect(textOf(second.find((message) => message.role === "assistant")!.content)).toContain('<ctx ref="m2" />');
     const afterSecond = await session.readEvents();
     expect(afterSecond.filter((event) => event.type === TEXT_REF_EVENT_TYPE).length).toBe(refRecords.length);
+  });
+  it("text-ref-map 记录可被真实 session log 接受，且只保存编号映射、不投影回请求正文", async () => {
+    const harness = await createDshHarness({});
+    const session = await harness.createSession("text-ref-map-record");
+    harness.appendSystemHead(session);
+    harness.addRound(session, 1, "第一轮用户", "第一轮助手");
+    session.deriveMessages();
+
+    const second = createUserMessage({ content: [{ type: "text", text: "第二轮用户" }], source: { kind: "user" } });
+    const appended = session.append("user/message", second as never, { surfaceOp: "append" });
+    appendPluginRecord(session, TEXT_REF_MAP_EVENT_TYPE, {
+      targets: [{ seq: Number(appended.seq), refs: ["m77"] }],
+    });
+    const events = await session.readEvents();
+    expect(() => validateSessionLog(
+      session.header,
+      events,
+      session.inheritedEventCount,
+      undefined,
+      (harness.ctx.sessions as SessionStore).messageProjections,
+    )).not.toThrow();
+    const folded = foldSurface(events, harness.ctx.sessions.messageProjections);
+    expect(folded.projectedMessages.has(appended.seq)).toBe(false);
   });
 });

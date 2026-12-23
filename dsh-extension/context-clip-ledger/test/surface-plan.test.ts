@@ -168,11 +168,11 @@ describe("clip 版面与覆盖校验", () => {
     ];
     const plan = planClipLayout(snapshot(nodes), { startIdx: 1, endIdx: 5 }, 150);
     expect(plan?.segments).toHaveLength(2);
-    expect(plan?.segments.map((s) => [s.ref, s.startIdx, s.endIdx])).toEqual([
-      ["c1", 1, 3],
-      ["c4", 4, 5],
+    expect(plan?.segments.map((s) => [s.startIdx, s.endIdx])).toEqual([
+      [1, 3],
+      [4, 5],
     ]);
-    expect(plan?.range).toMatchObject({ startRef: "m1", endRef: "m5" });
+    expect(plan?.range).toMatchObject({ startSeq: 1, endSeq: 5 });
   });
 
   it("尾格低于 minSegmentTokens 时并入前格；整段太薄则不成版", () => {
@@ -183,7 +183,6 @@ describe("clip 版面与覆盖校验", () => {
     const merged = planClipLayout(snapshot(nodes), { startIdx: 0, endIdx: 1 }, 500, 256);
     expect(merged?.segments).toHaveLength(1);
     expect(merged?.segments[0]).toMatchObject({
-      ref: "c1",
       startIdx: 0,
       endIdx: 1,
       tokens: 1010,

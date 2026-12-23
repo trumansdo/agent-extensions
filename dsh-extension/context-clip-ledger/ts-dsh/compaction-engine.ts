@@ -36,7 +36,14 @@ import {
 } from "@deepseek-ai/dsh-llm";
 import type { ContentBlock, LlmResolvedModelInfo } from "@deepseek-ai/dsh-llm";
 import { SessionSeq } from "@deepseek-ai/dsh-session";
-import { allocateSessionRef, ensureSessionTextRefs, textRefProjection } from "./text-refs.ts";
+import {
+  allocateSessionRef,
+  ensureSessionTextRefs,
+  peekSessionRef,
+  resolveTextRefSeq,
+  textRefForSessionSeq,
+  textRefProjection,
+} from "./text-refs.ts";
 import type { Session, SessionEvent, UserMessage } from "@deepseek-ai/dsh-session";
 import type {} from "@deepseek-ai/dsh-session-data";
 import type {} from "@deepseek-ai/dsh-system-prompt";
@@ -62,8 +69,6 @@ import {
 import {
   RangeValidationError,
   appendProjectedNodes,
-  modelRef,
-  parseModelRef,
   planClipLayout,
   protectedStartPosition,
   rangeLabel,
@@ -241,7 +246,7 @@ function sumRangeTokens(snapshot: SurfaceSnapshot, range: IndexedRange): number 
   return total;
 }
 
-function parseRequestedSegments(args: unknown): RequestedSegment[] {
+function parseRequestedSegments(session: Session, args: unknown): RequestedSegment[] {
   const record = asRecord(args);
   if (!Array.isArray(record.segments)) {
     throw new RangeValidationError("invalid_range", "没有给出要剪的格子");
@@ -249,10 +254,10 @@ function parseRequestedSegments(args: unknown): RequestedSegment[] {
   return record.segments.map((item) => {
     const seg = asRecord(item);
     const range = asRecord(seg.range);
-    const startSeq = parseModelRef(range.start);
-    const endSeq = parseModelRef(range.end);
-    if (startSeq === null || endSeq === null) {
-      throw new RangeValidationError("invalid_range", "范围必须写成 m编号（如 m12）");
+    const startSeq = typeof range.start === "string" ? resolveTextRefSeq(session, range.start) : undefined;
+    const endSeq = typeof range.end === "string" ? resolveTextRefSeq(session, range.end) : undefined;
+    if (startSeq === undefined || endSeq === undefined) {
+      throw new RangeValidationError("invalid_range", "范围必须写成已存在的 m 编号（如 m12）");
     }
     return {
       startSeq,
@@ -825,17 +830,20 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
     const last = nodes[view.rebaseRange.endIdx];
     if (!first || !last) return null;
     const tokens = sumRangeTokens(view.planningSnapshot, view.rebaseRange);
+    const firstRef = textRefForSessionSeq(session, first.seq) ?? "m1";
+    const lastRef = textRefForSessionSeq(session, last.seq) ?? firstRef;
+    const coverRange = rangeLabel(firstRef, lastRef);
     const text = [
       "剪报册已经到压缩上限，普通剪报和确定性重编都压不动了（这一段约 " + tokens + " token）。",
-      "请做最后一次重编：调用 ctx_rebase({\"segments\":[{\"range\":{\"start\":\"" + modelRef(first.seq) +
-        "\",\"end\":\"" + modelRef(last.seq) + "\"},\"summary\":\"...\"}]})；",
-      "segments 必须连续覆盖 " + rangeLabel(first.seq, last.seq) + "，不能漏期、不能越界、不能碰最近几轮。",
+      "请做最后一次重编：调用 ctx_rebase({\"segments\":[{\"range\":{\"start\":\"" + firstRef +
+        "\",\"end\":\"" + lastRef + "\"},\"summary\":\"...\"}]})；",
+      "segments 必须连续覆盖 " + coverRange + "，不能漏期、不能越界、不能碰最近几轮。",
     ].join("\n");
     this.trackOf(session).boundaryAskedEpoch = view.state.rebaseEpoch;
     this.log.info("CompactionEngine", "生成边界重编提示", {
       sessionId: session.id,
       rebaseEpoch: view.state.rebaseEpoch,
-      range: rangeLabel(first.seq, last.seq),
+      range: coverRange,
     });
     return createUserMessage({
       content: [{ type: "text", text }],
@@ -1152,6 +1160,8 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
     readonly ref: string;
     readonly rangeStartSeq: number;
     readonly rangeEndSeq: number;
+    readonly rangeStartRef?: string;
+    readonly rangeEndRef?: string;
     readonly originalTokens: number;
     readonly targetTokens: number;
     readonly modelId: string;
@@ -1254,6 +1264,8 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
         ref: args.ref,
         rangeStartSeq: first.seq,
         rangeEndSeq: last.seq,
+        rangeStartRef: textRefForSessionSeq(args.session, first.seq),
+        rangeEndRef: textRefForSessionSeq(args.session, last.seq),
         originalTokens,
         targetTokens: target,
         modelId: args.route.modelId,
@@ -1541,7 +1553,7 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
       throw new RangeValidationError("invalid_range", "旧页太薄，整本重编后不会更小。");
     }
 
-    const requested = parseRequestedSegments(args);
+    const requested = parseRequestedSegments(session, args);
     const validated = validateSegmentCoverage(
       view.read.snapshot,
       view.rebaseRange,
@@ -1671,9 +1683,12 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
     }
 
     const pendingLayout = view.clipPlan
-      ? view.clipPlan.segments.map((segment) => ({
-          ref: segment.ref,
-          range: rangeLabel(segment.startSeq, segment.endSeq),
+      ? view.clipPlan.segments.map((segment, index) => ({
+          ref: peekSessionRef(session, "c", index),
+          range: rangeLabel(
+            textRefForSessionSeq(session, segment.startSeq) ?? "?",
+            textRefForSessionSeq(session, segment.endSeq) ?? "?",
+          ),
           tokens: segment.tokens,
         }))
       : null;

@@ -61,7 +61,6 @@ export interface IndexedRange {
 }
 
 export interface ClipPlanSegment {
-  readonly ref: string;
   readonly startSeq: number;
   readonly endSeq: number;
   readonly startIdx: number;
@@ -73,8 +72,6 @@ export interface ClipPlan {
   readonly range: {
     readonly startSeq: number;
     readonly endSeq: number;
-    readonly startRef: string;
-    readonly endRef: string;
   };
   readonly segments: readonly ClipPlanSegment[];
   readonly tokens: number;
@@ -101,21 +98,9 @@ export class RangeValidationError extends Error {
   }
 }
 
-export function modelRef(seq: number): string {
-  return `m${seq}`;
-}
-
-export function rangeLabel(startSeq: number, endSeq: number): string {
-  return `m${startSeq}–m${endSeq}`;
-}
-
-/** 解析模型传来的 m{N}；不合法返回 null。 */
-export function parseModelRef(ref: unknown): number | null {
-  if (typeof ref !== "string") return null;
-  const match = /^m(\d+)$/.exec(ref.trim());
-  if (!match) return null;
-  const seq = Number(match[1]);
-  return Number.isSafeInteger(seq) && seq >= 0 ? seq : null;
+/** 模型可见范围文案：只接收已经解析好的规范 ref。 */
+export function rangeLabel(startRef: string, endRef: string): string {
+  return `${startRef}–${endRef}`;
 }
 
 /** 判断一条消息是不是"新一轮"的起点（用于保护区计数）。 */
@@ -243,7 +228,7 @@ export function selectRebaseRange(
 
 /**
  * 按 granularity 把原始区间切成若干格；切点只落在工具配对平衡的位置。
- * ref 由插件按起点 seq 确定性分配：c{startSeq}，跨重启稳定。
+ * 页 ref 由引擎在真正落页时从会话前缀计数器分配，规划器不碰 seq 编号。
  */
 export function planClipLayout(
   snapshot: SurfaceSnapshot,
@@ -290,7 +275,6 @@ export function planClipLayout(
     const first = nodes[segStart];
     if (first) {
       segments.push({
-        ref: `c${first.seq}`,
         startSeq: first.seq,
         endSeq: node.seq,
         startIdx: segStart,
@@ -326,8 +310,6 @@ export function planClipLayout(
     range: {
       startSeq: first.seq,
       endSeq: last.seq,
-      startRef: modelRef(first.seq),
-      endRef: modelRef(last.seq),
     },
     segments,
     tokens: segments.reduce((sum, seg) => sum + seg.tokens, 0),

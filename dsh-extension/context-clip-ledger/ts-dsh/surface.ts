@@ -20,6 +20,7 @@ import {
 } from "../ts-core/surface-plan.ts";
 import type { ClipLedgerState } from "./state.ts";
 import type { ClipSourceMessage } from "../ts-core/deterministic-clip.ts";
+import { textRefsForSessionSeq } from "./text-refs.ts";
 
 /** 插件注入给模型的剪报提示使用独立的 source.kind，后续轮次可识别并跳过它。 */
 export const NUDGE_SOURCE_KIND = "plugin:context-clip-ledger" as const;
@@ -309,6 +310,7 @@ export function clipSourceMessagesForSeqs(
     if (event.type === "user/message" && event.data.source.kind === NUDGE_SOURCE_KIND) continue;
     const role = roleOf(event);
     if (!role) continue;
+    const canonicalRef = session === undefined ? undefined : textRefsForSessionSeq(session, seq)[0];
     const tokens = tokensBySeq?.get(seq);
     if (event.type === "user/message" && isCompactCheckpointSource(event.data.source)) {
       const content = textOfContent(event.data.content);
@@ -318,6 +320,7 @@ export function clipSourceMessagesForSeqs(
         seq,
         role: "clip",
         content,
+        ...(canonicalRef === undefined ? {} : { ref: canonicalRef }),
         ...(checkpointRef === undefined ? {} : { checkpointRef }),
         ...(tokens === undefined ? {} : { tokens }),
       });
@@ -331,6 +334,7 @@ export function clipSourceMessagesForSeqs(
       seq,
       role,
       content,
+      ...(canonicalRef === undefined ? {} : { ref: canonicalRef }),
       ...(tokens === undefined ? {} : { tokens }),
     };
     if (event.type === "tool/result") {

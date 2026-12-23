@@ -4,6 +4,7 @@ import { ToolCallId, createToolResultMessage, createUserMessage, freezeMessage }
 import { CompactionId, compactCheckpointSource } from "@deepseek-ai/dsh-compaction";
 import type { SessionEvent } from "@deepseek-ai/dsh-session";
 import { createDshHarness } from "./helpers/dsh-harness.ts";
+import { textRefsForSessionSeq } from "../ts-dsh/text-refs.ts";
 
 it("real DSH pruner replace chain is valid and recallable through archive", async () => {
   const harness = await createDshHarness({
@@ -133,6 +134,8 @@ it("legacy compaction-basic checkpoint：不冒充剪报页，原消息仍可按
   const surfaceBefore = [...session.surface.nodes];
   const shadowed = surfaceBefore.slice(1, 5);
   expect(shadowed).toHaveLength(4);
+  const legacyOldRef = textRefsForSessionSeq(session, shadowed[0]!)[0];
+  expect(legacyOldRef).toBeDefined();
   const compactionId = CompactionId("legacy-cid");
   const startEvent = session.append("compaction/start", { compactionId, turn: 3 });
   // 本 fixture 仅模拟宿主旧 compaction-basic 的历史页（兼容性输入），不是本插件生成路径。
@@ -171,7 +174,7 @@ it("legacy compaction-basic checkpoint：不冒充剪报页，原消息仍可按
 
 
 
-  const rec = await harness.engine.executeTool("ctx_recall", { refs: ["m" + shadowed[0]!], max_tokens: 4000 }, agent, signal);
+  const rec = await harness.engine.executeTool("ctx_recall", { refs: [legacyOldRef!], max_tokens: 4000 }, agent, signal);
   expect(rec.status).toBe("ok");
   const recalled = rec.recalled as Array<{ content: string }>;
   expect(recalled.some((item) => item.content.includes("LEGACY-OLD-UNIQUE"))).toBe(true);

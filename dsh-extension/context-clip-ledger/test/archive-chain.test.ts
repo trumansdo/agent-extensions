@@ -56,7 +56,12 @@ const events: SessionEvent[] = [
 
 // 纯函数单测；真实 DSH Session + validateSessionLog 的 pruner 替换链集成测试见 dsh-pruner-archive.test.ts
 describe("档案馆纯函数：跨 pruner / 剪报页的替换链还原", () => {
-  const session = { surface: { nodes: [6] } } as unknown as Session;
+  const session = {
+    surface: { nodes: [6] },
+    seq: events.length,
+    deriveMessages: () => [],
+    eventAt: (seq: number) => events.find((event) => event.seq === seq),
+  } as unknown as Session;
 
   it("递归展开 replace 链回到原始事件 seq", () => {
     expect(resolveOriginalEventSeqs(events, [6])).toEqual([1, 2]);

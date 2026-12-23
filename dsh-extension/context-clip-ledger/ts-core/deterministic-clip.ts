@@ -9,10 +9,12 @@
 
 import type { ClipKind } from "./surface-plan.ts";
 
-export const CLIP_GENERATOR_VERSION = "clip-rules-v1-ts-fallback";
+export const CLIP_GENERATOR_VERSION = "clip-rules-v2-ts-fallback";
 
 export interface ClipSourceMessage {
   readonly seq: number;
+  /** 会话规范 m 编号（首个 text block 的 ctx ref），模型可见剪报使用。 */
+  readonly ref?: string;
   readonly role: string;
   readonly toolName?: string;
   /** 工具调用参数（JSON 字符串），用于抽取工作描述与文件感知信息。 */
@@ -28,6 +30,8 @@ export interface ClipGeneratorInput {
   readonly ref: string;
   readonly rangeStartSeq: number;
   readonly rangeEndSeq: number;
+  readonly rangeStartRef?: string;
+  readonly rangeEndRef?: string;
   readonly originalTokens: number;
   readonly targetTokens: number;
   readonly modelId: string;
@@ -490,11 +494,17 @@ function summarizeToolResult(name: string, argsRaw: string | undefined, content:
   return summary ?? summarizeGenericTool(name, args) ?? summarizeContentHint(name, content);
 }
 
-function extractCandidates(messages: readonly ClipSourceMessage[], ref: string): Candidate[] {
+function extractCandidates(
+  messages: readonly ClipSourceMessage[],
+  ref: string,
+  rangeStartRef?: string,
+  rangeEndRef?: string,
+): Candidate[] {
   const raw: Candidate[] = [];
   let order = 0;
   messages.forEach((message, index) => {
     const seq = message.seq;
+    const msgRef = message.ref?.trim() || `m${index + 1}`;
     const role = message.role;
     if (role === "system") return;
     const tokens = Math.max(0, Math.floor(message.tokens ?? 0));
@@ -509,7 +519,7 @@ function extractCandidates(messages: readonly ClipSourceMessage[], ref: string):
           seq,
           order: order++,
           score: 720 + Math.min(20, index),
-          line: `- m${seq}（${label}${suffix}）：${summary}`,
+          line: `- ${msgRef}（${label}${suffix}）：${summary}`,
         });
       } else {
         raw.push({
@@ -517,7 +527,7 @@ function extractCandidates(messages: readonly ClipSourceMessage[], ref: string):
           seq,
           order: order++,
           score: 360 + Math.min(20, index),
-          line: `- m${seq}（${label}${suffix}）：原文收进档案馆，需要时调阅。`,
+          line: `- ${msgRef}（${label}${suffix}）：原文收进档案馆，需要时调阅。`,
         });
       }
       const errorLines = splitFragments(message.content)
@@ -529,7 +539,7 @@ function extractCandidates(messages: readonly ClipSourceMessage[], ref: string):
           seq,
           order: order++,
           score: 780,
-          line: `- m${seq}（${label}）：${line}`,
+          line: `- ${msgRef}（${label}）：${line}`,
         });
       }
       return;
@@ -585,7 +595,7 @@ function extractCandidates(messages: readonly ClipSourceMessage[], ref: string):
           seq,
           order: order++,
           score: 260,
-          line: `- m${seq}（${roleLabel(role)}）：原文收进档案馆，需要时调阅。`,
+          line: `- ${msgRef}（${roleLabel(role)}）：原文收进档案馆，需要时调阅。`,
         });
       }
       return;
@@ -596,7 +606,7 @@ function extractCandidates(messages: readonly ClipSourceMessage[], ref: string):
         seq,
         order: order++,
         score: scoreFragment(fragment, role, index),
-        line: `- m${seq}（${roleLabel(role)}）：${fragment}`,
+        line: `- ${msgRef}（${roleLabel(role)}）：${fragment}`,
       });
     }
   });
@@ -625,7 +635,7 @@ function extractCandidates(messages: readonly ClipSourceMessage[], ref: string):
     seq: messages[0]?.seq ?? 0,
     order: order++,
     score: 340,
-    line: `- m${messages[0]?.seq ?? 0}–m${messages[messages.length - 1]?.seq ?? 0}（本页旧报）：整段都收进档案馆，调阅编号 "${ref}"。`,
+    line: `- ${rangeStartRef?.trim() || messages[0]?.ref?.trim() || "m1"}–${rangeEndRef?.trim() || messages[messages.length - 1]?.ref?.trim() || `m${Math.max(1, messages.length)}`}（本页旧报）：整段都收进档案馆，调阅编号 "${ref}"。`,
   });
   return all;
 }
@@ -652,11 +662,13 @@ export function generateDeterministicClip(input: ClipGeneratorInput): GeneratedC
   const messages = input.messages.filter((message) => message.content.trim().length > 0);
   if (messages.length === 0) return null;
 
+  const rangeStartRef = input.rangeStartRef?.trim() || messages[0]?.ref?.trim() || "m1";
+  const rangeEndRef = input.rangeEndRef?.trim() || messages[messages.length - 1]?.ref?.trim() || rangeStartRef;
   const target = Math.max(24, Math.floor(input.targetTokens));
-  const header = `本页替掉 m${input.rangeStartSeq}–m${input.rangeEndSeq} 的旧报纸（共 ${messages.length} 期，约 ${input.originalTokens} token）。`;
+  const header = `本页替掉 ${rangeStartRef}–${rangeEndRef} 的旧报纸（共 ${messages.length} 期，约 ${input.originalTokens} token）。`;
   const guideFull =
     `被折走的内容没有丢：用 ctx_recall 调阅本页（refs 填 "${input.ref}"），` +
-    `或按 m 编号（如 m${input.rangeStartSeq}）取回；也可用 ctx_index 搜关键词。`;
+    `或按 m 编号（如 ${rangeStartRef}）取回；也可用 ctx_index 搜关键词。`;
   const guideShort = `调阅：ctx_recall refs=["${input.ref}"]。`;
   const chooseGuide = (): string =>
     input.countTokens(header + "\n" + guideFull) <= Math.max(48, Math.floor(target * 0.5))
@@ -664,7 +676,7 @@ export function generateDeterministicClip(input: ClipGeneratorInput): GeneratedC
       : guideShort;
   const guide = chooseGuide();
 
-  const candidates = extractCandidates(messages, input.ref).sort(byPriority);
+  const candidates = extractCandidates(messages, input.ref, rangeStartRef, rangeEndRef).sort(byPriority);
   const selected: Candidate[] = [];
   let hasKeepSection = false;
   let hasPointerSection = false;

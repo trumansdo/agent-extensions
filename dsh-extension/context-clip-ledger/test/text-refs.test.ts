@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { Message } from "@deepseek-ai/dsh-llm";
 import type { Session } from "@deepseek-ai/dsh-session";
-import { allocateSessionRef, ensureSessionTextRefs, stripTextRefTags } from "../ts-dsh/text-refs.ts";
+import {
+  allocateSessionRef,
+  ensureSessionTextRefs,
+  peekTextRefsForSessionSeq,
+  stripTextRefTags,
+  textRefsForSessionSeq,
+} from "../ts-dsh/text-refs.ts";
 
 function text(text: string) {
   return { type: "text" as const, text };
@@ -16,6 +22,25 @@ function fakeSession(initial: Message[]): { session: Session; state: { messages:
   const session = {
     id: "fake-session",
     deriveMessages: () => state.messages,
+  } as unknown as Session;
+  return { session, state };
+}
+
+function richFakeSession(initial: Message[]): { session: Session; state: { messages: Message[] } } {
+  const state = { messages: initial };
+  const events = initial.map((message, seq) => ({
+    seq,
+    type: message.role === "user" ? "user/message" : "assistant/message",
+    data: message.role === "user" ? message : { message },
+  }));
+  const session = {
+    id: "rich-fake",
+    seq: events.length,
+    surface: { nodes: events.map((event) => event.seq) },
+    deriveMessages: () => state.messages,
+    eventAt: (seq: number) => events[seq],
+    deriveEventMessage: (event: { type: string; data: unknown }) =>
+      event.type === "user/message" ? event.data : (event.data as { message: Message }).message,
   } as unknown as Session;
   return { session, state };
 }
@@ -132,4 +157,19 @@ describe("API 请求层文本编号（前缀 m + 会话内自增）", () => {
     const next = session.deriveMessages();
     expect((next[2]!.content[0] as { text: string }).text).toBe("用户\n<ctx ref=\"m14\" />");
     expect((next[3]!.content[0] as { text: string }).text).toBe("下一条\n<ctx ref=\"m15\" />");
-  });});
+  });
+  it("恢复前旧消息按需分配规范编号时只登记映射，绝不回填到请求正文", () => {
+    const system = msg("sys-base", "system", [text("sys")]);
+    const oldUser = msg("old-base", "user", [text("恢复前旧消息")]);
+    const { session, state } = richFakeSession([system, oldUser]);
+    ensureSessionTextRefs(session);
+
+    expect(textRefsForSessionSeq(session, 1)).toEqual(["m1"]);
+    expect(peekTextRefsForSessionSeq(session, 1)).toEqual(["m1"]);
+
+    state.messages = [system, oldUser, msg("new-base", "user", [text("新消息")])];
+    const derived = session.deriveMessages();
+    expect((derived[1]!.content[0] as { text: string }).text).toBe("恢复前旧消息");
+    expect((derived[2]!.content[0] as { text: string }).text).toContain('<ctx ref="m2" />');
+  });
+});

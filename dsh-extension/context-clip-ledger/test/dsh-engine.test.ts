@@ -3,7 +3,6 @@ import { validateSessionLog, type SessionStore } from "@deepseek-ai/dsh-session-
 import type { Session, UserMessage } from "@deepseek-ai/dsh-session";
 import { CompactionId } from "@deepseek-ai/dsh-compaction";
 import { CONTEXT_WINDOW_EXCEEDED_CODE, createUserMessage } from "@deepseek-ai/dsh-llm";
-import { modelRef } from "../ts-core/surface-plan.ts";
 import { CLIP_LEDGER_SECTION_NAME, CLIP_LEDGER_SYSTEM_SECTION } from "../ts-core/system-prompt.ts";
 import { createDshHarness, type DshHarness } from "./helpers/dsh-harness.ts";
 
@@ -244,13 +243,12 @@ describe("ClipLedgerCompactionEngine 六契约（真实 DSH Session/TokenMeter/s
     expect(state.checkpoints[0]!.kind).toBe("compact");
     expect(state.checkpoints[0]!.ref.startsWith("seg")).toBe(true);
 
-    const nodes = [...session.surface.nodes];
     const rebase = await harness.engine.executeTool(
       "ctx_rebase",
       {
         segments: [
           {
-            range: { start: modelRef(nodes[1]!), end: modelRef(nodes[nodes.length - 1]!) },
+            range: { start: "m1", end: "m1" },
             summary: "模型不应在没有边界提示时重编。",
           },
         ],
@@ -604,12 +602,17 @@ describe("ClipLedgerCompactionEngine 六契约（真实 DSH Session/TokenMeter/s
     if (outcome.isError) throw new Error("ctx_status failed");
     const value = outcome.value as {
       status: string;
-      pending_layout: Array<{ ref: string }>;
+      pending_layout: Array<{ ref: string; range: string }>;
     };
     expect(value.status).toBe("ok");
     expect(textOf(outcome.content)).toContain("剪报机状态：");
     expect(textOf(outcome.content)).toContain("剪报机自动安排：");
     expect(value.pending_layout.length).toBeGreaterThanOrEqual(2);
+    for (const item of value.pending_layout) {
+      expect(item.ref).toMatch(/^c\d+$/u);
+      expect(item.range).toMatch(/^m\d+–m\d+$/u);
+      expect(textOf(outcome.content)).toContain(item.ref + "：" + item.range);
+    }
   });
   it("agent/request-error：上下文溢出触发一次强制收桌并重试，第二次不再重复", async () => {
     const harness = await newHarness();

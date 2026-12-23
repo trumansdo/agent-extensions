@@ -9,10 +9,10 @@ import type { ClipLedgerEngine } from "../ts-core/engine.ts";
 import {
   classifyCheckpointRef,
   parseCheckpointRefFromText,
-  parseModelRef,
   type ClipKind,
 } from "../ts-core/surface-plan.ts";
 import { textOfContent, textOfEvent } from "./surface.ts";
+import { resolveTextRefSeq, textRefsForSessionSeq } from "./text-refs.ts";
 
 export interface ArchivedPage {
   readonly ref: string;
@@ -352,7 +352,7 @@ export function recallArchivedContent(
   let truncated = false;
   const hardBudget = Math.max(1, Math.floor(budget));
 
-  const pushOriginal = (requestedRef: string, originSeq: number): void => {
+  const pushOriginal = (requestedRef: string, originSeq: number, originRef?: string): void => {
     const event = eventBySeq.get(originSeq);
     if (!event) {
       missing.push(requestedRef);
@@ -365,15 +365,20 @@ export function recallArchivedContent(
       return;
     }
     used += tokens;
-    recalled.push({ ref: requestedRef, origin: `m${originSeq}`, content, tokens });
+    const origin = originRef ?? textRefsForSessionSeq(session, originSeq)[0] ?? "";
+    recalled.push({ ref: requestedRef, origin, content, tokens });
   };
 
   for (const requested of refs) {
     const ref = requested.trim();
     if (!ref) continue;
-    const seq = parseModelRef(ref);
-    if (seq !== null) {
-      pushOriginal(ref, seq);
+    if (/^m\d+$/u.test(ref)) {
+      const seq = resolveTextRefSeq(session, ref);
+      if (seq === undefined) {
+        missing.push(ref);
+        continue;
+      }
+      pushOriginal(ref, seq, ref);
       continue;
     }
     const page = findArchivedPage(pages, ref);
@@ -382,7 +387,7 @@ export function recallArchivedContent(
       continue;
     }
     for (const originSeq of expandOriginalSeqs(eventBySeq, page.shadowedSeqs)) {
-      pushOriginal(ref, originSeq);
+      pushOriginal(ref, originSeq, textRefsForSessionSeq(session, originSeq)[0]);
       if (truncated) break;
     }
     if (truncated) break;

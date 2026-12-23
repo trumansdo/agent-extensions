@@ -98,10 +98,10 @@ cordis.yml 仅用于 --patch 临时加载（并启用 headless 的 credentials �
 
 | 工具 | 用途 |
 |---|---|
-| ctx_rebase | 仅在边界提示后使用的最后重编入口；按插件提示范围提交 R{N} |
+| ctx_rebase | 仅在边界提示后使用的最后重编入口；按提示给出的规范 m 编号范围提交，落页为 R{N} |
 | ctx_status | 查看报头 / 剪报册 / 桌上厚度、保护区与剪报机下一步自动动作 |
 | ctx_index | 在档案馆检索旧页或原文预览（Rust Tantivy + cang-jie BM25；旧二进制回退子串） |
-| ctx_recall | 按剪报页 ref 或 m{N} 调阅原文（硬预算，不切片） |
+| ctx_recall | 按剪报页 ref 或规范 m{N} 调阅原文（硬预算，不切片） |
 
 常规 ctx_clip / ctx_compact 写摘要工具已移除。工具均按 DSH 规则串行调度（未声明 concurrency-safe）。
 

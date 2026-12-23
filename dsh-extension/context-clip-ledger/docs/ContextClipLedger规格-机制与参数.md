@@ -132,7 +132,7 @@ ref 会话内唯一、不可复用；已归档/作废页不可再引用。活跃
 3. `user/message`：`surfaceOp.replace(startSeq,endSeq)`，`source` 为 `compactCheckpointSource(compactionId, sourceCommandId)`，`sourceEventSeqs` 包含 `[startSeq, summarySeq, ...全部被影子节点]`。
 4. `compaction/end`。
 
-失败时 catch 恰补一条带 `errorChain` 的 `compaction/end`，锁释放。剪报页不再写 `[剪报 ref]` 页首；每个 text block 末尾都带 `<ctx ref="..." />`，这是剪报页 ref 的唯一来源（不认事件 seq 兜底）。
+失败时 catch 恰补一条带 `errorChain` 的 `compaction/end`，锁释放。剪报页不再写 `[剪报 ref]` 页首；原始剪报页每个 text block 末尾都带 `<ctx ref="..." />`，这是剪报页 ref 的唯一来源（不认事件 seq 兜底）。模型请求层会把非 system 消息的每个 text block 编号为会话内自增的规范 `m{N}`；剪报页正文、边界提示、`ctx_rebase`、`ctx_status` 与 `ctx_recall` 统一使用这套规范 m 编号，内部事件 seq 只作日志定位。
 
 ## 8. 当前边界与非目标
 

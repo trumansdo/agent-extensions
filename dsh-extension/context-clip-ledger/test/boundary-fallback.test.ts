@@ -74,7 +74,11 @@ describe("最后边界模型兜底", () => {
       .join("\n");
     expect(nudgeText).toContain("ctx_rebase");
     expect(nudgeText).toContain("压缩上限");
-    expect(nudgeText).toContain("m3–m10");
+    const rangeMatch = /"start":"(m\d+)".*?"end":"(m\d+)"/.exec(nudgeText);
+    expect(rangeMatch).not.toBeNull();
+    const startRef = rangeMatch![1]!;
+    const endRef = rangeMatch![2]!;
+    expect(nudgeText).toContain(`${startRef}–${endRef}`);
     expect(nudgeText).not.toMatch(INTERNAL);
 
     // 模型忽略提示时，不重复注入边界提示
@@ -89,7 +93,7 @@ describe("最后边界模型兜底", () => {
       {
         segments: [
           {
-            range: { start: "m3", end: "m10" },
+            range: { start: startRef, end: endRef },
             summary: "最后重编：保留目标与关键约束，旧原文留档案馆。",
           },
         ],

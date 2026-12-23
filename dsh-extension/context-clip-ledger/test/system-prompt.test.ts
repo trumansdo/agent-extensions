@@ -65,4 +65,29 @@ describe("系统提示段：剪报行为模型（自动装订 + I1 字节稳定�
     expect(S.length).toBeGreaterThan(1200);
     expect(S.length).toBeLessThan(4500);
   });
-});
+
+  it("用 XML 标签包裹，与其它系统提示段隔离", () => {
+    expect(S.startsWith("<context_clip_ledger>\n")).toBe(true);
+    expect(S.trimEnd().endsWith("\n</context_clip_ledger>")).toBe(true);
+    expect(S.match(/<context_clip_ledger>/g)).toHaveLength(1);
+    expect(S.match(/<\/context_clip_ledger>/g)).toHaveLength(1);
+  });
+
+  it("严格禁止模型在思考 / 回复 / 工具参数中输出 ctx 标签", () => {
+    for (const token of [
+      "严格的输出标签纪律",
+      "绝不要输出",
+      '<ctx ref="...">',
+      "不要模仿",
+      "工具调用参数",
+      "代码块",
+      "Markdown/XML",
+      "任何格式示例",
+      "不是你要照着输出的格式",
+      "规范编号",
+      "不是原始消息序号",
+      "视为违规输出",
+    ]) {
+      expect(S).toContain(token);
+    }
+  });});

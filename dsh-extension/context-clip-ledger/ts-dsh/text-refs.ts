@@ -17,6 +17,8 @@ import { appendPluginRecord } from "@deepseek-ai/dsh-session-store";
 
 export const TEXT_REF_PREFIX = "m";
 export const TEXT_REF_EVENT_TYPE = "plugin:context-clip-ledger/text-refs" as const;
+/** 仅保存规范编号到事件 seq 的映射，不注册消息投影：为恢复/历史消息编号时绝不回填到请求正文。 */
+export const TEXT_REF_MAP_EVENT_TYPE = "plugin:context-clip-ledger/text-ref-map" as const;
 
 export interface TextRefTarget {
   readonly seq: number;
@@ -30,9 +32,11 @@ export interface TextRefProjectionData {
 declare module "@deepseek-ai/dsh-session/types" {
   interface SessionEventMap {
     "plugin:context-clip-ledger/text-refs": TextRefProjectionData;
+    "plugin:context-clip-ledger/text-ref-map": TextRefProjectionData;
   }
   interface PluginRecordMap {
     "plugin:context-clip-ledger/text-refs": TextRefProjectionData;
+    "plugin:context-clip-ledger/text-ref-map": TextRefProjectionData;
   }
 }
 
@@ -43,9 +47,12 @@ const M_REF_PATTERN = /^m\d+$/u;
 
 interface SessionRefState {
   baseline: Set<string>;
+  baselineSeqs: Set<number>;
   assignments: Map<string, string[]>;
   persisted: Set<string>;
   lastByPrefix: Map<string, number>;
+  seqRefs: Map<number, string[]>;
+  refSeq: Map<string, { seq: number; blockIndex: number }>;
   objectKeys: WeakMap<object, string>;
   objectCounter: number;
 }
@@ -207,22 +214,40 @@ export const textRefProjection: SessionMessageProjection<typeof TEXT_REF_EVENT_T
     return projected;
   },
 };
+function recordSeqRefs(state: SessionRefState, seq: number, refs: readonly string[]): void {
+  if (!Number.isSafeInteger(seq) || seq < 0) return;
+  const canonical = refs.filter((ref) => M_REF_PATTERN.test(ref));
+  if (canonical.length === 0) return;
+  const previous = state.seqRefs.get(seq);
+  if (previous !== undefined) {
+    for (const ref of previous) {
+      if (state.refSeq.get(ref)?.seq === seq) state.refSeq.delete(ref);
+    }
+  }
+  state.seqRefs.set(seq, canonical);
+  canonical.forEach((ref, blockIndex) => state.refSeq.set(ref, { seq, blockIndex }));
+}
+
 function nextRef(state: SessionRefState, prefix: string): string {
   const next = (state.lastByPrefix.get(prefix) ?? 0) + 1;
   state.lastByPrefix.set(prefix, next);
   return `${prefix}${next}`;
 }
 
-function scanLogRecordPrefixes(session: Session, lastByPrefix: Map<string, number>): void {
+function scanLogRecordPrefixes(session: Session, state: SessionRefState): void {
   try {
     const total = Number((session as unknown as { seq?: unknown }).seq ?? 0);
     const eventAt = (session as unknown as { eventAt?: (seq: SessionSeq) => SessionEvent | undefined }).eventAt;
     if (typeof eventAt !== "function") return;
     for (let i = 0; i < total; i += 1) {
       const event = eventAt.call(session, SessionSeq(i));
-      if (event === undefined || event.type !== TEXT_REF_EVENT_TYPE) continue;
+      if (
+        event === undefined
+        || (event.type !== TEXT_REF_EVENT_TYPE && event.type !== TEXT_REF_MAP_EVENT_TYPE)
+      ) continue;
       for (const target of parseProjectionData(event.data)) {
-        for (const ref of target.refs) updatePrefixFromRef(ref, lastByPrefix);
+        for (const ref of target.refs) updatePrefixFromRef(ref, state.lastByPrefix);
+        recordSeqRefs(state, target.seq, target.refs);
       }
     }
   } catch {
@@ -254,7 +279,11 @@ function sequenceLocations(session: Session): SeqLocations {
   return { byId, ordered };
 }
 
-function persistTargets(session: Session, targets: readonly TextRefTarget[]): boolean {
+function persistTargets(
+  session: Session,
+  targets: readonly TextRefTarget[],
+  eventType: string = TEXT_REF_EVENT_TYPE,
+): boolean {
   if (targets.length === 0) return true;
   try {
     const append = appendPluginRecord as unknown as (
@@ -262,7 +291,7 @@ function persistTargets(session: Session, targets: readonly TextRefTarget[]): bo
       type: string,
       data: TextRefProjectionData,
     ) => unknown;
-    append(session, TEXT_REF_EVENT_TYPE, { targets });
+    append(session, eventType, { targets });
     return true;
   } catch {
     return false;
@@ -324,6 +353,7 @@ function applySessionTextRefs(
       if (valid) {
         state.assignments.set(key, candidate);
         if (extracted !== null) state.persisted.add(key);
+        if (seq !== undefined) recordSeqRefs(state, seq, candidate);
         for (const ref of candidate) usedMRefs.add(ref);
         if (assigned !== undefined && seq !== undefined && !state.persisted.has(key)) {
           toPersist.push({ key, target: { seq, refs: candidate } });
@@ -334,7 +364,7 @@ function applySessionTextRefs(
       // 已编号但与前面消息重号（例如模型自己输出了重复 m 标签，或旧记录冲突）：重新分配并落新记录覆盖。
     }
 
-    if (candidate === null && state.baseline.has(key)) {
+    if (candidate === null && (state.baseline.has(key) || (seq !== undefined && state.baselineSeqs.has(seq)))) {
       output.push(message);
       return;
     }
@@ -342,6 +372,7 @@ function applySessionTextRefs(
     const count = Math.max(1, textBlocksOf(message).length);
     const refs = Array.from({ length: count }, () => nextRef(state, TEXT_REF_PREFIX));
     state.assignments.set(key, refs);
+    if (seq !== undefined) recordSeqRefs(state, seq, refs);
     for (const ref of refs) usedMRefs.add(ref);
     if (seq !== undefined) toPersist.push({ key, target: { seq, refs } });
     output.push(applyRefsToMessage(message, refs));
@@ -371,6 +402,7 @@ function patchPrototype(session: Session): boolean {
 /** 为会话安装文本编号投影消费逻辑；幂等。编号本体由 DSH projection record 持久化。 */
 export function ensureSessionTextRefs(session: Session): void {
   if (states.has(session)) return;
+  if (typeof session.deriveMessages !== "function") return;
   const originalDerive = session.deriveMessages.bind(session);
   let initialMessages: Message[];
   try {
@@ -380,9 +412,12 @@ export function ensureSessionTextRefs(session: Session): void {
   }
   const state: SessionRefState = {
     baseline: new Set<string>(),
+    baselineSeqs: new Set<number>(),
     assignments: new Map<string, string[]>(),
     persisted: new Set<string>(),
     lastByPrefix: new Map<string, number>(),
+    seqRefs: new Map<number, string[]>(),
+    refSeq: new Map<string, { seq: number; blockIndex: number }>(),
     objectKeys: new WeakMap<object, string>(),
     objectCounter: 0,
   };
@@ -390,8 +425,16 @@ export function ensureSessionTextRefs(session: Session): void {
     if (!message || message.role === "system") continue;
     state.baseline.add(messageKey(message, state));
   }
+  const surfaceNodes = (session as unknown as { surface?: { nodes?: unknown } }).surface?.nodes;
+  if (Array.isArray(surfaceNodes)) {
+    for (const value of surfaceNodes) {
+      if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) {
+        state.baselineSeqs.add(value);
+      }
+    }
+  }
   scanMaxByPrefix(initialMessages, state.lastByPrefix);
-  scanLogRecordPrefixes(session, state.lastByPrefix);
+  scanLogRecordPrefixes(session, state);
   scanRawLogPrefixes(session, state.lastByPrefix);
   states.set(session, state);
   try {
@@ -408,6 +451,71 @@ export function allocateSessionRef(session: Session, prefix: string): string {
   const state = states.get(session);
   if (state === undefined) return `${prefix}1`;
   return nextRef(state, prefix);
+}
+
+/** 解析规范 m{N} 编号回到原始事件 seq；未注册的编号返回 undefined（绝不当成 seq）。 */
+export function resolveTextRefSeq(session: Session, ref: string): number | undefined {
+  ensureSessionTextRefs(session);
+  const state = states.get(session);
+  if (state === undefined) return undefined;
+  const trimmed = ref.trim();
+  if (!M_REF_PATTERN.test(trimmed)) return undefined;
+  return state.refSeq.get(trimmed)?.seq;
+}
+
+/** 只读查询某条事件已分配的规范 m 编号；不分配、不写记录。 */
+export function peekTextRefsForSessionSeq(session: Session, seq: number): readonly string[] {
+  ensureSessionTextRefs(session);
+  return states.get(session)?.seqRefs.get(seq) ?? [];
+}
+
+/** 取某条事件的规范 m 编号；缺失时为该消息分配并写入 DSH projection record。 */
+export function textRefsForSessionSeq(session: Session, seq: number): readonly string[] {
+  ensureSessionTextRefs(session);
+  const state = states.get(session);
+  if (state === undefined) return [];
+  const existing = state.seqRefs.get(seq);
+  if (existing !== undefined && existing.length > 0) return existing;
+
+  let raw: Message | undefined;
+  try {
+    const event = session.eventAt(SessionSeq(seq));
+    if (event !== undefined) raw = rawMessageOfEvent(event);
+  } catch {
+    // detached/fake session
+  }
+  if (raw === undefined || raw.role === "system") return [];
+
+  const rawRefs = extractMRefs(raw);
+  if (rawRefs !== null && new Set(rawRefs).size === rawRefs.length) {
+    recordSeqRefs(state, seq, rawRefs);
+    return rawRefs;
+  }
+
+  const count = Math.max(1, textBlocksOf(raw).length);
+  const refs = Array.from({ length: count }, () => nextRef(state, TEXT_REF_PREFIX));
+  recordSeqRefs(state, seq, refs);
+  const key = messageKey(raw, state);
+  if (state.baseline.has(key) || state.baselineSeqs.has(seq)) {
+    // 恢复前就存在的旧消息：只为裁剪/调阅登记映射，绝不回填到 API 请求正文。
+    persistTargets(session, [{ seq, refs }], TEXT_REF_MAP_EVENT_TYPE);
+  } else {
+    state.assignments.set(key, refs);
+    if (persistTargets(session, [{ seq, refs }])) state.persisted.add(key);
+  }
+  return refs;
+}
+
+/** 取某条事件的首个规范 m 编号（消息代表编号）。 */
+export function textRefForSessionSeq(session: Session, seq: number): string | undefined {
+  return textRefsForSessionSeq(session, seq)[0];
+}
+
+/** 只读预览下一个前缀编号（不消耗计数器，用于状态版面预览）。 */
+export function peekSessionRef(session: Session, prefix: string, offset = 0): string {
+  ensureSessionTextRefs(session);
+  const last = states.get(session)?.lastByPrefix.get(prefix) ?? 0;
+  return `${prefix}${last + 1 + offset}`;
 }
 
 /** 供查看器/测试剥离请求标签（不用于写回原始消息）。 */

@@ -21,8 +21,8 @@ const REBASE_SEGMENTS = {
       range: {
         type: "object",
         properties: {
-          start: { type: "string", description: "起始消息编号，如 m2" },
-          end: { type: "string", description: "结束消息编号，如 m18" },
+          start: { type: "string", description: "起始规范 m 编号，如 m2" },
+          end: { type: "string", description: "结束规范 m 编号，如 m18" },
         },
         required: ["start", "end"],
       },
@@ -65,7 +65,7 @@ export function toolDefinitions(): ToolDefinition[] {
       parameters: {
         type: "object",
         properties: {
-          refs: { type: "array", items: { type: "string" }, description: "要调阅的编号列表（剪报页编号或 m 编号）" },
+          refs: { type: "array", items: { type: "string" }, description: "要调阅的编号列表（剪报页编号或规范 m 编号）" },
           max_tokens: { type: "number", description: "本次调阅的 token 预算" },
         },
         required: ["refs"],
