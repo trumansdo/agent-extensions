@@ -160,7 +160,7 @@ olderModel.unmount();
     ev(2, "assistant/message", { turn: 1, step: 1, message: { role: "assistant", source: { kind: "model" }, id: "a2", content: [{ type: "text", text: "third" }] } }, { surfaceOp: "append" }),
   ];
   let hostWindow = { entries: pEvents.slice(1).map((event) => ({ type: "event", event })), hasMore: true, revision: 1 };
-  const projectionValue = [0, 1, 2];
+  const projectionValue = { nodes: [0, 1, 2], ctxRefs: { "1": ["m1"], "2": ["m2", "m3"] } };
   const pEventListeners = new Set();
   const pSessionListeners = new Set();
   let pLoadCalls = 0;
@@ -185,6 +185,8 @@ olderModel.unmount();
   assert.equal(initialProjection.surfaceTotal, 3);
   assert.equal(initialProjection.surfaceLoaded, 2);
   assert.deepEqual(initialProjection.surfaceMissingSeqs, [0]);
+  assert.deepEqual(initialProjection.eventsBySeq.get(1)?.ctxRefs, ["m1"]);
+  assert.deepEqual(initialProjection.eventsBySeq.get(2)?.ctxRefs, ["m2", "m3"]);
   projectionModel.mount();
   for (let attempt = 0; attempt < 100 && projectionModel.getSnapshot().surfaceMissingSeqs.length > 0; attempt += 1) {
     await new Promise((resolve) => setTimeout(resolve, 10));
@@ -192,6 +194,7 @@ olderModel.unmount();
   const caught = projectionModel.getSnapshot();
   assert.equal(pLoadCalls, 1, "projection-guided catch-up loads exactly the page needed to cover the surface");
   assert.equal(caught.surfaceLoaded, 3);
+  assert.equal(caught.eventsBySeq.get(0)?.ctxRefs, undefined);
   assert.equal(caught.surfaceTotal, 3);
   assert.deepEqual(caught.surfaceMissingSeqs, []);
   assert.deepEqual(caught.surface.map((view) => view.seq), [0, 1, 2]);

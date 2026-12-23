@@ -285,7 +285,7 @@ function PageCard({ page, snap, onOpenNestedPage }: {
         {page.provider ? <span>provider {page.provider}</span> : null}
         {page.model ? <span>model {page.model}</span> : null}
         {typeof page.shadowedTokenCount === 'number' ? <span>剪下 {fmtNum(page.shadowedTokenCount)} tokens</span> : null}
-        {page.shadowedRange ? <span>范围 m{page.shadowedRange.start}–m{page.shadowedRange.end}</span> : null}
+        {page.shadowedSeqs.length > 0 ? <span>剪下 {page.shadowedSeqs.length} 项</span> : null}
       </div>
       <div className="clp-page-text">{displayText(page.pageText) || '（空剪报页）'}</div>
       {page.summaryText && page.summaryText !== page.pageText ? (
@@ -323,12 +323,12 @@ function PageCard({ page, snap, onOpenNestedPage }: {
                 <details className="clp-old-original" key={original.seq} data-clp-old-seq={original.seq}>
                   <summary>
                     <span className={`clp-role-badge clp-role-badge-${original.role}`}>{original.role}</span>{' '}
-                    <span className="clp-seq">m{original.seq}</span>{' '}
+                    {original.ctxRefs && original.ctxRefs.length > 0 ? <><span className="clp-seq">{original.ctxRefs.join(' · ')}</span>{' '}</> : null}
                     {subtypeLabel(original) ? <span>{subtypeLabel(original)}</span> : null} · {previewText(original.plainText, 52)}
                   </summary>
                   <div className="clp-original-body">
                     <div className="clp-original-meta">
-                      <span>m{original.seq}</span>
+                      {original.ctxRefs && original.ctxRefs.length > 0 ? <span>{original.ctxRefs.join(' · ')}</span> : null}
                       <span>{original.type}</span>
                       {original.toolName ? <span>tool {original.toolName}</span> : null}
                       {original.time ? <span>{new Date(original.time).toLocaleString('zh-CN', { hour12: false })}</span> : null}
@@ -360,6 +360,7 @@ function MessageCard({ view, snap, onOpenClips }: {
   const refs = clipRefsForView(view, snap);
   const clickable = refs.length > 0;
   const subtype = subtypeLabel(view);
+  const ctxRefs = view.ctxRefs ?? [];
   const [expanded, setExpanded] = useState(false);
   const [overflowing, setOverflowing] = useState(false);
   const bodyRef = useRef<HTMLDivElement | null>(null);
@@ -394,7 +395,7 @@ function MessageCard({ view, snap, onOpenClips }: {
         <span className={`clp-role-badge clp-role-badge-${view.role}`}>{view.role}</span>
         {subtype ? <span className="clp-subtag">{subtype}</span> : null}
         {view.isError ? <span className="clp-subtag" style={{ color: 'var(--dsw-alias-state-error-primary,#c62828)', borderColor: 'currentColor' }}>error</span> : null}
-        <span className="clp-seq">m{view.seq}</span>
+        {ctxRefs.length > 0 ? <span className="clp-seq" data-clp-ctx-refs={ctxRefs.join(',')}>{ctxRefs.join(' · ')}</span> : null}
         <span className="clp-time">{fmtTime(view.time)}</span>
       </div>
       {clickable ? (
@@ -440,7 +441,7 @@ function ClipColumnView({ column, displayIndex, snap, onClose, onOpenNestedPage 
 }) {
   const refs = [...column.refs].sort(compareClipRefs);
   const sourceView = column.kind === 'message' && column.sourceSeq !== undefined ? snap.eventsBySeq.get(column.sourceSeq) : undefined;
-  const title = column.kind === 'page' ? `${refs[0] ?? '剪报'} · 旧剪报` : `m${column.sourceSeq ?? '?'} · 剪报展开`;
+  const title = column.kind === 'page' ? `${refs[0] ?? '剪报'} · 旧剪报` : '剪报展开';
   return (
     <section className="clp-col clp-col-side" data-clp-col={column.kind} data-clp-col-refs={refs.join(',')}>
       <div className="clp-col-head">
@@ -453,7 +454,8 @@ function ClipColumnView({ column, displayIndex, snap, onClose, onOpenNestedPage 
         {sourceView ? (
           <div className="clp-empty" style={{ marginBottom: 8 }}>
             来自消息 <span className={`clp-role-badge clp-role-badge-${sourceView.role}`}>{sourceView.role}</span>{' '}
-            <span className="clp-seq">m{sourceView.seq}</span> 的剪报引用：
+            {sourceView.ctxRefs && sourceView.ctxRefs.length > 0 ? <><span className="clp-seq">{sourceView.ctxRefs.join(' · ')}</span>{' '}</> : null}
+            的剪报引用：
             {refs.length > 0 ? refs.join(' / ') : '—'}（按剪报序号排列）
           </div>
         ) : null}
@@ -550,8 +552,8 @@ export function ClipLedgerView({ model }: { model: ClipContextModel }) {
     ['surfaceOrderSource', snap.surfaceOrderSource],
     ['surfaceLoaded / surfaceTotal', `${snap.surfaceLoaded} / ${snap.surfaceTotal}`],
     ['surfaceMissing', String(obs.surfaceMissing)],
-    ['earliestSurfaceSeq', obs.earliestSurfaceSeq === null ? '—' : `m${obs.earliestSurfaceSeq}`],
-    ['windowStartSeq .. windowEndSeq', `${obs.windowStartSeq === null ? '—' : `m${obs.windowStartSeq}`} .. ${obs.windowEndSeq === null ? '—' : `m${obs.windowEndSeq}`}`],
+    ['earliestSurfaceSeq', obs.earliestSurfaceSeq === null ? '—' : String(obs.earliestSurfaceSeq)],
+    ['windowStartSeq .. windowEndSeq', `${obs.windowStartSeq === null ? '—' : String(obs.windowStartSeq)} .. ${obs.windowEndSeq === null ? '—' : String(obs.windowEndSeq)}`],
     ['windowEntries / durableEvents', `${obs.windowEntries} / ${obs.durableEvents}`],
     ['messageEvents', String(obs.messageEvents)],
     ['localSurfaceNodes / hostSurfaceNodes', `${obs.localSurfaceNodes} / ${obs.hostSurfaceNodes === null ? '—' : obs.hostSurfaceNodes}`],
@@ -634,7 +636,6 @@ export function ClipLedgerView({ model }: { model: ClipContextModel }) {
           {req?.contextWindow ? <span>窗口 {fmtNum(req.contextWindow)}</span> : null}
           {req?.latestUsage?.totalTokens !== undefined ? <span>最近用量 {fmtNum(req.latestUsage.totalTokens)} tokens</span> : null}
           <span>{historyLabel}</span>
-          {snap.latestSeq !== null ? <span>最新 m{snap.latestSeq}</span> : null}
         </div>
         <div className="clp-topbar-actions">
           {!snap.historyComplete ? (
@@ -673,7 +674,7 @@ export function ClipLedgerView({ model }: { model: ClipContextModel }) {
               onClick={() => scrollToColumn(index + 1)}
               title="滚动到这一列"
             >
-              {String(index + 2).padStart(2, '0')} {column.kind === 'page' ? `${column.refs[0] ?? '剪报'} · 旧剪报` : `m${column.sourceSeq ?? '?'} · 剪报展开`}
+              {String(index + 2).padStart(2, '0')} {column.kind === 'page' ? `${column.refs[0] ?? '剪报'} · 旧剪报` : '剪报展开'}
             </button>
           ))}
           <span className="clp-rail-spacer" />
@@ -693,8 +694,7 @@ export function ClipLedgerView({ model }: { model: ClipContextModel }) {
             {surfaceMissing > 0 ? (
               <div className="clp-missing-banner" data-clp-missing-banner>
                 <span>
-                  当前窗口已载入 {snap.surfaceLoaded}/{snap.surfaceTotal} 条接口消息；最早一条
-                  {obs.earliestSurfaceSeq !== null ? ` m${obs.earliestSurfaceSeq}` : ''} 仍在更早历史中。
+                  当前窗口已载入 {snap.surfaceLoaded}/{snap.surfaceTotal} 条接口消息；最早一条仍在更早历史中。
                 </span>
                 {catchUpRunning || snap.loadingHistory ? <span>正在加载更早历史…</span> : null}
                 {snap.observability.catchUpStatus === 'capped' ? <span>自动补齐已达 {snap.observability.catchUpLimit} 页上限，可继续手动加载。</span> : null}
@@ -757,7 +757,7 @@ export function ClipLedgerView({ model }: { model: ClipContextModel }) {
                 <span className="clp-ref">{page.ref}</span>
                 <span className="clp-kind">{kindLabel(page.kind)}</span>
                 <span className={`clp-status${page.onSurface ? '' : ' clp-status-old'}`}>{page.onSurface ? '当前桌面' : '旧报'}</span>
-                <span className="clp-seq">m{page.nodeSeq} · 剪下 {page.shadowedSeqs.length} 项</span>
+                <span>剪下 {page.shadowedSeqs.length} 项</span>
                 <span className="clp-preview">{previewText(page.pageText, 72)}</span>
               </button>
             ))}

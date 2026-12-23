@@ -310,11 +310,10 @@ function PageCard({ page, snap, onOpenNestedPage }) {
         fmtNum(page.shadowedTokenCount),
         " tokens"
       ] }) : null,
-      page.shadowedRange ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
-        "\u8303\u56F4 m",
-        page.shadowedRange.start,
-        "\u2013m",
-        page.shadowedRange.end
+      page.shadowedSeqs.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
+        "\u526A\u4E0B ",
+        page.shadowedSeqs.length,
+        " \u9879"
       ] }) : null
     ] }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "clp-page-text", children: displayText(page.pageText) || "\uFF08\u7A7A\u526A\u62A5\u9875\uFF09" }),
@@ -357,21 +356,17 @@ function PageCard({ page, snap, onOpenNestedPage }) {
           /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("summary", { children: [
             /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: `clp-role-badge clp-role-badge-${original.role}`, children: original.role }),
             " ",
-            /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "clp-seq", children: [
-              "m",
-              original.seq
-            ] }),
-            " ",
+            original.ctxRefs && original.ctxRefs.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "clp-seq", children: original.ctxRefs.join(" \xB7 ") }),
+              " "
+            ] }) : null,
             subtypeLabel(original) ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: subtypeLabel(original) }) : null,
             " \xB7 ",
             previewText(original.plainText, 52)
           ] }),
           /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "clp-original-body", children: [
             /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "clp-original-meta", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
-                "m",
-                original.seq
-              ] }),
+              original.ctxRefs && original.ctxRefs.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: original.ctxRefs.join(" \xB7 ") }) : null,
               /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: original.type }),
               original.toolName ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
                 "tool ",
@@ -395,6 +390,7 @@ function MessageCard({ view, snap, onOpenClips }) {
   const refs = clipRefsForView(view, snap);
   const clickable = refs.length > 0;
   const subtype = subtypeLabel(view);
+  const ctxRefs = view.ctxRefs ?? [];
   const [expanded, setExpanded] = (0, import_react.useState)(false);
   const [overflowing, setOverflowing] = (0, import_react.useState)(false);
   const bodyRef = (0, import_react.useRef)(null);
@@ -430,10 +426,7 @@ function MessageCard({ view, snap, onOpenClips }) {
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: `clp-role-badge clp-role-badge-${view.role}`, children: view.role }),
           subtype ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "clp-subtag", children: subtype }) : null,
           view.isError ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "clp-subtag", style: { color: "var(--dsw-alias-state-error-primary,#c62828)", borderColor: "currentColor" }, children: "error" }) : null,
-          /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "clp-seq", children: [
-            "m",
-            view.seq
-          ] }),
+          ctxRefs.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "clp-seq", "data-clp-ctx-refs": ctxRefs.join(","), children: ctxRefs.join(" \xB7 ") }) : null,
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "clp-time", children: fmtTime(view.time) })
         ] }),
         clickable ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
@@ -474,7 +467,7 @@ function MessageCard({ view, snap, onOpenClips }) {
 function ClipColumnView({ column, displayIndex, snap, onClose, onOpenNestedPage }) {
   const refs = [...column.refs].sort(compareClipRefs);
   const sourceView = column.kind === "message" && column.sourceSeq !== void 0 ? snap.eventsBySeq.get(column.sourceSeq) : void 0;
-  const title = column.kind === "page" ? `${refs[0] ?? "\u526A\u62A5"} \xB7 \u65E7\u526A\u62A5` : `m${column.sourceSeq ?? "?"} \xB7 \u526A\u62A5\u5C55\u5F00`;
+  const title = column.kind === "page" ? `${refs[0] ?? "\u526A\u62A5"} \xB7 \u65E7\u526A\u62A5` : "\u526A\u62A5\u5C55\u5F00";
   return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("section", { className: "clp-col clp-col-side", "data-clp-col": column.kind, "data-clp-col-refs": refs.join(","), children: [
     /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "clp-col-head", children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "clp-col-index", children: String(displayIndex).padStart(2, "0") }),
@@ -490,11 +483,11 @@ function ClipColumnView({ column, displayIndex, snap, onClose, onOpenNestedPage 
         "\u6765\u81EA\u6D88\u606F ",
         /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: `clp-role-badge clp-role-badge-${sourceView.role}`, children: sourceView.role }),
         " ",
-        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "clp-seq", children: [
-          "m",
-          sourceView.seq
-        ] }),
-        " \u7684\u526A\u62A5\u5F15\u7528\uFF1A",
+        sourceView.ctxRefs && sourceView.ctxRefs.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "clp-seq", children: sourceView.ctxRefs.join(" \xB7 ") }),
+          " "
+        ] }) : null,
+        "\u7684\u526A\u62A5\u5F15\u7528\uFF1A",
         refs.length > 0 ? refs.join(" / ") : "\u2014",
         "\uFF08\u6309\u526A\u62A5\u5E8F\u53F7\u6392\u5217\uFF09"
       ] }) : null,
@@ -579,8 +572,8 @@ function ClipLedgerView({ model }) {
     ["surfaceOrderSource", snap.surfaceOrderSource],
     ["surfaceLoaded / surfaceTotal", `${snap.surfaceLoaded} / ${snap.surfaceTotal}`],
     ["surfaceMissing", String(obs.surfaceMissing)],
-    ["earliestSurfaceSeq", obs.earliestSurfaceSeq === null ? "\u2014" : `m${obs.earliestSurfaceSeq}`],
-    ["windowStartSeq .. windowEndSeq", `${obs.windowStartSeq === null ? "\u2014" : `m${obs.windowStartSeq}`} .. ${obs.windowEndSeq === null ? "\u2014" : `m${obs.windowEndSeq}`}`],
+    ["earliestSurfaceSeq", obs.earliestSurfaceSeq === null ? "\u2014" : String(obs.earliestSurfaceSeq)],
+    ["windowStartSeq .. windowEndSeq", `${obs.windowStartSeq === null ? "\u2014" : String(obs.windowStartSeq)} .. ${obs.windowEndSeq === null ? "\u2014" : String(obs.windowEndSeq)}`],
     ["windowEntries / durableEvents", `${obs.windowEntries} / ${obs.durableEvents}`],
     ["messageEvents", String(obs.messageEvents)],
     ["localSurfaceNodes / hostSurfaceNodes", `${obs.localSurfaceNodes} / ${obs.hostSurfaceNodes === null ? "\u2014" : obs.hostSurfaceNodes}`],
@@ -679,11 +672,7 @@ function ClipLedgerView({ model }) {
               fmtNum(req.latestUsage.totalTokens),
               " tokens"
             ] }) : null,
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: historyLabel }),
-            snap.latestSeq !== null ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
-              "\u6700\u65B0 m",
-              snap.latestSeq
-            ] }) : null
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: historyLabel })
           ] }),
           /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "clp-topbar-actions", children: [
             !snap.historyComplete ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "button", className: "clp-toolbar-btn", disabled: snap.loadingHistory || catchUpRunning, onClick: handleLoadOlder, children: loadOlderLabel }) : null,
@@ -733,7 +722,7 @@ function ClipLedgerView({ model }) {
               children: [
                 String(index + 2).padStart(2, "0"),
                 " ",
-                column.kind === "page" ? `${column.refs[0] ?? "\u526A\u62A5"} \xB7 \u65E7\u526A\u62A5` : `m${column.sourceSeq ?? "?"} \xB7 \u526A\u62A5\u5C55\u5F00`
+                column.kind === "page" ? `${column.refs[0] ?? "\u526A\u62A5"} \xB7 \u65E7\u526A\u62A5` : "\u526A\u62A5\u5C55\u5F00"
               ]
             },
             `rail-${column.id}`
@@ -757,9 +746,7 @@ function ClipLedgerView({ model }) {
                   snap.surfaceLoaded,
                   "/",
                   snap.surfaceTotal,
-                  " \u6761\u63A5\u53E3\u6D88\u606F\uFF1B\u6700\u65E9\u4E00\u6761",
-                  obs.earliestSurfaceSeq !== null ? ` m${obs.earliestSurfaceSeq}` : "",
-                  " \u4ECD\u5728\u66F4\u65E9\u5386\u53F2\u4E2D\u3002"
+                  " \u6761\u63A5\u53E3\u6D88\u606F\uFF1B\u6700\u65E9\u4E00\u6761\u4ECD\u5728\u66F4\u65E9\u5386\u53F2\u4E2D\u3002"
                 ] }),
                 catchUpRunning || snap.loadingHistory ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "\u6B63\u5728\u52A0\u8F7D\u66F4\u65E9\u5386\u53F2\u2026" }) : null,
                 snap.observability.catchUpStatus === "capped" ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
@@ -828,10 +815,8 @@ function ClipLedgerView({ model }) {
                   /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "clp-ref", children: page.ref }),
                   /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "clp-kind", children: kindLabel(page.kind) }),
                   /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: `clp-status${page.onSurface ? "" : " clp-status-old"}`, children: page.onSurface ? "\u5F53\u524D\u684C\u9762" : "\u65E7\u62A5" }),
-                  /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "clp-seq", children: [
-                    "m",
-                    page.nodeSeq,
-                    " \xB7 \u526A\u4E0B ",
+                  /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
+                    "\u526A\u4E0B ",
                     page.shadowedSeqs.length,
                     " \u9879"
                   ] }),
@@ -865,6 +850,25 @@ function ClipLedgerView({ model }) {
 var MESSAGE_TYPES = /* @__PURE__ */ new Set(["system/message", "developer/message", "user/message", "assistant/message", "tool/result"]);
 function isMessageEvent(event) {
   return MESSAGE_TYPES.has(event.type);
+}
+var CTX_REF_GLOBAL = /<ctx\s+ref\s*=\s*(?:"([^"]+)"|([^\s/>]+))\s*\/?>/gu;
+function ctxRefsOfContent(content) {
+  if (!Array.isArray(content)) return [];
+  const refs = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const block of content) {
+    if (!block || typeof block !== "object" || block.type !== "text") continue;
+    const text = block.text;
+    if (typeof text !== "string") continue;
+    for (const match of text.matchAll(CTX_REF_GLOBAL)) {
+      const ref = String(match[1] ?? match[2] ?? "").trim();
+      if (ref !== "" && !seen.has(ref)) {
+        seen.add(ref);
+        refs.push(ref);
+      }
+    }
+  }
+  return refs;
 }
 function stringify(value) {
   if (value === void 0) return "";
@@ -1147,7 +1151,7 @@ function buildSurface(events) {
   }
   return { nodes, replacements, uncertain: replacements.some((item) => item.mode === "unresolved") };
 }
-function buildSnapshot(binding, history, hostSurfaceNodes) {
+function buildSnapshot(binding, history, hostProjection) {
   const window = binding.eventSource.getSnapshot() ?? {};
   const sessionSnap = binding.session.getSnapshot() ?? {};
   const entries = Array.isArray(window.entries) ? window.entries : [];
@@ -1161,12 +1165,17 @@ function buildSnapshot(binding, history, hostSurfaceNodes) {
     const plain = textOfContent(messageContentOf(event));
     const category = categoryOf(event, plain, toolNames);
     const view = buildEventView(event, toolNames, category);
+    const hostRefs = hostProjection?.ctxRefs?.[String(event.seq)];
+    const rawRefs = ctxRefsOfContent(messageContentOf(event));
+    view.ctxRefs = Array.isArray(hostRefs) && hostRefs.length > 0 ? hostRefs.filter((ref) => typeof ref === "string" && ref.trim() !== "") : rawRefs;
+    if (view.ctxRefs.length === 0) delete view.ctxRefs;
     eventViews.set(event.seq, view);
     viewList.push(view);
   }
   const surfaceFold = buildSurface(events);
-  const hasHostOrder = Array.isArray(hostSurfaceNodes);
-  const hostOrder = hasHostOrder ? hostSurfaceNodes.filter((seq) => typeof seq === "number" && Number.isSafeInteger(seq)) : [];
+  const hostNodes = hostProjection?.nodes;
+  const hasHostOrder = Array.isArray(hostNodes);
+  const hostOrder = hasHostOrder ? hostNodes.filter((seq) => typeof seq === "number" && Number.isSafeInteger(seq)) : [];
   const wireHostOrder = hasHostOrder ? hostOrder.filter((seq) => {
     const view = eventViews.get(seq);
     return view === void 0 || producesWireMessage(view.raw);
@@ -1439,7 +1448,7 @@ var ClipContextModel = class {
       lastHistoryAction: "init",
       lastHistoryAt: null
     };
-    this.store = new SnapshotStore(buildSnapshot(binding, this.history, this.readHostSurfaceNodes()));
+    this.store = new SnapshotStore(buildSnapshot(binding, this.history, this.readHostProjection()));
   }
   /** Subscribe to this Session only. No raw history paging happens until projection-guided catch-up or a manual click. */
   mount() {
@@ -1485,11 +1494,27 @@ var ClipContextModel = class {
   retryHistory() {
     void this.loadOlderOnce();
   }
-  readHostSurfaceNodes() {
+  readHostProjection() {
     try {
       const value = this.surfaceNodesFace?.getSnapshot();
-      if (Array.isArray(value) && value.every((item) => typeof item === "number" && Number.isSafeInteger(item))) {
-        return value;
+      if (Array.isArray(value)) {
+        const nodes = value.filter((item) => typeof item === "number" && Number.isSafeInteger(item));
+        return nodes.length === value.length ? { nodes, ctxRefs: {} } : void 0;
+      }
+      if (value !== null && typeof value === "object" && Array.isArray(value.nodes)) {
+        const rawNodes = value.nodes;
+        const nodes = rawNodes.filter((item) => typeof item === "number" && Number.isSafeInteger(item));
+        if (nodes.length !== rawNodes.length) return void 0;
+        const ctxRefs = {};
+        const rawRefs = value.ctxRefs;
+        if (rawRefs !== null && typeof rawRefs === "object" && !Array.isArray(rawRefs)) {
+          for (const [key, list] of Object.entries(rawRefs)) {
+            if (!Array.isArray(list)) continue;
+            const clean = list.filter((ref) => typeof ref === "string" && ref.trim() !== "");
+            if (clean.length > 0) ctxRefs[key] = clean;
+          }
+        }
+        return { nodes, ctxRefs };
       }
     } catch {
       return void 0;
@@ -1498,7 +1523,7 @@ var ClipContextModel = class {
   }
   publish() {
     if (!this.mounted) return;
-    this.store.set(buildSnapshot(this.binding, this.history, this.readHostSurfaceNodes()));
+    this.store.set(buildSnapshot(this.binding, this.history, this.readHostProjection()));
   }
   refresh() {
     if (!this.mounted) return;

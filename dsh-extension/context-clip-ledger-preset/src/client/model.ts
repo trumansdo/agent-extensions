@@ -43,6 +43,7 @@ export interface EventView {
   blocks: BlockView[];
   plainText: string;
   raw: RawEvent;
+  ctxRefs?: string[];
   onSurface: boolean;
   category: string;
   checkpointRef?: string;
@@ -172,6 +173,29 @@ const MESSAGE_TYPES = new Set(['system/message', 'developer/message', 'user/mess
 
 export function isMessageEvent(event: RawEvent): boolean {
   return MESSAGE_TYPES.has(event.type);
+}
+
+export interface HostSurfaceProjection {
+  nodes: number[];
+  ctxRefs: Record<string, string[]>;
+}
+
+const CTX_REF_GLOBAL = /<ctx\s+ref\s*=\s*(?:"([^"]+)"|([^\s/>]+))\s*\/?>/gu;
+
+export function ctxRefsOfContent(content: unknown): string[] {
+  if (!Array.isArray(content)) return [];
+  const refs: string[] = [];
+  const seen = new Set<string>();
+  for (const block of content) {
+    if (!block || typeof block !== 'object' || (block as any).type !== 'text') continue;
+    const text = (block as any).text;
+    if (typeof text !== 'string') continue;
+    for (const match of text.matchAll(CTX_REF_GLOBAL)) {
+      const ref = String(match[1] ?? match[2] ?? '').trim();
+      if (ref !== '' && !seen.has(ref)) { seen.add(ref); refs.push(ref); }
+    }
+  }
+  return refs;
 }
 
 function stringify(value: unknown): string {
@@ -475,7 +499,7 @@ export interface ModelHistoryState {
   lastHistoryAt: number | null;
 }
 
-function buildSnapshot(binding: SessionBindingLike, history: ModelHistoryState, hostSurfaceNodes?: readonly number[]): ClipContextSnapshot {
+function buildSnapshot(binding: SessionBindingLike, history: ModelHistoryState, hostProjection?: HostSurfaceProjection): ClipContextSnapshot {
   const window = binding.eventSource.getSnapshot() ?? {};
   const sessionSnap = binding.session.getSnapshot() ?? {};
   const entries = Array.isArray(window.entries) ? window.entries : [];
@@ -492,12 +516,19 @@ function buildSnapshot(binding: SessionBindingLike, history: ModelHistoryState, 
     const plain = textOfContent(messageContentOf(event));
     const category = categoryOf(event, plain, toolNames);
     const view = buildEventView(event, toolNames, category);
+    const hostRefs = hostProjection?.ctxRefs?.[String(event.seq)];
+    const rawRefs = ctxRefsOfContent(messageContentOf(event));
+    view.ctxRefs = Array.isArray(hostRefs) && hostRefs.length > 0
+      ? hostRefs.filter((ref) => typeof ref === 'string' && ref.trim() !== '')
+      : rawRefs;
+    if (view.ctxRefs.length === 0) delete view.ctxRefs;
     eventViews.set(event.seq, view);
     viewList.push(view);
   }
   const surfaceFold = buildSurface(events);
-  const hasHostOrder = Array.isArray(hostSurfaceNodes);
-  const hostOrder = hasHostOrder ? hostSurfaceNodes!.filter((seq): seq is number => typeof seq === 'number' && Number.isSafeInteger(seq)) : [];
+  const hostNodes = hostProjection?.nodes;
+  const hasHostOrder = Array.isArray(hostNodes);
+  const hostOrder = hasHostOrder ? hostNodes.filter((seq): seq is number => typeof seq === 'number' && Number.isSafeInteger(seq)) : [];
   const wireHostOrder = hasHostOrder ? hostOrder.filter((seq) => {
     const view = eventViews.get(seq);
     return view === undefined || producesWireMessage(view.raw);
@@ -780,7 +811,7 @@ export class ClipContextModel {
       lastHistoryAction: 'init',
       lastHistoryAt: null,
     };
-    this.store = new SnapshotStore(buildSnapshot(binding, this.history, this.readHostSurfaceNodes()));
+    this.store = new SnapshotStore(buildSnapshot(binding, this.history, this.readHostProjection()));
   }
 
   getSnapshot = (): ClipContextSnapshot => this.store.getSnapshot();
@@ -834,11 +865,27 @@ export class ClipContextModel {
     void this.loadOlderOnce();
   }
 
-  private readHostSurfaceNodes(): number[] | undefined {
+  private readHostProjection(): HostSurfaceProjection | undefined {
     try {
       const value = this.surfaceNodesFace?.getSnapshot();
-      if (Array.isArray(value) && value.every((item) => typeof item === 'number' && Number.isSafeInteger(item))) {
-        return value as number[];
+      if (Array.isArray(value)) {
+        const nodes = value.filter((item): item is number => typeof item === 'number' && Number.isSafeInteger(item));
+        return nodes.length === value.length ? { nodes, ctxRefs: {} } : undefined;
+      }
+      if (value !== null && typeof value === 'object' && Array.isArray((value as { nodes?: unknown }).nodes)) {
+        const rawNodes = (value as { nodes: unknown[] }).nodes;
+        const nodes = rawNodes.filter((item): item is number => typeof item === 'number' && Number.isSafeInteger(item));
+        if (nodes.length !== rawNodes.length) return undefined;
+        const ctxRefs: Record<string, string[]> = {};
+        const rawRefs = (value as { ctxRefs?: unknown }).ctxRefs;
+        if (rawRefs !== null && typeof rawRefs === 'object' && !Array.isArray(rawRefs)) {
+          for (const [key, list] of Object.entries(rawRefs as Record<string, unknown>)) {
+            if (!Array.isArray(list)) continue;
+            const clean = list.filter((ref): ref is string => typeof ref === 'string' && ref.trim() !== '');
+            if (clean.length > 0) ctxRefs[key] = clean;
+          }
+        }
+        return { nodes, ctxRefs };
       }
     } catch {
       return undefined;
@@ -848,7 +895,7 @@ export class ClipContextModel {
 
   private publish(): void {
     if (!this.mounted) return;
-    this.store.set(buildSnapshot(this.binding, this.history, this.readHostSurfaceNodes()));
+    this.store.set(buildSnapshot(this.binding, this.history, this.readHostProjection()));
   }
 
   private refresh(): void {
