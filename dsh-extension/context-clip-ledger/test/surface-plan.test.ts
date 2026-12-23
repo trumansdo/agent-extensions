@@ -108,6 +108,20 @@ describe("保护区与可剪区间", () => {
     ).toEqual({ startIdx: 4, endIdx: 5 });
   });
 
+  it("有活跃检查点链时链尾优先于 baseMark，不能在检查点之间留下 raw 断点", () => {
+    const nodes = [
+      node(0, 0, "system", 10),
+      checkpointNode(1, 1),
+      node(2, 2, "user", 100),
+      node(3, 3, "assistant", 100),
+      node(4, 4, "user", 100),
+      node(5, 5, "assistant", 100),
+    ];
+    // baseMark 很大，按累计 token 会落到链尾之后；但检查点链已存在，必须紧跟链尾 pos1。
+    expect(
+      selectRawRange(snapshot(nodes), { protectedRounds: 1, baseMarkTokens: 500 }),
+    ).toEqual({ startIdx: 2, endIdx: 3 });
+  });
   it("selectRebaseRange 包含旧剪报页，但不含 system 头和保护区", () => {
     const nodes = [
       node(0, 0, "system"),

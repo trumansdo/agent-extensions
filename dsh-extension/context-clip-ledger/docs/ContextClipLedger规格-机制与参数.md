@@ -26,7 +26,7 @@
 - `R`：剪报页链尾到保护区之间的可剪原文。
 - `T`：最近 `protection.recentRounds` 轮原文，完整保留。
 - `Total = S + C + R + T`；`Floor = S + C + T`。
-- `frontier = max(baseMark, chainEnd)`；compact/clip 只从 frontier 之后开始。
+- `frontier`：有活跃剪报页链时取 `chainEnd`（紧跟最后一张剪报页，保证检查点连续）；无链时取 `baseMark`。compact/clip 只从 frontier 之后开始。
 - `baseMark`：基础区边界；`compactAt`：compact 触发线；`ceiling`：clip 目标上限与 rebase 底座阈值。
 
 剪报页 ref：`seg{N}`（compact）、`c{N}`（clip）、`R{N}`（rebase）、`fc{N}`（force）。
@@ -90,7 +90,7 @@ ref 会话内唯一、不可复用；已归档/作废页不可再引用。活跃
 | I7 | 串行：压缩操作不并行；DSH 工具未声明 concurrency-safe，由宿主串行调度 |
 | I8 | 内容归属：常规 compact/clip/rebase 的剪报内容由确定性生成器生成；边界模型兜底时模型只填受控内容；ref、区间、边界、覆盖始终由插件确定 |
 | I9 | 权威：DSH append-only session log + `sessionData` 状态 `clip-ledger`；Rust/TS 生成器只持可重建派生数据 |
-| I10 | 基础区：compact/clip 不触碰 baseMark 之前；rebase 可覆盖 |
+| I10 | 基础区与连续性：无活跃剪报页链时 compact/clip 不触碰 baseMark 之前；有活跃链时链尾优先于 baseMark，必须紧跟链尾，不得在检查点之间留下 raw 断点；rebase 可覆盖基础区 |
 | I11 | 单次 clip 覆盖当前版面范围（受 `maxClipRounds` 限制）；compact 覆盖全部可压 raw |
 | I12 | 安全：panic 不扩散；派生缓存有硬上限；截断不发生在原文上 |
 | I13 | 收益：每页框定后必须严格小于该页影子原文；确定性生成器失败不得落页 |

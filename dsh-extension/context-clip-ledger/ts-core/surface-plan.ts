@@ -198,8 +198,10 @@ export interface RawRangeOptions {
 }
 
 /**
- * 选择可做 clip/compact 的原始区间：链尾之后、baseMark 之后、保护区之前，
- * 并吸附到工具配对平衡边界。不会包含已有剪报页。
+ * 选择可做 clip/compact 的原始区间：有活跃剪报页链时紧跟链尾，
+ * 无链时从 baseMark 之后开始，终点在保护区之前，并吸附到工具配对平衡边界。
+ * 链尾优先于 baseMark：否则 rebase/force 压缩前缀后 baseMark 可能越过链尾，
+ * 新剪报会跳过链尾到 baseMark 之间的 raw，在检查点链中间留下永久断点。
  */
 export function selectRawRange(
   snapshot: SurfaceSnapshot,
@@ -215,7 +217,10 @@ export function selectRawRange(
     ? head - 1
     : baseMarkEndPosition(nodes, options.baseMarkTokens);
   const chainEnd = checkpointChainEndPosition(nodes);
-  const frontier = Math.max(head - 1, baseEnd, chainEnd);
+  // 有活跃检查点链时，链尾就是唯一的压缩前沿；baseMark 只能在无链时保护起始区域。
+  // 否则 rebase/force 把前缀压小后 baseMark 会游走到链尾之后，下一次 clip/compact
+  // 从 baseMark 后开始，链尾与新区块之间就会留下未剪 raw（检查点断点）。
+  const frontier = chainEnd >= 0 ? chainEnd : Math.max(head - 1, baseEnd);
   const startIdx = Math.max(head, frontier + 1);
   const endIdx = protectedStart - 1;
   return adjustBalancedRange(nodes, startIdx, endIdx);
