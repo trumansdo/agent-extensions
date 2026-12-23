@@ -185,17 +185,20 @@ const CTX_REF_GLOBAL = /<ctx\s+ref\s*=\s*(?:"([^"]+)"|([^\s/>]+))\s*\/?>/gu;
 export function ctxRefsOfContent(content: unknown): string[] {
   if (!Array.isArray(content)) return [];
   const refs: string[] = [];
-  const seen = new Set<string>();
+  let hasAny = false;
   for (const block of content) {
     if (!block || typeof block !== 'object' || (block as any).type !== 'text') continue;
     const text = (block as any).text;
-    if (typeof text !== 'string') continue;
+    if (typeof text !== 'string') { refs.push(''); continue; }
+    let found = '';
     for (const match of text.matchAll(CTX_REF_GLOBAL)) {
       const ref = String(match[1] ?? match[2] ?? '').trim();
-      if (ref !== '' && !seen.has(ref)) { seen.add(ref); refs.push(ref); }
+      if (ref !== '') { found = ref; break; }
     }
+    if (found !== '') hasAny = true;
+    refs.push(found);
   }
-  return refs;
+  return hasAny ? refs : [];
 }
 
 function stringify(value: unknown): string {
@@ -518,8 +521,8 @@ function buildSnapshot(binding: SessionBindingLike, history: ModelHistoryState, 
     const view = buildEventView(event, toolNames, category);
     const hostRefs = hostProjection?.ctxRefs?.[String(event.seq)];
     const rawRefs = ctxRefsOfContent(messageContentOf(event));
-    view.ctxRefs = Array.isArray(hostRefs) && hostRefs.length > 0
-      ? hostRefs.filter((ref) => typeof ref === 'string' && ref.trim() !== '')
+    view.ctxRefs = Array.isArray(hostRefs) && hostRefs.some((ref) => typeof ref === 'string' && ref.trim() !== '')
+      ? hostRefs.map((ref) => String(ref).trim())
       : rawRefs;
     if (view.ctxRefs.length === 0) delete view.ctxRefs;
     eventViews.set(event.seq, view);
@@ -881,8 +884,8 @@ export class ClipContextModel {
         if (rawRefs !== null && typeof rawRefs === 'object' && !Array.isArray(rawRefs)) {
           for (const [key, list] of Object.entries(rawRefs as Record<string, unknown>)) {
             if (!Array.isArray(list)) continue;
-            const clean = list.filter((ref): ref is string => typeof ref === 'string' && ref.trim() !== '');
-            if (clean.length > 0) ctxRefs[key] = clean;
+            const clean = list.filter((ref): ref is string => typeof ref === 'string').map((ref) => ref.trim());
+            if (clean.some((ref) => ref !== '')) ctxRefs[key] = clean;
           }
         }
         return { nodes, ctxRefs };

@@ -102,6 +102,7 @@ var CSS = `
 .clp-role-badge-tool{background:rgba(180,83,9,.15);color:#b45309;border-color:rgba(180,83,9,.34)}
 .clp-subtag{font-family:"Cascadia Code",Consolas,monospace;font-size:10px;color:var(--dsw-alias-label-secondary,#555);border:1px solid var(--dsw-alias-border-secondary,rgba(127,127,127,.35));border-radius:3px;padding:0 4px;line-height:1.55}
 .clp-seq{font-family:"Courier New",ui-monospace,monospace;font-size:10.5px;color:var(--dsw-alias-label-tertiary,#777)}
+.clp-ctx-tag{font-family:"Courier New",ui-monospace,monospace;font-size:11px;color:var(--dsw-alias-label-tertiary,#777);margin-top:3px;white-space:pre-wrap}
 .clp-time{margin-left:auto;font-size:10px;color:var(--dsw-alias-label-tertiary,#777);font-variant-numeric:tabular-nums}
 .clp-msg-body{position:relative;padding-top:2px}
 .clp-msg-body-collapsed{max-height:220px;overflow:hidden}
@@ -193,6 +194,10 @@ function kindLabel(kind) {
 function displayText(text) {
   return text.replace(/\n?<ctx\s+ref\s*=\s*(?:"[^"]+"|[^\s/>]+)\s*\/?>/gu, "").replace(/[ \t]+$/gmu, "").trimEnd();
 }
+function uniqueCtxRefs(refs) {
+  if (!refs || refs.length === 0) return [];
+  return [...new Set(refs.map((ref) => ref.trim()).filter((ref) => ref !== ""))];
+}
 function previewText(text, max = 96) {
   const clean = displayText(text).replace(/\s+/g, " ").trim();
   if (clean.length <= max) return clean;
@@ -268,12 +273,22 @@ function RawDetails({ raw }) {
     open ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("pre", { children: JSON.stringify(raw, null, 2) }) : null
   ] });
 }
-function BlockList({ blocks }) {
-  if (blocks.length === 0) return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "clp-empty", children: "\uFF08\u65E0\u6587\u672C\u5185\u5BB9\u5757\uFF09" });
-  return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_jsx_runtime.Fragment, { children: blocks.map((block, index) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "clp-block", children: block.kind === "text" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "clp-text", children: displayText(block.text) }) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "clp-block-label", children: block.label }),
-    block.kind === "reasoning" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "clp-text clp-reasoning", children: displayText(block.text) }) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("pre", { className: "clp-code", children: displayText(block.text) || (block.json !== void 0 ? JSON.stringify(block.json, null, 2) : "") })
-  ] }) }, `${block.kind}-${index}`)) });
+function BlockList({ blocks, ctxRefs = [] }) {
+  let textIndex = 0;
+  const refByBlock = blocks.map((block) => block.kind === "text" ? ctxRefs[textIndex++] ?? "" : "");
+  const hasTextBlock = blocks.some((block) => block.kind === "text");
+  const fallbackRef = !hasTextBlock ? ctxRefs.find((ref) => ref.trim() !== "") ?? "" : "";
+  if (blocks.length === 0 && fallbackRef === "") return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "clp-empty", children: "\uFF08\u65E0\u6587\u672C\u5185\u5BB9\u5757\uFF09" });
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+    blocks.map((block, index) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "clp-block", children: block.kind === "text" ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "clp-text", children: displayText(block.text) }),
+      refByBlock[index] ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "clp-ctx-tag", "data-clp-ctx-tag": refByBlock[index], children: `<ctx ref="${refByBlock[index]}" />` }) : null
+    ] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "clp-block-label", children: block.label }),
+      block.kind === "reasoning" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "clp-text clp-reasoning", children: displayText(block.text) }) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("pre", { className: "clp-code", children: displayText(block.text) || (block.json !== void 0 ? JSON.stringify(block.json, null, 2) : "") })
+    ] }) }, `${block.kind}-${index}`)),
+    fallbackRef ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "clp-block", children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "clp-ctx-tag", "data-clp-ctx-tag": fallbackRef, children: `<ctx ref="${fallbackRef}" />` }) }) : null
+  ] });
 }
 function ToolCard({ tool }) {
   const [open, setOpen] = (0, import_react.useState)(true);
@@ -357,7 +372,7 @@ function PageCard({ page, snap, onOpenNestedPage }) {
             /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: `clp-role-badge clp-role-badge-${original.role}`, children: original.role }),
             " ",
             original.ctxRefs && original.ctxRefs.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
-              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "clp-seq", children: original.ctxRefs.join(" \xB7 ") }),
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "clp-seq", children: uniqueCtxRefs(original.ctxRefs).join(" \xB7 ") }),
               " "
             ] }) : null,
             subtypeLabel(original) ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: subtypeLabel(original) }) : null,
@@ -366,7 +381,7 @@ function PageCard({ page, snap, onOpenNestedPage }) {
           ] }),
           /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "clp-original-body", children: [
             /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "clp-original-meta", children: [
-              original.ctxRefs && original.ctxRefs.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: original.ctxRefs.join(" \xB7 ") }) : null,
+              original.ctxRefs && original.ctxRefs.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: uniqueCtxRefs(original.ctxRefs).join(" \xB7 ") }) : null,
               /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: original.type }),
               original.toolName ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
                 "tool ",
@@ -374,7 +389,7 @@ function PageCard({ page, snap, onOpenNestedPage }) {
               ] }) : null,
               original.time ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: new Date(original.time).toLocaleString("zh-CN", { hour12: false }) }) : null
             ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)(BlockList, { blocks: original.blocks }),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)(BlockList, { blocks: original.blocks, ctxRefs: original.ctxRefs }),
             /* @__PURE__ */ (0, import_jsx_runtime.jsx)(RawDetails, { raw: original.raw })
           ] })
         ] }, original.seq))
@@ -390,7 +405,7 @@ function MessageCard({ view, snap, onOpenClips }) {
   const refs = clipRefsForView(view, snap);
   const clickable = refs.length > 0;
   const subtype = subtypeLabel(view);
-  const ctxRefs = view.ctxRefs ?? [];
+  const ctxRefs = uniqueCtxRefs(view.ctxRefs);
   const [expanded, setExpanded] = (0, import_react.useState)(false);
   const [overflowing, setOverflowing] = (0, import_react.useState)(false);
   const bodyRef = (0, import_react.useRef)(null);
@@ -445,7 +460,7 @@ function MessageCard({ view, snap, onOpenClips }) {
             ]
           }
         ) : null,
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { ref: bodyRef, className: `clp-msg-body${expanded ? "" : " clp-msg-body-collapsed"}`, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(BlockList, { blocks: view.blocks }) }),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { ref: bodyRef, className: `clp-msg-body${expanded ? "" : " clp-msg-body-collapsed"}`, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(BlockList, { blocks: view.blocks, ctxRefs: view.ctxRefs }) }),
         overflowing || expanded ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
           "button",
           {
@@ -484,7 +499,7 @@ function ClipColumnView({ column, displayIndex, snap, onClose, onOpenNestedPage 
         /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: `clp-role-badge clp-role-badge-${sourceView.role}`, children: sourceView.role }),
         " ",
         sourceView.ctxRefs && sourceView.ctxRefs.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "clp-seq", children: sourceView.ctxRefs.join(" \xB7 ") }),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "clp-seq", children: uniqueCtxRefs(sourceView.ctxRefs).join(" \xB7 ") }),
           " "
         ] }) : null,
         "\u7684\u526A\u62A5\u5F15\u7528\uFF1A",
@@ -855,20 +870,26 @@ var CTX_REF_GLOBAL = /<ctx\s+ref\s*=\s*(?:"([^"]+)"|([^\s/>]+))\s*\/?>/gu;
 function ctxRefsOfContent(content) {
   if (!Array.isArray(content)) return [];
   const refs = [];
-  const seen = /* @__PURE__ */ new Set();
+  let hasAny = false;
   for (const block of content) {
     if (!block || typeof block !== "object" || block.type !== "text") continue;
     const text = block.text;
-    if (typeof text !== "string") continue;
+    if (typeof text !== "string") {
+      refs.push("");
+      continue;
+    }
+    let found = "";
     for (const match of text.matchAll(CTX_REF_GLOBAL)) {
       const ref = String(match[1] ?? match[2] ?? "").trim();
-      if (ref !== "" && !seen.has(ref)) {
-        seen.add(ref);
-        refs.push(ref);
+      if (ref !== "") {
+        found = ref;
+        break;
       }
     }
+    if (found !== "") hasAny = true;
+    refs.push(found);
   }
-  return refs;
+  return hasAny ? refs : [];
 }
 function stringify(value) {
   if (value === void 0) return "";
@@ -1167,7 +1188,7 @@ function buildSnapshot(binding, history, hostProjection) {
     const view = buildEventView(event, toolNames, category);
     const hostRefs = hostProjection?.ctxRefs?.[String(event.seq)];
     const rawRefs = ctxRefsOfContent(messageContentOf(event));
-    view.ctxRefs = Array.isArray(hostRefs) && hostRefs.length > 0 ? hostRefs.filter((ref) => typeof ref === "string" && ref.trim() !== "") : rawRefs;
+    view.ctxRefs = Array.isArray(hostRefs) && hostRefs.some((ref) => typeof ref === "string" && ref.trim() !== "") ? hostRefs.map((ref) => String(ref).trim()) : rawRefs;
     if (view.ctxRefs.length === 0) delete view.ctxRefs;
     eventViews.set(event.seq, view);
     viewList.push(view);
@@ -1510,8 +1531,8 @@ var ClipContextModel = class {
         if (rawRefs !== null && typeof rawRefs === "object" && !Array.isArray(rawRefs)) {
           for (const [key, list] of Object.entries(rawRefs)) {
             if (!Array.isArray(list)) continue;
-            const clean = list.filter((ref) => typeof ref === "string" && ref.trim() !== "");
-            if (clean.length > 0) ctxRefs[key] = clean;
+            const clean = list.filter((ref) => typeof ref === "string").map((ref) => ref.trim());
+            if (clean.some((ref) => ref !== "")) ctxRefs[key] = clean;
           }
         }
         return { nodes, ctxRefs };

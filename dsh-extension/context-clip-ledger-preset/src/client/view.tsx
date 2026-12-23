@@ -65,6 +65,7 @@ const CSS = `
 .clp-role-badge-tool{background:rgba(180,83,9,.15);color:#b45309;border-color:rgba(180,83,9,.34)}
 .clp-subtag{font-family:"Cascadia Code",Consolas,monospace;font-size:10px;color:var(--dsw-alias-label-secondary,#555);border:1px solid var(--dsw-alias-border-secondary,rgba(127,127,127,.35));border-radius:3px;padding:0 4px;line-height:1.55}
 .clp-seq{font-family:"Courier New",ui-monospace,monospace;font-size:10.5px;color:var(--dsw-alias-label-tertiary,#777)}
+.clp-ctx-tag{font-family:"Courier New",ui-monospace,monospace;font-size:11px;color:var(--dsw-alias-label-tertiary,#777);margin-top:3px;white-space:pre-wrap}
 .clp-time{margin-left:auto;font-size:10px;color:var(--dsw-alias-label-tertiary,#777);font-variant-numeric:tabular-nums}
 .clp-msg-body{position:relative;padding-top:2px}
 .clp-msg-body-collapsed{max-height:220px;overflow:hidden}
@@ -147,6 +148,10 @@ function displayText(text: string): string {
     .replace(/[ \t]+$/gmu, '')
     .trimEnd();
 }
+function uniqueCtxRefs(refs: readonly string[] | undefined): string[] {
+  if (!refs || refs.length === 0) return [];
+  return [...new Set(refs.map((ref) => ref.trim()).filter((ref) => ref !== ''))];
+}
 function previewText(text: string, max = 96): string {
   const clean = displayText(text).replace(/\s+/g, ' ').trim();
   if (clean.length <= max) return clean;
@@ -228,14 +233,21 @@ function RawDetails({ raw }: { raw: unknown }) {
   );
 }
 
-function BlockList({ blocks }: { blocks: BlockView[] }) {
-  if (blocks.length === 0) return <div className="clp-empty">（无文本内容块）</div>;
+function BlockList({ blocks, ctxRefs = [] }: { blocks: BlockView[]; ctxRefs?: string[] }) {
+  let textIndex = 0;
+  const refByBlock = blocks.map((block) => (block.kind === 'text' ? (ctxRefs[textIndex++] ?? '') : ''));
+  const hasTextBlock = blocks.some((block) => block.kind === 'text');
+  const fallbackRef = !hasTextBlock ? (ctxRefs.find((ref) => ref.trim() !== '') ?? '') : '';
+  if (blocks.length === 0 && fallbackRef === '') return <div className="clp-empty">（无文本内容块）</div>;
   return (
     <>
       {blocks.map((block, index) => (
         <div key={`${block.kind}-${index}`} className="clp-block">
           {block.kind === 'text' ? (
-            <div className="clp-text">{displayText(block.text)}</div>
+            <>
+              <div className="clp-text">{displayText(block.text)}</div>
+              {refByBlock[index] ? <div className="clp-ctx-tag" data-clp-ctx-tag={refByBlock[index]}>{`<ctx ref="${refByBlock[index]}" />`}</div> : null}
+            </>
           ) : (
             <>
               <div className="clp-block-label">{block.label}</div>
@@ -248,6 +260,11 @@ function BlockList({ blocks }: { blocks: BlockView[] }) {
           )}
         </div>
       ))}
+      {fallbackRef ? (
+        <div className="clp-block">
+          <div className="clp-ctx-tag" data-clp-ctx-tag={fallbackRef}>{`<ctx ref="${fallbackRef}" />`}</div>
+        </div>
+      ) : null}
     </>
   );
 }
@@ -323,17 +340,17 @@ function PageCard({ page, snap, onOpenNestedPage }: {
                 <details className="clp-old-original" key={original.seq} data-clp-old-seq={original.seq}>
                   <summary>
                     <span className={`clp-role-badge clp-role-badge-${original.role}`}>{original.role}</span>{' '}
-                    {original.ctxRefs && original.ctxRefs.length > 0 ? <><span className="clp-seq">{original.ctxRefs.join(' · ')}</span>{' '}</> : null}
+                    {original.ctxRefs && original.ctxRefs.length > 0 ? <><span className="clp-seq">{uniqueCtxRefs(original.ctxRefs).join(' · ')}</span>{' '}</> : null}
                     {subtypeLabel(original) ? <span>{subtypeLabel(original)}</span> : null} · {previewText(original.plainText, 52)}
                   </summary>
                   <div className="clp-original-body">
                     <div className="clp-original-meta">
-                      {original.ctxRefs && original.ctxRefs.length > 0 ? <span>{original.ctxRefs.join(' · ')}</span> : null}
+                      {original.ctxRefs && original.ctxRefs.length > 0 ? <span>{uniqueCtxRefs(original.ctxRefs).join(' · ')}</span> : null}
                       <span>{original.type}</span>
                       {original.toolName ? <span>tool {original.toolName}</span> : null}
                       {original.time ? <span>{new Date(original.time).toLocaleString('zh-CN', { hour12: false })}</span> : null}
                     </div>
-                    <BlockList blocks={original.blocks} />
+                    <BlockList blocks={original.blocks} ctxRefs={original.ctxRefs} />
                     <RawDetails raw={original.raw} />
                   </div>
                 </details>
@@ -360,7 +377,7 @@ function MessageCard({ view, snap, onOpenClips }: {
   const refs = clipRefsForView(view, snap);
   const clickable = refs.length > 0;
   const subtype = subtypeLabel(view);
-  const ctxRefs = view.ctxRefs ?? [];
+  const ctxRefs = uniqueCtxRefs(view.ctxRefs);
   const [expanded, setExpanded] = useState(false);
   const [overflowing, setOverflowing] = useState(false);
   const bodyRef = useRef<HTMLDivElement | null>(null);
@@ -408,7 +425,7 @@ function MessageCard({ view, snap, onOpenClips }: {
         </button>
       ) : null}
       <div ref={bodyRef} className={`clp-msg-body${expanded ? '' : ' clp-msg-body-collapsed'}`}>
-        <BlockList blocks={view.blocks} />
+        <BlockList blocks={view.blocks} ctxRefs={view.ctxRefs} />
       </div>
       {(overflowing || expanded) ? (
         <button
@@ -454,7 +471,7 @@ function ClipColumnView({ column, displayIndex, snap, onClose, onOpenNestedPage 
         {sourceView ? (
           <div className="clp-empty" style={{ marginBottom: 8 }}>
             来自消息 <span className={`clp-role-badge clp-role-badge-${sourceView.role}`}>{sourceView.role}</span>{' '}
-            {sourceView.ctxRefs && sourceView.ctxRefs.length > 0 ? <><span className="clp-seq">{sourceView.ctxRefs.join(' · ')}</span>{' '}</> : null}
+            {sourceView.ctxRefs && sourceView.ctxRefs.length > 0 ? <><span className="clp-seq">{uniqueCtxRefs(sourceView.ctxRefs).join(' · ')}</span>{' '}</> : null}
             的剪报引用：
             {refs.length > 0 ? refs.join(' / ') : '—'}（按剪报序号排列）
           </div>

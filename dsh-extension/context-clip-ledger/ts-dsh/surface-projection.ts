@@ -37,19 +37,20 @@ function extractMessageCtxRefs(event: SessionEvent): string[] {
   const message = messageOfEvent(event);
   if (message === undefined || !Array.isArray(message.content)) return [];
   const refs: string[] = [];
-  const seen = new Set<string>();
+  let hasAny = false;
   for (const block of message.content) {
     if (block === null || typeof block !== "object" || (block as { type?: unknown }).type !== "text") continue;
     const text = (block as { text?: unknown }).text;
-    if (typeof text !== "string") continue;
+    if (typeof text !== "string") { refs.push(""); continue; }
+    let found = "";
     for (const match of text.matchAll(CTX_REF_GLOBAL)) {
       const ref = (match[1] ?? match[2] ?? "").trim();
-      if (ref === "" || seen.has(ref)) continue;
-      seen.add(ref);
-      refs.push(ref);
+      if (ref !== "") { found = ref; break; }
     }
+    if (found !== "") hasAny = true;
+    refs.push(found);
   }
-  return refs;
+  return hasAny ? refs : [];
 }
 
 function parseTargets(data: unknown): Array<{ seq: number; refs: string[] }> {
