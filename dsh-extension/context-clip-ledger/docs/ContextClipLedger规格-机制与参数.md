@@ -132,7 +132,7 @@ ref 会话内唯一、不可复用；已归档/作废页不可再引用。活跃
 3. `user/message`：`surfaceOp.replace(startSeq,endSeq)`，`source` 为 `compactCheckpointSource(compactionId, sourceCommandId)`，`sourceEventSeqs` 包含 `[startSeq, summarySeq, ...全部被影子节点]`。
 4. `compaction/end`。
 
-失败时 catch 恰补一条带 `errorChain` 的 `compaction/end`，锁释放。剪报页页首固定 `[剪报 ref]`，模型可见标签为 `<剪报页>` 与 `<ctx ref="..." />`。
+失败时 catch 恰补一条带 `errorChain` 的 `compaction/end`，锁释放。剪报页不再写 `[剪报 ref]` 页首；每个 text block 末尾都带 `<ctx ref="..." />`，这是剪报页 ref 的唯一来源（不认事件 seq 兜底）。
 
 ## 8. 当前边界与非目标
 

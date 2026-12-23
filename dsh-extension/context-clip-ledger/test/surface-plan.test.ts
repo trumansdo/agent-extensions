@@ -288,10 +288,11 @@ describe("clip 版面与覆盖校验", () => {
 });
 
 describe("剪报 ref 解析", () => {
-  it("从剪报页首行读回 ref，并按前缀分类", () => {
-    expect(parseCheckpointRefFromText("[剪报 R2-3] 下面这页……")).toBe("R2-3");
-    expect(parseCheckpointRefFromText("[剪报 seg30] 下面这页……")).toBe("seg30");
-    expect(parseCheckpointRefFromText("没有页首")).toBeNull();
+  it("只从 <ctx ref> 读回 ref，并按前缀分类", () => {
+    expect(parseCheckpointRefFromText("下面这页……\n<ctx ref=\"R2-3\" />")).toBe("R2-3");
+    expect(parseCheckpointRefFromText("<ctx ref=\"seg30\" />")).toBe("seg30");
+    expect(parseCheckpointRefFromText("[剪报 R2-3] 只有旧页首标记")).toBeNull();
+    expect(parseCheckpointRefFromText("没有 ctx 标签")).toBeNull();
     expect(classifyCheckpointRef("R2-3")).toEqual({ kind: "rebase", epoch: 2 });
     expect(classifyCheckpointRef("R2")).toEqual({ kind: "rebase", epoch: 2 });
     expect(classifyCheckpointRef("seg30")).toEqual({ kind: "compact", epoch: null });

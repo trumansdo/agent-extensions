@@ -496,6 +496,7 @@ function extractCandidates(messages: readonly ClipSourceMessage[], ref: string):
   messages.forEach((message, index) => {
     const seq = message.seq;
     const role = message.role;
+    if (role === "system") return;
     const tokens = Math.max(0, Math.floor(message.tokens ?? 0));
 
     if (role === "tool") {
@@ -535,14 +536,17 @@ function extractCandidates(messages: readonly ClipSourceMessage[], ref: string):
     }
 
     if (role === "clip") {
-      const oldRef = message.checkpointRef ?? `m${seq}`;
-      raw.push({
-        section: "pointer",
-        seq,
-        order: order++,
-        score: 350,
-        line: `- ${oldRef}（旧剪报页）：原样收进档案馆，需要时调阅。`,
-      });
+      const oldRef = message.checkpointRef?.trim();
+      const oldLabel = oldRef || "旧剪报";
+      if (oldRef) {
+        raw.push({
+          section: "pointer",
+          seq,
+          order: order++,
+          score: 350,
+          line: `- ${oldRef}（旧剪报页）：原样收进档案馆，需要时调阅。`,
+        });
+      }
       const body = stripCheckpointFrame(message.content);
       for (const fragment of splitFragments(body)) {
         if (
@@ -567,7 +571,7 @@ function extractCandidates(messages: readonly ClipSourceMessage[], ref: string):
           seq,
           order: order++,
           score: 160 + (CONSTRAINT_RE.test(cleaned) ? 160 : 0) + (PATH_RE.test(cleaned) ? 80 : 0),
-          line: isOldFragment ? fragment : `- ${oldRef}（旧剪报）：${cleaned}`,
+          line: isOldFragment ? fragment : `- ${oldLabel}（旧剪报）：${cleaned}`,
         });
       }
       return;

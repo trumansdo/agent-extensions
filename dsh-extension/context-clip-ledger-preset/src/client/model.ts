@@ -252,8 +252,10 @@ function classifyRef(ref: string): PageKind {
 }
 
 function parseCheckpointRef(text: string): string | null {
-  const match = /^\s*\[剪报\s+([^\]\s]+)\]/u.exec(text);
-  return match?.[1] ?? null;
+  // 剪报页 ref 只从 <ctx ref> 读取，不认 [剪报 ref]，也不用事件 seq 兜底。
+  const match = /<ctx\s+ref\s*=\s*(?:"([^"]+)"|([^\s/>]+))/u.exec(text);
+  const ref = (match?.[1] ?? match?.[2] ?? '').trim();
+  return ref === '' ? null : ref;
 }
 
 function messageContentOf(event: RawEvent): unknown {
@@ -526,7 +528,8 @@ function buildSnapshot(binding: SessionBindingLike, history: ModelHistoryState, 
   for (const op of surfaceFold.replacements) {
     const view = eventViews.get(op.seq);
     if (!view || view.category !== 'checkpoint') continue;
-    const ref = parseCheckpointRef(view.plainText) ?? ('m' + String(view.seq));
+    const ref = parseCheckpointRef(view.plainText);
+    if (ref === null) continue; // 旧内置压缩页没有剪报编号，绝不拿事件 seq 兜底当 ref
     const kind = classifyRef(ref);
     const compactionId = typeof op.event.data?.source?.compactionId === 'string' ? op.event.data.source.compactionId : '';
     let summary = compactionId !== '' ? summaries.find((item) => item.id === compactionId) : undefined;

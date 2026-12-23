@@ -119,7 +119,8 @@ describe("ClipLedgerCompactionEngine 六契约（真实 DSH Session/TokenMeter/s
         .filter((block) => block.type === "text")
         .map((block) => (block.type === "text" ? block.text : ""))
         .join("");
-      expect(text.startsWith("[剪报 fc" + startSeq + "]")).toBe(true);
+      expect(text).toContain('<ctx ref="fc1" />');
+      expect(text).not.toContain("[剪报");
       expect(text).not.toMatch(/账本|checkpoint|compaction|epoch|ledger/i);
     }
 
@@ -133,7 +134,7 @@ describe("ClipLedgerCompactionEngine 六契约（真实 DSH Session/TokenMeter/s
     expect(state.busyCompactionId).toBeNull();
     expect(state.checkpoints).toHaveLength(1);
     expect(state.checkpoints[0]).toMatchObject({
-      ref: "fc" + startSeq,
+      ref: "fc1",
       kind: "force",
       nodeSeq: result.summarySeq + 1,
       rebaseEpoch: null,

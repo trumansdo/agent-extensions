@@ -97,6 +97,9 @@ it("real DSH pruner replace chain is valid and recallable through archive", asyn
   expect(idx.status).toBe("ok");
   const matches = idx.matches as Array<{ ref: string }>;
   expect(matches.length).toBeGreaterThan(0);
+
+
+
   const rec = await harness.engine.executeTool("ctx_recall", { refs: [matches[0]!.ref], max_tokens: 5000 }, agent, signal);
   expect(rec.status).toBe("ok");
   const recalled = rec.recalled as Array<{ content: string }>;
@@ -114,7 +117,7 @@ it("real DSH pruner replace chain is valid and recallable through archive", asyn
 });
 
 
-it("legacy compaction-basic checkpoint：接管后识别为活跃页，并可从档案馆召回原文", async () => {
+it("legacy compaction-basic checkpoint：不冒充剪报页，原消息仍可按 m 编号召回", async () => {
   const harness = await createDshHarness({
     contextWindow: 10_000,
     defaultMaxTokens: 200,
@@ -162,13 +165,13 @@ it("legacy compaction-basic checkpoint：接管后识别为活跃页，并可从
   const signal = new AbortController().signal;
   const status = await harness.engine.executeTool("ctx_status", {}, agent, signal);
   expect(status.status).toBe("ok");
-  expect(status.clipped_pages).toBe(1);
+  expect(status.clipped_pages).toBe(0);
 
-  const idx = await harness.engine.executeTool("ctx_index", { query: "LEGACY-OLD-UNIQUE" }, agent, signal);
-  expect(idx.status).toBe("ok");
-  const matches = idx.matches as Array<{ ref: string }>;
-  expect(matches.length).toBeGreaterThan(0);
-  const rec = await harness.engine.executeTool("ctx_recall", { refs: [matches[0]!.ref], max_tokens: 4000 }, agent, signal);
+  // Legacy <compacted-summary> 没有 <ctx ref>，不生成剪报页；原始消息仍可按 m 编号调阅。
+
+
+
+  const rec = await harness.engine.executeTool("ctx_recall", { refs: ["m" + shadowed[0]!], max_tokens: 4000 }, agent, signal);
   expect(rec.status).toBe("ok");
   const recalled = rec.recalled as Array<{ content: string }>;
   expect(recalled.some((item) => item.content.includes("LEGACY-OLD-UNIQUE"))).toBe(true);

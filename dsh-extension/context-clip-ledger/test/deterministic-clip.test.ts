@@ -164,4 +164,13 @@ describe("确定性剪报生成器", () => {
     expect(text).toContain("原文收进档案馆");
     expect(text).not.toContain("SECRET-HUGE-OUTPUT");
   });
-});
+
+  it("system prompt 禁止压缩：system 消息不进入剪报", () => {
+    const messages: ClipSourceMessage[] = [
+      { seq: 1, role: "system", content: "SYSTEM-PROMPT-MUST-NOT-LEAK", tokens: 100 },
+      { seq: 2, role: "user", content: "必须保留：不要改测试；目标文件 src/core.ts。", tokens: 20 },
+    ];
+    const generated = generateDeterministicClip(input(messages, 400))!;
+    expect(generated.text).not.toContain("SYSTEM-PROMPT-MUST-NOT-LEAK");
+    expect(generated.text).toContain("不要改测试");
+  });});

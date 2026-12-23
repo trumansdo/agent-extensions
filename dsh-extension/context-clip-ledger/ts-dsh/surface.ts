@@ -114,9 +114,10 @@ function checkpointOfNode(
       shadowedTokenCount: fromState.shadowedTokenCount,
     };
   }
-  // 缓存缺失/旧日志兜底：从替换正文的 `[剪报 ref]` 读回编号。
+  // 缓存缺失/旧日志兜底：只从替换正文的 <ctx ref> 读回编号；没有则不当剪报页，不拿 seq 兜底。
   const text = textOfContent(event.data.content);
-  const ref = parseCheckpointRefFromText(text) ?? `fc${seq}`;
+  const ref = parseCheckpointRefFromText(text);
+  if (ref === null) return null;
   const { kind, epoch } = classifyCheckpointRef(ref);
   return {
     ref,
@@ -304,6 +305,7 @@ export function clipSourceMessagesForSeqs(
   for (const seq of seqs) {
     const event = eventBySeq.get(seq);
     if (!event) continue;
+    if (event.type === "system/message") continue; // system prompt 禁止压缩
     if (event.type === "user/message" && event.data.source.kind === NUDGE_SOURCE_KIND) continue;
     const role = roleOf(event);
     if (!role) continue;
@@ -371,6 +373,7 @@ export function extractiveMessagesForSeqs(
   for (const seq of seqs) {
     const event = eventBySeq.get(seq);
     if (!event) continue;
+    if (event.type === "system/message") continue; // system prompt 禁止压缩
     // 插件自己注入的版面提示不是报纸内容，不能进入兜底摘要。
     if (event.type === "user/message" && event.data.source.kind === NUDGE_SOURCE_KIND) continue;
     const role = roleOf(event);

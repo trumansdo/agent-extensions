@@ -97,8 +97,11 @@ function applyReplacementCheckpoint(
   if (pending === null || pending.compactionId !== compactionId) return state;
 
   const text = textOfContent(data.content);
-  const parsedRef = parseCheckpointRefFromText(text);
-  const ref = parsedRef ?? `fc${pending.shadowedRange.start}`;
+  const ref = parseCheckpointRefFromText(text);
+  if (ref === null) {
+    // 没有 `<ctx ref>` 的旧内置压缩页不生成剪报编号，也绝不拿事件 seq 兜底。
+    return { ...state, pendingSummary: null };
+  }
   const { kind, epoch } = classifyCheckpointRef(ref);
 
   const shadowed = new Set<number>(pending.shadowedSeqs);

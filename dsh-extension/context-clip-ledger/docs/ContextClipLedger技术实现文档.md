@@ -79,7 +79,7 @@
 3. `user/message`：`surfaceOp.replace(startSeq,endSeq)`，`source=compactCheckpointSource(compactionId, sourceCommandId)`，`sourceEventSeqs=[startSeq, summarySeq, ...shadowed]`。
 4. `compaction/end`。
 
-失败时 catch 恰补一条带 `errorChain` 的 `end`。落盘前检查框定后摘要 < 原区间；写后仍以宿主 tokenMeter 验证下降。剪报页正文页首固定 `[剪报 ref]`，模型可见标签 `<剪报页>` / `<ctx ref="..." />`；摘要正文原样保留不截断。
+失败时 catch 恰补一条带 `errorChain` 的 `end`。落盘前检查框定后摘要 < 原区间；写后仍以宿主 tokenMeter 验证下降。剪报页不再写 `[剪报 ref]` 页首；每个 text block 末尾都带 `<ctx ref="..." />`，剪报页 ref 只认该标签，不用事件 seq 兜底；摘要正文原样保留不截断。
 
 ## 5. 闸门、规划与工具
 

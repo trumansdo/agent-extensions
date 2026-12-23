@@ -47,7 +47,7 @@ const events: SessionEvent[] = [
     provider: "test",
     model: "test-model",
   }),
-  messageEvent(6, "user", "[剪报 c1] 下面这页是接续记录。", {
+  messageEvent(6, "user", "下面这页是接续记录。\n<ctx ref=\"c1\" />", {
     kind: "compact-checkpoint",
     compactionId: "cid-1",
   }, { surfaceOp: { op: "replace", startSeq: 1, endSeq: 3 }, sourceEventSeqs: [4, 5, 1, 3] }),

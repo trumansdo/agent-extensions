@@ -190,8 +190,11 @@ function kindLabel(kind) {
       return "\u526A\u62A5\u9875";
   }
 }
+function displayText(text) {
+  return text.replace(/\n?<ctx\s+ref\s*=\s*(?:"[^"]+"|[^\s/>]+)\s*\/?>/gu, "").replace(/[ \t]+$/gmu, "").trimEnd();
+}
 function previewText(text, max = 96) {
-  const clean = text.replace(/\s+/g, " ").trim();
+  const clean = displayText(text).replace(/\s+/g, " ").trim();
   if (clean.length <= max) return clean;
   return `${clean.slice(0, max)}\u2026`;
 }
@@ -206,16 +209,10 @@ function compareClipRefs(left, right) {
 }
 function extractClipRefs(text) {
   const found = /* @__PURE__ */ new Set();
-  const add = (raw) => {
-    const token = String(raw ?? "").trim().replace(/^["'`\s]+|["'`\s]+$/gu, "");
+  for (const match of text.matchAll(/<ctx\s+ref\s*=\s*(?:"([^"]+)"|([^\s/>]+))/gu)) {
+    const token = (match[1] ?? match[2] ?? "").trim();
     if (CLIP_REF_RE.test(token)) found.add(token);
-  };
-  for (const match of text.matchAll(/\[剪报\s+([^\]\s]+)\]/gu)) add(match[1]);
-  for (const match of text.matchAll(/<ctx\s+ref=["']?([^"'\s>]+)/gu)) add(match[1]);
-  for (const match of text.matchAll(/["']?refs["']?\s*[:=]\s*\[([^\]]*)\]/gu)) {
-    for (const part of match[1].split(",")) add(part);
   }
-  for (const match of text.matchAll(/旧报\s*["']([^"']+)["']/gu)) add(match[1]);
   return [...found];
 }
 function clipRefsForView(view, snap) {
@@ -253,7 +250,7 @@ function originalsOfPage(page, snap) {
   return originals.sort((a, b) => a.seq - b.seq);
 }
 function subtypeLabel(view) {
-  if (view.category === "checkpoint") return `compact-checkpoint${view.checkpointRef ? ` \xB7 ${view.checkpointRef}` : ""}`;
+  if (view.category === "checkpoint") return view.checkpointRef ? `\u526A\u62A5\u9875 \xB7 ${view.checkpointRef}` : "\u5185\u7F6E\u538B\u7F29\uFF08\u65E0\u526A\u62A5\u7F16\u53F7\uFF09";
   if (view.category === "runtime") return view.sourceKind || "runtime-context";
   if (view.category === "skill-catalog") return "skill-catalog";
   if (view.category === "nudge") return view.sourceKind || "plugin";
@@ -273,9 +270,9 @@ function RawDetails({ raw }) {
 }
 function BlockList({ blocks }) {
   if (blocks.length === 0) return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "clp-empty", children: "\uFF08\u65E0\u6587\u672C\u5185\u5BB9\u5757\uFF09" });
-  return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_jsx_runtime.Fragment, { children: blocks.map((block, index) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "clp-block", children: block.kind === "text" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "clp-text", children: block.text }) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_jsx_runtime.Fragment, { children: blocks.map((block, index) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "clp-block", children: block.kind === "text" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "clp-text", children: displayText(block.text) }) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "clp-block-label", children: block.label }),
-    block.kind === "reasoning" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "clp-text clp-reasoning", children: block.text }) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("pre", { className: "clp-code", children: block.text || (block.json !== void 0 ? JSON.stringify(block.json, null, 2) : "") })
+    block.kind === "reasoning" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "clp-text clp-reasoning", children: displayText(block.text) }) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("pre", { className: "clp-code", children: displayText(block.text) || (block.json !== void 0 ? JSON.stringify(block.json, null, 2) : "") })
   ] }) }, `${block.kind}-${index}`)) });
 }
 function ToolCard({ tool }) {
@@ -297,11 +294,7 @@ function PageCard({ page, snap, onOpenNestedPage }) {
     /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "clp-page-head", children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "clp-ref", children: page.ref }),
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "clp-kind", children: kindLabel(page.kind) }),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: `clp-status${page.onSurface ? "" : " clp-status-old"}`, children: page.onSurface ? "\u5F53\u524D\u684C\u9762" : "\u65E7\u62A5\u5B58\u6863" }),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "clp-seq", children: [
-        "m",
-        page.nodeSeq
-      ] })
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: `clp-status${page.onSurface ? "" : " clp-status-old"}`, children: page.onSurface ? "\u5F53\u524D\u684C\u9762" : "\u65E7\u62A5\u5B58\u6863" })
     ] }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "clp-page-meta", children: [
       page.provider ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
@@ -324,7 +317,7 @@ function PageCard({ page, snap, onOpenNestedPage }) {
         page.shadowedRange.end
       ] }) : null
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "clp-page-text", children: page.pageText || "\uFF08\u7A7A\u526A\u62A5\u9875\uFF09" }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "clp-page-text", children: displayText(page.pageText) || "\uFF08\u7A7A\u526A\u62A5\u9875\uFF09" }),
     page.summaryText && page.summaryText !== page.pageText ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("details", { className: "clp-raw", children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)("summary", { children: "compaction \u6458\u8981\u4E8B\u4EF6\u539F\u6587" }),
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)("pre", { children: page.summaryText })
@@ -956,8 +949,9 @@ function classifyRef(ref) {
   return "unknown";
 }
 function parseCheckpointRef(text) {
-  const match = /^\s*\[剪报\s+([^\]\s]+)\]/u.exec(text);
-  return match?.[1] ?? null;
+  const match = /<ctx\s+ref\s*=\s*(?:"([^"]+)"|([^\s/>]+))/u.exec(text);
+  const ref = (match?.[1] ?? match?.[2] ?? "").trim();
+  return ref === "" ? null : ref;
 }
 function messageContentOf(event) {
   const data = event.data ?? {};
@@ -1198,7 +1192,8 @@ function buildSnapshot(binding, history, hostSurfaceNodes) {
   for (const op of surfaceFold.replacements) {
     const view = eventViews.get(op.seq);
     if (!view || view.category !== "checkpoint") continue;
-    const ref = parseCheckpointRef(view.plainText) ?? "m" + String(view.seq);
+    const ref = parseCheckpointRef(view.plainText);
+    if (ref === null) continue;
     const kind = classifyRef(ref);
     const compactionId = typeof op.event.data?.source?.compactionId === "string" ? op.event.data.source.compactionId : "";
     let summary = compactionId !== "" ? summaries.find((item) => item.id === compactionId) : void 0;

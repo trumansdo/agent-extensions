@@ -16,7 +16,7 @@ function ev(
 }
 
 function pageText(ref: string): string {
-  return "[剪报 " + ref + "] 下面这页是较早对话剪下后留下的接续记录。";
+  return "下面这页是较早对话剪下后留下的接续记录。\n<ctx ref=\"" + ref + "\" />";
 }
 
 function replacementPage(

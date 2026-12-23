@@ -131,7 +131,9 @@ export function buildArchivedPages(
         const summary = pending.get(cid);
         if (!summary) break;
         const text = textOfContent(event.data.content);
-        const ref = parseCheckpointRefFromText(text) ?? `fc${summary.shadowedRange.start}`;
+        const ref = parseCheckpointRefFromText(text);
+        pending.delete(cid);
+        if (ref === null) break;
         const { kind } = classifyCheckpointRef(ref);
         pages.push({
           ref,

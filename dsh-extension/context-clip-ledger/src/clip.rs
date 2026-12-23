@@ -2306,6 +2306,9 @@ fn extract_candidates(
     for (index, message) in messages.iter().enumerate() {
         let seq = message.seq;
         let role = message.role.as_str();
+        if role == "system" {
+            continue;
+        }
         let token_note = message
             .tokens
             .filter(|tokens| *tokens > 0)
@@ -2372,19 +2375,21 @@ fn extract_candidates(
             let old_ref = message
                 .checkpoint_ref
                 .clone()
-                .filter(|value| !value.trim().is_empty())
-                .unwrap_or_else(|| format!("m{}", seq));
-            let pointer_line = format!("- {}（旧剪报页）：原样收进档案馆，需要时调阅。", old_ref);
-            push_candidate(
-                &mut raw,
-                &mut order,
-                Section::Pointer,
-                seq,
-                350,
-                pointer_line.clone(),
-                pointer_line,
-                false,
-            );
+                .filter(|value| !value.trim().is_empty());
+            let old_label = old_ref.as_deref().unwrap_or("旧剪报");
+            if let Some(old_ref) = &old_ref {
+                let pointer_line = format!("- {}（旧剪报页）：原样收进档案馆，需要时调阅。", old_ref);
+                push_candidate(
+                    &mut raw,
+                    &mut order,
+                    Section::Pointer,
+                    seq,
+                    350,
+                    pointer_line.clone(),
+                    pointer_line,
+                    false,
+                );
+            }
 
             let body = strip_checkpoint_frame(&message.content);
             let mut pending_render: Option<String> = None;
@@ -2436,7 +2441,7 @@ fn extract_candidates(
                     && trimmed.chars().count() <= 360
                 {
                     let cleaned = cap_chars(&trimmed, 280);
-                    let rendered = format!("- {}（旧剪报）：{}", old_ref, cleaned);
+                    let rendered = format!("- {}（旧剪报）：{}", old_label, cleaned);
                     push_clip_block(&mut raw, &mut order, seq, index, rendered, cleaned);
                 }
             }

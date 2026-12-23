@@ -36,6 +36,7 @@ import {
 } from "@deepseek-ai/dsh-llm";
 import type { ContentBlock, LlmResolvedModelInfo } from "@deepseek-ai/dsh-llm";
 import { SessionSeq } from "@deepseek-ai/dsh-session";
+import { allocateSessionRef, ensureSessionTextRefs, textRefProjection } from "./text-refs.ts";
 import type { Session, SessionEvent, UserMessage } from "@deepseek-ai/dsh-session";
 import type {} from "@deepseek-ai/dsh-session-data";
 import type {} from "@deepseek-ai/dsh-system-prompt";
@@ -287,6 +288,7 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
   }
 
   protected async [Service.init](): Promise<void> {
+    this.ctx.sessions.registerMessageProjection(textRefProjection);
     this.ctx.effect(() =>
       this.ctx.systemPrompt.section({
         name: CLIP_LEDGER_SECTION_NAME,
@@ -306,6 +308,7 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
     });
 
     this.ctx.on("agent/pre-step", async (payload, next) => {
+      ensureSessionTextRefs(payload.agent.session);
       if (payload.signal.aborted) return next();
       try {
         const prepared = await this.prepareStep(payload.agent, payload);
@@ -368,7 +371,11 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
     this.ctx.on("agent/status", ({ agent, status }) => {
       if (status === "idle") this.overflowRetries.delete(agent.session);
     });
+    this.ctx.on("session/created", (session) => {
+      ensureSessionTextRefs(session);
+    });
     this.ctx.on("session/event", (session, event) => {
+      ensureSessionTextRefs(session);
       if (event.type === "assistant/message") this.overflowRetries.delete(session);
     });
 
@@ -656,6 +663,7 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
       const first = actual.read.snapshot.nodes[actual.rawRange.startIdx];
       const last = actual.read.snapshot.nodes[actual.rawRange.endIdx];
       if (!first || !last) return "skipped";
+      const ref = allocateSessionRef(session, "seg");
       const result = await this.autoCompactRange({
         session,
         agent,
@@ -665,7 +673,7 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
         endSeq: SessionSeq(last.seq),
         originalTokens: tokens,
         kind: "compact",
-        ref: "seg" + first.seq,
+        ref,
         targetTokens: Math.max(24, Math.floor(tokens / Math.max(2, actual.route.runtime.ratios.compact))),
         turnMode,
         signal: payload.signal,
@@ -673,7 +681,7 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
       this.rememberBaseline(session);
       this.log.info("CompactionEngine", "自动成批装订完成", {
         sessionId: session.id,
-        ref: "seg" + first.seq,
+        ref,
         compactionId: result.compactionId,
         shadowed: result.shadowedSeqs.length,
         shadowedTokenCount: result.shadowedTokenCount,
@@ -687,6 +695,7 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
       let performed = false;
       for (const segment of plan.segments) {
         payload.signal.throwIfAborted();
+        const ref = allocateSessionRef(session, "c");
         const result = await this.autoCompactRange({
           session,
           agent,
@@ -696,7 +705,7 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
           endSeq: SessionSeq(segment.endSeq),
           originalTokens: segment.tokens,
           kind: "clip",
-          ref: segment.ref,
+          ref,
           targetTokens: Math.max(24, Math.floor(segment.tokens / Math.max(2, actual.route.runtime.ratios.clip))),
           turnMode,
           signal: payload.signal,
@@ -704,7 +713,7 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
         performed = true;
         this.log.info("CompactionEngine", "自动日常补页落页", {
           sessionId: session.id,
-          ref: segment.ref,
+          ref,
           compactionId: result.compactionId,
           shadowed: result.shadowedSeqs.length,
           rangeTokens: segment.tokens,
@@ -1315,6 +1324,7 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
     const last = actual.nodes[range.endIdx];
     if (!first || !last) return null;
     const rangeTokens = sumRangeTokens(actual, range);
+    const ref = allocateSessionRef(session, "fc");
     return this.autoCompactRange({
       session,
       agent,
@@ -1324,7 +1334,7 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
       endSeq: SessionSeq(last.seq),
       originalTokens: rangeTokens,
       kind: "force",
-      ref: "fc" + first.seq,
+      ref,
       targetTokens: Math.max(
         24,
         Math.floor(rangeTokens / Math.max(2, view.route.runtime.ratios.force)),
@@ -1378,6 +1388,7 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
           const last = view.read.snapshot.nodes[view.rawRange.endIdx];
           if (!first || !last) return null;
           const rangeTokens = sumRangeTokens(view.read.snapshot, view.rawRange);
+          const ref = allocateSessionRef(session, "seg");
           const result = await this.autoCompactRange({
             session,
             agent,
@@ -1387,7 +1398,7 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
             endSeq: SessionSeq(last.seq),
             originalTokens: rangeTokens,
             kind: "compact",
-            ref: "seg" + first.seq,
+            ref,
             targetTokens: Math.max(
               24,
               Math.floor(rangeTokens / Math.max(2, view.route.runtime.ratios.compact)),
@@ -1447,6 +1458,7 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
       throw new ManualCompactionError("changed", "compaction range is no longer on the surface");
     }
     const rangeTokens = sumRangeTokens(view.read.snapshot, { startIdx, endIdx });
+    const ref = allocateSessionRef(session, "fc");
     return this.autoCompactRange({
       session,
       agent,
@@ -1456,7 +1468,7 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
       endSeq: end,
       originalTokens: rangeTokens,
       kind: "force",
-      ref: "fc" + start,
+      ref,
       targetTokens: Math.max(
         24,
         Math.floor(rangeTokens / Math.max(2, view.route.runtime.ratios.force)),

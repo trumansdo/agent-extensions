@@ -37,8 +37,8 @@ const events = [
   ev(2, "user/message", { role: "user", id: "u1", source: { kind: "user" }, content: [{ type: "text", text: "read file" }] }, { surfaceOp: "append" }),
   ev(3, "tool/result", { turn: 1, step: 1, message: { role: "tool", source: { kind: "tool", callId: "c1" }, toolCallId: "c1", isError: false, content: [{ type: "text", text: "FILE BODY" }] } }, { surfaceOp: "append" }),
   ev(4, "compaction/start", { compactionId: "cmp1", turn: 1 }),
-  ev(5, "compaction/summary", { compactionId: "cmp1", summary: [{ type: "text", text: "[剪报 R2]\n〔留着的话〕\n- FILE BODY" }], rawOutput: [], shadowedRange: { start: 2, end: 3 }, shadowedSeqs: [2, 3], shadowedTokenCount: 123, provider: "context-clip-ledger", model: "clip-rules-v12-rust" }),
-  ev(6, "user/message", { role: "user", id: "cp1", source: { kind: "compact-checkpoint", compactionId: "cmp1" }, content: [{ type: "text", text: "[剪报 R2]\n〔留着的话〕\n- FILE BODY" }] }, { surfaceOp: { op: "replace", startSeq: 2, endSeq: 3 }, sourceEventSeqs: [2, 3] }),
+  ev(5, "compaction/summary", { compactionId: "cmp1", summary: [{ type: "text", text: "下面这页是接续记录。\n<ctx ref=\"R2\" />\n〔留着的话〕\n- FILE BODY" }], rawOutput: [], shadowedRange: { start: 2, end: 3 }, shadowedSeqs: [2, 3], shadowedTokenCount: 123, provider: "context-clip-ledger", model: "clip-rules-v12-rust" }),
+  ev(6, "user/message", { role: "user", id: "cp1", source: { kind: "compact-checkpoint", compactionId: "cmp1" }, content: [{ type: "text", text: "下面这页是接续记录。\n<ctx ref=\"R2\" />\n〔留着的话〕\n- FILE BODY" }] }, { surfaceOp: { op: "replace", startSeq: 2, endSeq: 3 }, sourceEventSeqs: [2, 3] }),
   ev(7, "compaction/end", { compactionId: "cmp1", turn: 1 }),
   ev(8, "request/header", { reason: "initial", header: { config: { provider: "p", model: "m", maxTokens: 1000 }, tools: [{ name: "read", description: "Read file", parameters: { type: "object" } }, { name: "skill", description: "Load skill", parameters: { type: "object" } }] } }),
   ev(9, "user/message", { role: "user", id: "u2", source: { kind: "skill-catalog", form: "catalog", entries: [{ name: "ast-grep", description: "AST search" }] }, content: [{ type: "text", text: "SKILL CATALOG TEXT" }] }, { surfaceOp: "append" }),
@@ -135,8 +135,8 @@ olderModel.unmount();
     ev(1, "user/message", { role: "user", id: "p1", source: { kind: "user" }, content: [{ type: "text", text: "old one" }] }, { surfaceOp: "append" }),
     ev(2, "user/message", { role: "user", id: "p2", source: { kind: "user" }, content: [{ type: "text", text: "old two" }] }, { surfaceOp: "append" }),
     ev(3, "compaction/start", { compactionId: "c-part", turn: 1 }),
-    ev(4, "compaction/summary", { compactionId: "c-part", summary: [{ type: "text", text: "[剪报 seg1]" }], shadowedSeqs: [1, 2], shadowedRange: { start: 1, end: 2 }, shadowedTokenCount: 10 }),
-    ev(5, "user/message", { role: "user", id: "cp", source: { kind: "compact-checkpoint", compactionId: "c-part" }, content: [{ type: "text", text: "[剪报 seg1] repaired" }] }, { surfaceOp: { op: "replace", startSeq: 1, endSeq: 2 }, sourceEventSeqs: [1, 2] }),
+    ev(4, "compaction/summary", { compactionId: "c-part", summary: [{ type: "text", text: "下面这页是接续记录。\n<ctx ref=\"seg1\" />" }], shadowedSeqs: [1, 2], shadowedRange: { start: 1, end: 2 }, shadowedTokenCount: 10 }),
+    ev(5, "user/message", { role: "user", id: "cp", source: { kind: "compact-checkpoint", compactionId: "c-part" }, content: [{ type: "text", text: "下面这页是接续记录。 repaired\n<ctx ref=\"seg1\" />" }] }, { surfaceOp: { op: "replace", startSeq: 1, endSeq: 2 }, sourceEventSeqs: [1, 2] }),
     ev(6, "user/message", { role: "user", id: "p3", source: { kind: "user" }, content: [{ type: "text", text: "new tail" }] }, { surfaceOp: "append" }),
   ];
   const partialWindow = { entries: partialEvents.filter((event) => event.seq >= 2).map((event) => ({ type: "event", event })), hasMore: false, revision: 1 };
@@ -200,4 +200,25 @@ olderModel.unmount();
   projectionModel.unmount();
 }
 
+// Legacy <compacted-summary> checkpoint has no <ctx ref>: never fabricate a page ref from event seq.
+{
+  const legacyEvents = [
+    ev(1, "user/message", { role: "user", id: "l1", source: { kind: "user" }, content: [{ type: "text", text: "old content" }] }, { surfaceOp: "append" }),
+    ev(2, "compaction/start", { compactionId: "legacy-1", turn: 1 }),
+    ev(3, "compaction/summary", { compactionId: "legacy-1", summary: [{ type: "text", text: "<compacted-summary>\nlegacy summary\n</compacted-summary>" }], shadowedSeqs: [1], shadowedRange: { start: 1, end: 1 }, shadowedTokenCount: 10 }),
+    ev(4, "user/message", { role: "user", id: "lcp", source: { kind: "compact-checkpoint", compactionId: "legacy-1" }, content: [{ type: "text", text: "This is an automatically generated checkpoint...\n<compacted-summary>\nlegacy summary\n</compacted-summary>" }] }, { surfaceOp: { op: "replace", startSeq: 1, endSeq: 1 }, sourceEventSeqs: [1] }),
+    ev(5, "compaction/end", { compactionId: "legacy-1", turn: 1 }),
+  ];
+  const legacyWindow = { entries: legacyEvents.map((event) => ({ type: "event", event })), hasMore: false, revision: 1 };
+  const legacyBinding = {
+    sessionId: "session-legacy",
+    eventSource: { getSnapshot: () => legacyWindow, subscribe: () => () => {} },
+    session: { getSnapshot: () => ({ hasMore: false, loadingOlder: false, historyLoadStatus: "idle", running: false }), subscribe: () => () => {}, loadOlder: async () => {} },
+  };
+  const legacySnap = new ClipContextModel(legacyBinding).getSnapshot();
+  assert.equal(legacySnap.pages.length, 0, "legacy compacted-summary is not a numbered clip page");
+  const legacyCheckpoint = legacySnap.surface.find((view) => view.seq === 4);
+  assert.equal(legacyCheckpoint.category, "checkpoint", "source kind still displays as a checkpoint message");
+  assert.equal(legacyCheckpoint.checkpointRef, undefined, "never fall back to event seq as a clip ref");
+}
 console.log(JSON.stringify({ ok: true, foldCases: 12, liveUpdate: true, manualLoadOlder: true, noAutoPaging: true, hostProjection: true, projectGuidedCatchUp: true }, null, 2));

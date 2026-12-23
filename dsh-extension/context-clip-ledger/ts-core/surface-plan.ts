@@ -412,10 +412,11 @@ export function validateSegmentCoverage(
   return parsed;
 }
 
-/** 从剪报页首个文本块里的 `[剪报 ref]` 读回插件分配的 ref。 */
+/** 剪报页 ref 只从 `<ctx ref="...">` 读取；不认 `[剪报 ref]`，也不用事件 seq 兜底。 */
 export function parseCheckpointRefFromText(text: string): string | null {
-  const match = /^\s*\[剪报\s+([^\]\s]+)\]/u.exec(text);
-  return match?.[1] ?? null;
+  const match = /<ctx\s+ref\s*=\s*(?:"([^"]+)"|([^\s/>]+))/u.exec(text);
+  const ref = (match?.[1] ?? match?.[2] ?? "").trim();
+  return ref === "" ? null : ref;
 }
 
 export function classifyCheckpointRef(ref: string): { kind: ClipKind; epoch: number | null } {

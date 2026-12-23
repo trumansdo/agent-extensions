@@ -141,8 +141,14 @@ function kindLabel(kind: PageKind): string {
     default: return '剪报页';
   }
 }
+function displayText(text: string): string {
+  return text
+    .replace(/\n?<ctx\s+ref\s*=\s*(?:"[^"]+"|[^\s/>]+)\s*\/?>/gu, '')
+    .replace(/[ \t]+$/gmu, '')
+    .trimEnd();
+}
 function previewText(text: string, max = 96): string {
-  const clean = text.replace(/\s+/g, ' ').trim();
+  const clean = displayText(text).replace(/\s+/g, ' ').trim();
   if (clean.length <= max) return clean;
   return `${clean.slice(0, max)}…`;
 }
@@ -157,16 +163,10 @@ function compareClipRefs(left: string, right: string): number {
 }
 function extractClipRefs(text: string): string[] {
   const found = new Set<string>();
-  const add = (raw: unknown) => {
-    const token = String(raw ?? '').trim().replace(/^["'`\s]+|["'`\s]+$/gu, '');
+  for (const match of text.matchAll(/<ctx\s+ref\s*=\s*(?:"([^"]+)"|([^\s/>]+))/gu)) {
+    const token = (match[1] ?? match[2] ?? '').trim();
     if (CLIP_REF_RE.test(token)) found.add(token);
-  };
-  for (const match of text.matchAll(/\[剪报\s+([^\]\s]+)\]/gu)) add(match[1]);
-  for (const match of text.matchAll(/<ctx\s+ref=["']?([^"'\s>]+)/gu)) add(match[1]);
-  for (const match of text.matchAll(/["']?refs["']?\s*[:=]\s*\[([^\]]*)\]/gu)) {
-    for (const part of match[1].split(',')) add(part);
   }
-  for (const match of text.matchAll(/旧报\s*["']([^"']+)["']/gu)) add(match[1]);
   return [...found];
 }
 function clipRefsForView(view: EventView, snap: ClipContextSnapshot): string[] {
@@ -207,7 +207,7 @@ function originalsOfPage(page: CheckpointView, snap: ClipContextSnapshot): Event
   return originals.sort((a, b) => a.seq - b.seq);
 }
 function subtypeLabel(view: EventView): string {
-  if (view.category === 'checkpoint') return `compact-checkpoint${view.checkpointRef ? ` · ${view.checkpointRef}` : ''}`;
+  if (view.category === 'checkpoint') return view.checkpointRef ? `剪报页 · ${view.checkpointRef}` : '内置压缩（无剪报编号）';
   if (view.category === 'runtime') return view.sourceKind || 'runtime-context';
   if (view.category === 'skill-catalog') return 'skill-catalog';
   if (view.category === 'nudge') return view.sourceKind || 'plugin';
@@ -235,14 +235,14 @@ function BlockList({ blocks }: { blocks: BlockView[] }) {
       {blocks.map((block, index) => (
         <div key={`${block.kind}-${index}`} className="clp-block">
           {block.kind === 'text' ? (
-            <div className="clp-text">{block.text}</div>
+            <div className="clp-text">{displayText(block.text)}</div>
           ) : (
             <>
               <div className="clp-block-label">{block.label}</div>
               {block.kind === 'reasoning' ? (
-                <div className="clp-text clp-reasoning">{block.text}</div>
+                <div className="clp-text clp-reasoning">{displayText(block.text)}</div>
               ) : (
-                <pre className="clp-code">{block.text || (block.json !== undefined ? JSON.stringify(block.json, null, 2) : '')}</pre>
+                <pre className="clp-code">{displayText(block.text) || (block.json !== undefined ? JSON.stringify(block.json, null, 2) : '')}</pre>
               )}
             </>
           )}
@@ -280,7 +280,6 @@ function PageCard({ page, snap, onOpenNestedPage }: {
         <span className="clp-ref">{page.ref}</span>
         <span className="clp-kind">{kindLabel(page.kind)}</span>
         <span className={`clp-status${page.onSurface ? '' : ' clp-status-old'}`}>{page.onSurface ? '当前桌面' : '旧报存档'}</span>
-        <span className="clp-seq">m{page.nodeSeq}</span>
       </div>
       <div className="clp-page-meta">
         {page.provider ? <span>provider {page.provider}</span> : null}
@@ -288,7 +287,7 @@ function PageCard({ page, snap, onOpenNestedPage }: {
         {typeof page.shadowedTokenCount === 'number' ? <span>剪下 {fmtNum(page.shadowedTokenCount)} tokens</span> : null}
         {page.shadowedRange ? <span>范围 m{page.shadowedRange.start}–m{page.shadowedRange.end}</span> : null}
       </div>
-      <div className="clp-page-text">{page.pageText || '（空剪报页）'}</div>
+      <div className="clp-page-text">{displayText(page.pageText) || '（空剪报页）'}</div>
       {page.summaryText && page.summaryText !== page.pageText ? (
         <details className="clp-raw">
           <summary>compaction 摘要事件原文</summary>

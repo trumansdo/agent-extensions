@@ -1,0 +1,408 @@
+// ts-dsh/text-refs.ts —— DSH 原生派生 message / projection 文本编号
+//
+// 设计：
+//   - 原始 session log 与 UI 渲染保持原样；编号只通过注册的 SessionMessageProjection
+//     出现在模型可见的派生 message / 最终 API 请求中。
+//   - 编号映射以 DSH 原生 plugin record（ignorable）写入 session log，不另建文件/库；
+//     关闭恢复时 DSH 重放该 projection，同一 message 得到同一编号。
+//   - 编号格式：前缀 + 每前缀独立自增数字，如 m1、m2；每个前缀都从 1 开始。
+//   - 恢复时从最新消息倒序扫描每个前缀已编号的最大值，next = max + 1。
+//   - 不回填未编号的旧消息；system prompt 永不编号。
+
+import { SessionSeq } from "@deepseek-ai/dsh-session";
+import type { Session, SessionEvent } from "@deepseek-ai/dsh-session";
+import type { SessionMessageProjection } from "@deepseek-ai/dsh-session/types";
+import type { ContentBlock, Message, TextBlock } from "@deepseek-ai/dsh-llm";
+import { appendPluginRecord } from "@deepseek-ai/dsh-session-store";
+
+export const TEXT_REF_PREFIX = "m";
+export const TEXT_REF_EVENT_TYPE = "plugin:context-clip-ledger/text-refs" as const;
+
+export interface TextRefTarget {
+  readonly seq: number;
+  readonly refs: readonly string[];
+}
+
+export interface TextRefProjectionData {
+  readonly targets: readonly TextRefTarget[];
+}
+
+declare module "@deepseek-ai/dsh-session/types" {
+  interface SessionEventMap {
+    "plugin:context-clip-ledger/text-refs": TextRefProjectionData;
+  }
+  interface PluginRecordMap {
+    "plugin:context-clip-ledger/text-refs": TextRefProjectionData;
+  }
+}
+
+const CTX_REF_GLOBAL = /<ctx\s+ref\s*=\s*(?:"([^"]+)"|([^\s/>]+))\s*\/?>/gu;
+const CTX_TAG_GLOBAL = /\n?<ctx\s+ref\s*=\s*(?:"[^"]+"|[^\s/>]+)\s*\/?>/gu;
+const REF_PATTERN = /^([A-Za-z]+)(\d+)(?:-\d+)?$/u;
+const M_REF_PATTERN = /^m\d+$/u;
+
+interface SessionRefState {
+  baseline: Set<string>;
+  assignments: Map<string, string[]>;
+  persisted: Set<string>;
+  lastByPrefix: Map<string, number>;
+  objectKeys: WeakMap<object, string>;
+  objectCounter: number;
+}
+
+const states = new WeakMap<Session, SessionRefState>();
+const prototypePatched = new WeakSet<object>();
+
+function isTextBlock(block: unknown): block is TextBlock {
+  return (
+    block !== null &&
+    typeof block === "object" &&
+    (block as { type?: unknown }).type === "text" &&
+    typeof (block as { text?: unknown }).text === "string"
+  );
+}
+
+function textBlocksOf(message: Message): TextBlock[] {
+  if (!Array.isArray(message.content)) return [];
+  return message.content.filter(isTextBlock);
+}
+
+function stripCtxTags(text: string): string {
+  return text.replace(CTX_TAG_GLOBAL, "").replace(/[ \t]+$/gmu, "").trimEnd();
+}
+
+function appendCtxTag(text: string, ref: string): string {
+  const cleaned = stripCtxTags(text);
+  return cleaned === "" ? `<ctx ref="${ref}" />` : `${cleaned}\n<ctx ref="${ref}" />`;
+}
+
+function messageKey(message: Message, state: SessionRefState): string {
+  const id = (message as { id?: unknown }).id;
+  if (typeof id === "string" && id !== "") return `id:${id}`;
+  let key = state.objectKeys.get(message);
+  if (key === undefined) {
+    key = `obj:${state.objectCounter++}`;
+    state.objectKeys.set(message, key);
+  }
+  return key;
+}
+
+function extractMRefs(message: Message): string[] | null {
+  const blocks = textBlocksOf(message);
+  if (blocks.length === 0) return null;
+  const refs: string[] = [];
+  for (const block of blocks) {
+    const matches = [...block.text.matchAll(CTX_REF_GLOBAL)];
+    let found: string | null = null;
+    for (let i = matches.length - 1; i >= 0; i -= 1) {
+      const raw = (matches[i]![1] ?? matches[i]![2] ?? "").trim();
+      if (M_REF_PATTERN.test(raw)) {
+        found = raw;
+        break;
+      }
+    }
+    if (found === null) return null;
+    refs.push(found);
+  }
+  return refs;
+}
+
+function updatePrefixFromRef(ref: string, lastByPrefix: Map<string, number>): void {
+  const match = REF_PATTERN.exec(ref.trim());
+  if (match === null) return;
+  const prefix = match[1]!;
+  const value = Number(match[2]);
+  if (!Number.isSafeInteger(value)) return;
+  if (value > (lastByPrefix.get(prefix) ?? 0)) lastByPrefix.set(prefix, value);
+}
+
+function updatePrefixesFromText(text: string, lastByPrefix: Map<string, number>): void {
+  for (const match of text.matchAll(CTX_REF_GLOBAL)) {
+    const raw = (match[1] ?? match[2] ?? "").trim();
+    if (raw !== "") updatePrefixFromRef(raw, lastByPrefix);
+  }
+}
+
+/** 从最新消息倒序扫描每个前缀已编号的最大值。 */
+function scanMaxByPrefix(messages: readonly Message[], lastByPrefix: Map<string, number>): void {
+  for (let mi = messages.length - 1; mi >= 0; mi -= 1) {
+    const message = messages[mi];
+    if (!message || message.role === "system") continue;
+    for (const block of textBlocksOf(message)) {
+      updatePrefixesFromText(block.text, lastByPrefix);
+    }
+  }
+}
+
+function parseProjectionData(data: unknown): TextRefTarget[] {
+  if (data === null || typeof data !== "object" || Array.isArray(data)) return [];
+  const targets = (data as { targets?: unknown }).targets;
+  if (!Array.isArray(targets)) return [];
+  const parsed: TextRefTarget[] = [];
+  for (const item of targets) {
+    if (item === null || typeof item !== "object" || Array.isArray(item)) continue;
+    const seq = (item as { seq?: unknown }).seq;
+    const refs = (item as { refs?: unknown }).refs;
+    if (typeof seq !== "number" || !Number.isSafeInteger(seq) || seq < 0) continue;
+    if (!Array.isArray(refs) || refs.length === 0) continue;
+    const clean = refs.filter((ref): ref is string => typeof ref === "string" && ref.trim() !== "");
+    if (clean.length === 0) continue;
+    parsed.push({ seq, refs: clean });
+  }
+  return parsed;
+}
+
+function rawMessageOfEvent(event: SessionEvent): Message | undefined {
+  switch (event.type) {
+    case "user/message":
+      return event.data as unknown as Message;
+    case "developer/message":
+    case "system/message":
+    case "assistant/message":
+    case "tool/result":
+      return (event.data as { message?: Message }).message;
+    default:
+      return undefined;
+  }
+}
+
+function applyRefsToMessage(message: Message, refs: readonly string[]): Message {
+  if (refs.length === 0) return message;
+  if (!Array.isArray(message.content)) {
+    return { ...message, content: [{ type: "text", text: `<ctx ref="${refs[0]!}" />` }] } as Message;
+  }
+  const textCount = textBlocksOf(message).length;
+  let textIndex = 0;
+  const tagged: ContentBlock[] = [];
+  for (const block of message.content) {
+    if (isTextBlock(block)) {
+      const ref = refs[Math.min(textIndex, refs.length - 1)]!;
+      tagged.push({ ...block, text: appendCtxTag(block.text, ref) });
+      textIndex += 1;
+    } else {
+      tagged.push(block);
+    }
+  }
+  if (textCount === 0) {
+    tagged.push({ type: "text", text: `<ctx ref="${refs[0]!}" />` });
+  }
+  return { ...message, content: tagged } as Message;
+}
+/** DSH 原生 message projection：只改模型可见派生 message，原始事件与 UI 渲染不变。 */
+export const textRefProjection: SessionMessageProjection<typeof TEXT_REF_EVENT_TYPE> = {
+  type: TEXT_REF_EVENT_TYPE,
+  project(event, context) {
+    const targets = parseProjectionData(event.data);
+    const projected = new Map<SessionSeq, Message>();
+    for (const target of targets) {
+      const seq = SessionSeq(target.seq);
+      let base = context.messages.get(seq);
+      if (base === undefined) {
+        const raw = context.events[target.seq - context.baseSeq];
+        base = raw === undefined ? undefined : rawMessageOfEvent(raw);
+      }
+      if (base === undefined) continue;
+      projected.set(seq, applyRefsToMessage(base, target.refs));
+    }
+    return projected;
+  },
+};
+function nextRef(state: SessionRefState, prefix: string): string {
+  const next = (state.lastByPrefix.get(prefix) ?? 0) + 1;
+  state.lastByPrefix.set(prefix, next);
+  return `${prefix}${next}`;
+}
+
+function scanLogRecordPrefixes(session: Session, lastByPrefix: Map<string, number>): void {
+  try {
+    const total = Number((session as unknown as { seq?: unknown }).seq ?? 0);
+    const eventAt = (session as unknown as { eventAt?: (seq: SessionSeq) => SessionEvent | undefined }).eventAt;
+    if (typeof eventAt !== "function") return;
+    for (let i = 0; i < total; i += 1) {
+      const event = eventAt.call(session, SessionSeq(i));
+      if (event === undefined || event.type !== TEXT_REF_EVENT_TYPE) continue;
+      for (const target of parseProjectionData(event.data)) {
+        for (const ref of target.refs) updatePrefixFromRef(ref, lastByPrefix);
+      }
+    }
+  } catch {
+    // 独立/伪造 Session 可能不提供同步 eventAt；真实 DSH Session 会走上面的记录扫描。
+  }
+}
+
+interface SeqLocations {
+  readonly byId: Map<string, number>;
+  readonly ordered: number[];
+}
+
+function sequenceLocations(session: Session): SeqLocations {
+  const byId = new Map<string, number>();
+  const ordered: number[] = [];
+  try {
+    for (const seqBrand of session.surface.nodes) {
+      const event = session.eventAt(seqBrand);
+      if (event === undefined) continue;
+      const message = session.deriveEventMessage(event);
+      if (!message) continue;
+      ordered.push(Number(seqBrand));
+      const id = (message as { id?: unknown }).id;
+      if (typeof id === "string" && id !== "") byId.set(id, Number(seqBrand));
+    }
+  } catch {
+    // ignore detached session
+  }
+  return { byId, ordered };
+}
+
+function persistTargets(session: Session, targets: readonly TextRefTarget[]): boolean {
+  if (targets.length === 0) return true;
+  try {
+    const append = appendPluginRecord as unknown as (
+      target: Session,
+      type: string,
+      data: TextRefProjectionData,
+    ) => unknown;
+    append(session, TEXT_REF_EVENT_TYPE, { targets });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function applySessionTextRefs(
+  session: Session,
+  state: SessionRefState,
+  messages: readonly Message[],
+): Message[] {
+  const locations = sequenceLocations(session);
+  const output: Message[] = [];
+  const toPersist: Array<{ key: string; target: TextRefTarget }> = [];
+
+  messages.forEach((message, index) => {
+    if (!message || message.role === "system") {
+      output.push(message);
+      return;
+    }
+    const key = messageKey(message, state);
+    const id = (message as { id?: unknown }).id;
+    const seq = typeof id === "string" && id !== ""
+      ? locations.byId.get(id) ?? (locations.ordered.length === messages.length ? locations.ordered[index] : undefined)
+      : locations.ordered.length === messages.length ? locations.ordered[index] : undefined;
+
+    const existing = state.assignments.get(key);
+    if (existing !== undefined) {
+      if (seq !== undefined && !state.persisted.has(key)) {
+        toPersist.push({ key, target: { seq, refs: existing } });
+      }
+      output.push(applyRefsToMessage(message, existing));
+      return;
+    }
+
+    const existingRefs = extractMRefs(message);
+    if (existingRefs !== null) {
+      state.assignments.set(key, existingRefs);
+      state.persisted.add(key);
+      output.push(message);
+      return;
+    }
+
+    if (state.baseline.has(key)) {
+      output.push(message);
+      return;
+    }
+
+    const count = Math.max(1, textBlocksOf(message).length);
+    const refs = Array.from({ length: count }, () => nextRef(state, TEXT_REF_PREFIX));
+    state.assignments.set(key, refs);
+    if (seq !== undefined) {
+      toPersist.push({ key, target: { seq, refs } });
+    }
+    output.push(applyRefsToMessage(message, refs));
+  });
+
+  if (toPersist.length > 0) {
+    if (persistTargets(session, toPersist.map((item) => item.target))) {
+      for (const item of toPersist) state.persisted.add(item.key);
+    }
+  }
+  return output;
+}
+function patchPrototype(session: Session): boolean {
+  const proto = Object.getPrototypeOf(session) as { deriveMessages?: () => Message[] } | null;
+  if (proto === null || typeof proto.deriveMessages !== "function") return false;
+  if (prototypePatched.has(proto)) return true;
+  prototypePatched.add(proto);
+  const original = proto.deriveMessages;
+  proto.deriveMessages = function deriveMessagesWithTextRefs(this: Session): Message[] {
+    const messages = original.call(this);
+    const state = states.get(this);
+    return state === undefined ? messages : applySessionTextRefs(this, state, messages);
+  };
+  return true;
+}
+
+/** 为会话安装文本编号投影消费逻辑；幂等。编号本体由 DSH projection record 持久化。 */
+export function ensureSessionTextRefs(session: Session): void {
+  if (states.has(session)) return;
+  const originalDerive = session.deriveMessages.bind(session);
+  let initialMessages: Message[];
+  try {
+    initialMessages = originalDerive();
+  } catch {
+    return;
+  }
+  const state: SessionRefState = {
+    baseline: new Set<string>(),
+    assignments: new Map<string, string[]>(),
+    persisted: new Set<string>(),
+    lastByPrefix: new Map<string, number>(),
+    objectKeys: new WeakMap<object, string>(),
+    objectCounter: 0,
+  };
+  for (const message of initialMessages) {
+    if (!message || message.role === "system") continue;
+    state.baseline.add(messageKey(message, state));
+  }
+  scanMaxByPrefix(initialMessages, state.lastByPrefix);
+  scanLogRecordPrefixes(session, state.lastByPrefix);
+  scanRawLogPrefixes(session, state.lastByPrefix);
+  states.set(session, state);
+  try {
+    const target = session as unknown as { deriveMessages: () => Message[] };
+    target.deriveMessages = () => applySessionTextRefs(session, state, originalDerive());
+  } catch {
+    if (!patchPrototype(session)) states.delete(session);
+  }
+}
+
+/** 从该会话的独立前缀计数器分配一个编号；c/seg/fc 等页前缀与 m 文本前缀互不影响。 */
+export function allocateSessionRef(session: Session, prefix: string): string {
+  ensureSessionTextRefs(session);
+  const state = states.get(session);
+  if (state === undefined) return `${prefix}1`;
+  return nextRef(state, prefix);
+}
+
+/** 供查看器/测试剥离请求标签（不用于写回原始消息）。 */
+export function stripTextRefTags(text: string): string {
+  return stripCtxTags(text);
+}
+/** 倒序扫描原始事件文本中的 <ctx ref>，恢复 c/R/seg/fc 等已落盘页前缀最大值。 */
+function scanRawLogPrefixes(session: Session, lastByPrefix: Map<string, number>): void {
+  try {
+    const total = Number((session as unknown as { seq?: unknown }).seq ?? 0);
+    const eventAt = (session as unknown as { eventAt?: (seq: SessionSeq) => SessionEvent | undefined }).eventAt;
+    if (typeof eventAt !== "function") return;
+    for (let i = total - 1; i >= 0; i -= 1) {
+      const event = eventAt.call(session, SessionSeq(i));
+      if (event === undefined) continue;
+      const message = rawMessageOfEvent(event);
+      if (message === undefined || message.role === "system") continue;
+      for (const block of textBlocksOf(message)) {
+        updatePrefixesFromText(block.text, lastByPrefix);
+      }
+    }
+  } catch {
+    // 伪造/独立 Session 无同步事件访问时忽略。
+  }
+}
