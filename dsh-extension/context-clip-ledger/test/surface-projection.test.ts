@@ -38,6 +38,11 @@ describe("clipLedgerSurface 投影：只携带 <ctx ref> 编号", () => {
 
     state = projection.apply(state, ev(7, TEXT_REF_EVENT_TYPE, { targets: [{ seq: 6, refs: ["m4"] }] }));
     expect(state.ctxRefs["6"]).toEqual(["m4"]);
+    state = projection.apply(state, ev(8, "user/message", {
+      role: "user", id: "u2", content: [{ type: "text", text: "next" }],
+    }, "append"));
+    state = projection.apply(state, ev(9, TEXT_REF_EVENT_TYPE, { targets: [{ seq: 8, refs: ["m4"] }] }));
+    expect(state.ctxRefs["8"]).toEqual(["m5"]);
     expect(projection.wire.view(state)).toEqual(state);
   });
 });

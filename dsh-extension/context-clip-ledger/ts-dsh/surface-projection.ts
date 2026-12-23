@@ -69,6 +69,57 @@ function parseTargets(data: unknown): Array<{ seq: number; refs: string[] }> {
   }
   return parsed;
 }
+function mRefNumber(ref: string): number | null {
+  const match = /^m(\d+)$/u.exec(ref.trim());
+  if (match === null) return null;
+  const value = Number(match[1]);
+  return Number.isSafeInteger(value) ? value : null;
+}
+
+function normalizeCtxRefsForSeq(
+  ctxRefs: Record<string, string[]>,
+  seqKey: string,
+  refs: readonly string[],
+): string[] {
+  if (!refs.some((ref) => mRefNumber(ref) !== null)) return [...refs];
+  let max = 0;
+  for (const list of Object.values(ctxRefs)) {
+    for (const ref of list) {
+      const value = mRefNumber(ref);
+      if (value !== null && value > max) max = value;
+    }
+  }
+  for (const ref of refs) {
+    const value = mRefNumber(ref);
+    if (value !== null && value > max) max = value;
+  }
+  let next = max + 1;
+  const usedElsewhere = new Set<string>();
+  for (const [key, list] of Object.entries(ctxRefs)) {
+    if (key === seqKey) continue;
+    for (const ref of list) if (mRefNumber(ref) !== null) usedElsewhere.add(ref);
+  }
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const ref of refs) {
+    if (mRefNumber(ref) === null) { result.push(ref); continue; }
+    if (!usedElsewhere.has(ref) && !seen.has(ref)) {
+      result.push(ref);
+      seen.add(ref);
+      continue;
+    }
+    let candidate = `m${next}`;
+    while (usedElsewhere.has(candidate) || seen.has(candidate)) {
+      next += 1;
+      candidate = `m${next}`;
+    }
+    result.push(candidate);
+    seen.add(candidate);
+    next += 1;
+  }
+  return result;
+}
+
 export const clipLedgerSurfaceProjectionDefinition = {
   key: CLIP_LEDGER_SURFACE_PROJECTION_KEY,
   stateSchema: surfaceStateSchema,
@@ -78,15 +129,19 @@ export const clipLedgerSurfaceProjectionDefinition = {
       const targets = parseTargets((event as { data?: unknown }).data);
       if (targets.length === 0) return state;
       const ctxRefs = { ...state.ctxRefs };
-      for (const target of targets) ctxRefs[String(target.seq)] = target.refs;
+      for (const target of targets) {
+        const seqKey = String(target.seq);
+        ctxRefs[seqKey] = normalizeCtxRefsForSeq(ctxRefs, seqKey, target.refs);
+      }
       return { nodes: state.nodes, ctxRefs };
     }
     if (!MESSAGE_TYPES.has(event.type)) return state;
 
     const ctxRefs = { ...state.ctxRefs };
     const refs = extractMessageCtxRefs(event);
-    if (refs.length > 0) ctxRefs[String(event.seq)] = refs;
-    else delete ctxRefs[String(event.seq)];
+    const seqKey = String(event.seq);
+    if (refs.length > 0) ctxRefs[seqKey] = normalizeCtxRefsForSeq(ctxRefs, seqKey, refs);
+    else delete ctxRefs[seqKey];
 
     const op = (event as { surfaceOp?: unknown }).surfaceOp;
     if (op === "append") return { nodes: [...state.nodes, event.seq], ctxRefs };
@@ -109,5 +164,5 @@ export const clipLedgerSurfaceProjectionDefinition = {
     view: (state: ClipLedgerSurfaceState): ClipLedgerSurfaceState => state,
     summary: false,
   },
-  stateVersion: 2,
+  stateVersion: 3,
 } satisfies ProjectionDefinition<typeof CLIP_LEDGER_SURFACE_PROJECTION_KEY, ClipLedgerSurfaceState>;

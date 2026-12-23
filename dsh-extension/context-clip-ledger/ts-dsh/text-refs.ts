@@ -269,6 +269,13 @@ function persistTargets(session: Session, targets: readonly TextRefTarget[]): bo
   }
 }
 
+function mRefNumber(ref: string): number | null {
+  const match = /^m(\d+)$/u.exec(ref.trim());
+  if (match === null) return null;
+  const value = Number(match[1]);
+  return Number.isSafeInteger(value) ? value : null;
+}
+
 function applySessionTextRefs(
   session: Session,
   state: SessionRefState,
@@ -277,6 +284,20 @@ function applySessionTextRefs(
   const locations = sequenceLocations(session);
   const output: Message[] = [];
   const toPersist: Array<{ key: string; target: TextRefTarget }> = [];
+
+  // 先扫描当前消息里已存在的全部 ctx ref，把每个前缀计数器顶到已有最大值。
+  // 模型可能自行输出 <ctx ref="m13" />，或恢复消息带已有标签；不先扫会导致后续消息重号。
+  for (const message of messages) {
+    if (!message || message.role === "system") continue;
+    for (const block of textBlocksOf(message)) {
+      updatePrefixesFromText(block.text, state.lastByPrefix);
+    }
+  }
+  for (const refs of state.assignments.values()) {
+    for (const ref of refs) updatePrefixFromRef(ref, state.lastByPrefix);
+  }
+
+  const usedMRefs = new Set<string>();
 
   messages.forEach((message, index) => {
     if (!message || message.role === "system") {
@@ -289,24 +310,31 @@ function applySessionTextRefs(
       ? locations.byId.get(id) ?? (locations.ordered.length === messages.length ? locations.ordered[index] : undefined)
       : locations.ordered.length === messages.length ? locations.ordered[index] : undefined;
 
-    const existing = state.assignments.get(key);
-    if (existing !== undefined) {
-      if (seq !== undefined && !state.persisted.has(key)) {
-        toPersist.push({ key, target: { seq, refs: existing } });
+    const assigned = state.assignments.get(key);
+    const extracted = assigned === undefined ? extractMRefs(message) : null;
+    const candidate = assigned ?? extracted;
+
+    if (candidate !== null && candidate !== undefined) {
+      const seen = new Set<string>();
+      const valid = candidate.every((ref) => {
+        if (mRefNumber(ref) === null || usedMRefs.has(ref) || seen.has(ref)) return false;
+        seen.add(ref);
+        return true;
+      });
+      if (valid) {
+        state.assignments.set(key, candidate);
+        if (extracted !== null) state.persisted.add(key);
+        for (const ref of candidate) usedMRefs.add(ref);
+        if (assigned !== undefined && seq !== undefined && !state.persisted.has(key)) {
+          toPersist.push({ key, target: { seq, refs: candidate } });
+        }
+        output.push(assigned !== undefined ? applyRefsToMessage(message, candidate) : message);
+        return;
       }
-      output.push(applyRefsToMessage(message, existing));
-      return;
+      // 已编号但与前面消息重号（例如模型自己输出了重复 m 标签，或旧记录冲突）：重新分配并落新记录覆盖。
     }
 
-    const existingRefs = extractMRefs(message);
-    if (existingRefs !== null) {
-      state.assignments.set(key, existingRefs);
-      state.persisted.add(key);
-      output.push(message);
-      return;
-    }
-
-    if (state.baseline.has(key)) {
+    if (candidate === null && state.baseline.has(key)) {
       output.push(message);
       return;
     }
@@ -314,9 +342,8 @@ function applySessionTextRefs(
     const count = Math.max(1, textBlocksOf(message).length);
     const refs = Array.from({ length: count }, () => nextRef(state, TEXT_REF_PREFIX));
     state.assignments.set(key, refs);
-    if (seq !== undefined) {
-      toPersist.push({ key, target: { seq, refs } });
-    }
+    for (const ref of refs) usedMRefs.add(ref);
+    if (seq !== undefined) toPersist.push({ key, target: { seq, refs } });
     output.push(applyRefsToMessage(message, refs));
   });
 

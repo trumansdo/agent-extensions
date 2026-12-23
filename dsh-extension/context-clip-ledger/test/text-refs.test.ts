@@ -106,4 +106,30 @@ describe("API 请求层文本编号（前缀 m + 会话内自增）", () => {
     expect((derived[2]!.content[0] as { text: string }).text).toBe("恢复助手\n<ctx ref=\"m5\" />");
     expect((derived[3]!.content[0] as { text: string }).text).toBe("旧剪报页\n<ctx ref=\"c17\" />");
     expect((derived[4]!.content[0] as { text: string }).text).toBe("恢复后的新消息\n<ctx ref=\"m6\" />");
+  });
+  it("已有消息含 m13 时，下一条新消息必须从 m14 继续，不能重号", () => {
+    const system = msg("sys-dup", "system", [text("sys")]);
+    const { session, state } = fakeSession([system]);
+    ensureSessionTextRefs(session);
+    const assistant = msg("a-m13", "assistant", [text("模型输出\n\n<ctx ref=\"m13\" />")]);
+    const user = msg("u-after", "user", [text("紧接的用户消息")]);
+    state.messages = [system, assistant, user];
+    const derived = session.deriveMessages();
+    expect((derived[1]!.content[0] as { text: string }).text).toBe("模型输出\n\n<ctx ref=\"m13\" />");
+    expect((derived[2]!.content[0] as { text: string }).text).toBe("紧接的用户消息\n<ctx ref=\"m14\" />");
+  });
+  it("恢复出已有重复编号（assistant m13 / user m13）时，后一条自动修到 m14 并继续递增", () => {
+    const system = msg("sys-dup2", "system", [text("sys")]);
+    const assistant = msg("a-old-m13", "assistant", [text("助手\n<ctx ref=\"m13\" />")]);
+    const user = msg("u-old-m13", "user", [text("用户\n<ctx ref=\"m13\" />")]);
+    const { session, state } = fakeSession([system, assistant, user]);
+    ensureSessionTextRefs(session);
+    const derived = session.deriveMessages();
+    expect((derived[1]!.content[0] as { text: string }).text).toBe("助手\n<ctx ref=\"m13\" />");
+    expect((derived[2]!.content[0] as { text: string }).text).toBe("用户\n<ctx ref=\"m14\" />");
+
+    state.messages = [system, assistant, user, msg("u-next", "user", [text("下一条")])];
+    const next = session.deriveMessages();
+    expect((next[2]!.content[0] as { text: string }).text).toBe("用户\n<ctx ref=\"m14\" />");
+    expect((next[3]!.content[0] as { text: string }).text).toBe("下一条\n<ctx ref=\"m15\" />");
   });});
