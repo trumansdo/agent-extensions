@@ -8,7 +8,7 @@
 - `ClipLedgerCompactionEngine extends CompactionEngine`，构造时 `super(ctx)` 注册为 `ctx.compaction`。
 - `cordis.yml` / `cordis.patch.yml` 禁用根层 `dsh-compaction-basic` 与 `dsh-compaction-tool-result-pruner`；无 monkey-patch、无 adapter、无降级引擎。
 - **常规 compact / clip / rebase 由 pre-step 门控直接触发插件自动执行**：`ts-core/deterministic-clip.ts` 生成固定排序的原文片段 + 指针 + 调阅指引，经 `autoCompactRange` → `replaceRegion` 落四事件事务，不调用模型、不注入 nudge。
-- **边界模型兜底**：仅当确定性 rebase 无法缩小且 `boundary.modelFallback=true`、`floor - rebaseTokens < ceiling` 时，记录 `boundaryFallbackEpoch`，在同 epoch 的 enter 决策附一次边界提示；模型按插件给定范围调用 `ctx_rebase`，插件仍决定 ref 与覆盖边界。
+- **边界模型兜底**：仅当确定性 rebase 无法缩小且 `boundary.modelFallback=true`、`floor - rebaseTokens < ceiling` 时，记录 `boundaryFallbackEpoch`，在同 epoch 的 enter 决策附一次边界提示；模型按插件给定范围调用 `ctx_rebase`（范围末尾若是无编号的 assistant，提示省略 `range.end`，由插件按提示范围末尾补齐），插件仍决定 ref 与覆盖边界。
 - 权威状态：DSH append-only session log + `sessionData` 状态 `clip-ledger`（stateVersion 1）。
 - 档案馆：按需扫描 session log 重建历史页；索引与召回递归展开 surface replace 链（剪报页/pruner/image-offload）回到原始事件。
 - 原生引擎：Rust + napi 提供 tiktoken 计价与宿主无关容量/抽取端口；DSH 热路径使用 `countTokens` + 宿主 `ctx.tokenMeter`。
@@ -96,7 +96,7 @@
 - `planClipLayout`：按 granularity 切格；每格至少 `minSegmentTokens`，过薄尾格并入前格，整段过薄返回 null；单次最多 `maxClipRounds` 轮。
 - `generateDeterministicClip`：切分句子/长行、按角色与约束/路径/数字线索打分、去重、每消息限 3 个保留片段、工具结果抽取工作描述与文件感知摘要（read/grep/glob/edit/write/apply_patch/通用工具参数；完整或大段输出不进入剪报），极紧预算下工具摘要优先于普通正文、旧剪报保留指针与高价值片段、按 token 预算裁剪、固定顺序渲染；同输入字节一致。
 - 同一页至少带整页指针与恢复指引；`ctx_recall` 可按页 ref 或请求层规范 `m{N}` 调回原始事件。剪报页正文、边界提示、`ctx_status` 与 `ctx_recall` 统一使用请求层规范 m 编号，内部事件 seq 只用于日志定位。
-- 请求层只给已有 text block 的非 assistant 消息（用户/工具/开发者）分配规范 m 编号并在块开头注入标签；assistant 文本块只登记内部 m 编号、不注入请求正文，并在派生请求中清洗历史误输出的 ctx 标签（空标签块移除并同步过滤 `replayState.blocks`，改文本时清 pi-ai `textSignature`）。没有 text block 的消息不补合成块、不分配 m 编号、不改 `replayState.blocks`。压缩范围是连续 seq 区间：首段从最后一个检查点开始，后续分段首尾相接不中断；区间内无标签消息照常进入剪报。剪报源与档案馆使用统一块渲染覆盖 text / reasoning / tool-call / 图片占位；可视化在剪报 user 消息旁展示范围端点 ref 与 seq 区间；顶部色条按 surface 顺序、每节点一块，按 heuristic token 占比绘制 system / raw / 检查点 / 保护区四色，悬浮显示对应 ref / seq / token。
+- 请求层只给已有 text block 的非 assistant 消息（用户/工具/开发者）分配规范 m 编号并在块开头注入标签；assistant 不分配、不登记、不占用 m 编号，也不注入请求正文，只在派生请求中清洗历史误输出的 ctx 标签（空标签块移除并同步过滤 `replayState.blocks`，改文本时清 pi-ai `textSignature`）。没有 text block 的消息不补合成块、不分配 m 编号、不改 `replayState.blocks`。压缩范围是连续 seq 区间：首段从最后一个检查点开始，后续分段首尾相接不中断；区间内无标签消息照常进入剪报。剪报源与档案馆使用统一块渲染覆盖 text / reasoning / tool-call / 图片占位；可视化在剪报 user 消息旁展示范围端点 ref 与 seq 区间；顶部色条按 surface 顺序、每节点一块，按 heuristic token 占比绘制 system / raw / 检查点 / 保护区四色，悬浮显示对应 ref / seq / token。
 
 ### 5.3 工具与错误
 

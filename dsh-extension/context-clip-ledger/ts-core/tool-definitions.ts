@@ -22,9 +22,9 @@ const REBASE_SEGMENTS = {
         type: "object",
         properties: {
           start: { type: "string", description: "起始规范 m 编号，如 m2" },
-          end: { type: "string", description: "结束规范 m 编号，如 m18" },
+          end: { type: "string", description: "结束规范 m 编号，如 m18；提示没有给出结束编号时可省略，表示覆盖到本次提示范围末尾" },
         },
-        required: ["start", "end"],
+        required: ["start"],
       },
       summary: { type: "string", description: "该格最后重编后的剪报内容（写给下一轮的自己）" },
     },

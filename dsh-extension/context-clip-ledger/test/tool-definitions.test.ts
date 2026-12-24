@@ -48,7 +48,8 @@ describe("工具定义：单一来源与真实 schema 形状", () => {
     const item = obj(segments.items);
     expect(item.required).toEqual(["range", "summary"]);
     const range = obj(obj(item.properties).range);
-    expect(range.required).toEqual(["start", "end"]);
+    expect(range.required).toEqual(["start"]);
+    expect(JSON.stringify(obj(range.properties).end)).toContain("省略");
 
     const index = obj(byName.get("ctx_index")!.parameters);
     expect(index.required).toEqual(["query"]);

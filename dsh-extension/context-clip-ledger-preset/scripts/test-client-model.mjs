@@ -73,6 +73,25 @@ assert.equal(snap.protectedRounds, 3);
 assert.deepEqual(snap.surfaceBands.map((band) => [band.seq, band.kind]), [[1, "system"], [6, "checkpoint"], [9, "protected"], [10, "protected"]]);
 assert.deepEqual(snap.pages[0].shadowedSeqs, [2, 3]);
 assert.deepEqual(snap.archivedEvents.map((view) => view.seq), [3, 2]);
+
+// assistant 原始文本里的模型误输出 <ctx ref> 不作为编号展示（无 host projection 时）。
+{
+  const assistantEvents = [
+    ev(0, "user/message", { role: "user", id: "au0", source: { kind: "user" }, content: [{ type: "text", text: "hi" }] }, { surfaceOp: "append" }),
+    ev(1, "assistant/message", { turn: 1, step: 1, message: { role: "assistant", source: { kind: "model" }, id: "aa1", content: [{ type: "reasoning", text: "think" }, { type: "text", text: '<ctx ref="m7" /> reply' }] } }, { surfaceOp: "append" }),
+  ];
+  const assistantBinding = {
+    sessionId: "session-assistant-ref",
+    eventSource: { getSnapshot: () => ({ entries: assistantEvents.map((event) => ({ type: "event", event })), hasMore: false, revision: 1 }), subscribe: () => () => {} },
+    session: {
+      getSnapshot: () => ({ hasMore: false, loadingOlder: false, historyLoadStatus: "idle", running: false }),
+      subscribe: () => () => {},
+      loadOlder: async () => {},
+    },
+  };
+  const assistantSnap = new ClipContextModel(assistantBinding).getSnapshot();
+  assert.equal(assistantSnap.eventsBySeq.get(1)?.ctxRefs, undefined, "assistant raw ctx tags are not treated as refs");
+}
 assert.deepEqual(snap.system.sections.map((section) => section.name), ["harness:identity", "skill:guidance", "context-clip-ledger"]);
 assert.equal(snap.system.sections.find((section) => section.name === "context-clip-ledger").text, "CLIP_PROMPT");
 assert.equal(snap.tools.length, 2);

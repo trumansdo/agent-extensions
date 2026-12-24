@@ -6,8 +6,8 @@
 //   - 编号映射以 DSH 原生 plugin record（ignorable）写入 session log，不另建文件/库；
 //     关闭恢复时 DSH 重放该 projection，同一 message 得到同一编号。
 //   - 编号格式：前缀 + 每前缀独立自增数字，如 m1、m2；每个前缀都从 1 开始。
-//   - 只给非 assistant 消息的已有 text block 注入编号；assistant 文本块仅登记内部 m 编号、
-//     不注入请求正文，并清洗历史里模型误输出的 ctx 标签，避免被模仿进思考/回复。
+//   - assistant 不分配、不登记、不占 m 编号，也不注入请求正文；其文本块仅清洗历史里模型误输出的
+//     ctx 标签。非 assistant 消息的已有 text block 才注入编号，剪报/召回按剪报页 ref + 连续范围覆盖。
 //   - 无 text 的消息不补块、不分配编号；剪报/召回通过剪报页 ref + 连续 seq 范围覆盖。
 //   - 剪报源与档案馆渲染全部内容块（text/reasoning/tool-call/图片），不丢消息。
 //   - 恢复时从最新消息倒序扫描每个前缀已编号的最大值，next = max + 1。
@@ -251,7 +251,7 @@ function updatePrefixesFromText(text: string, lastByPrefix: Map<string, number>)
 function scanMaxByPrefix(messages: readonly Message[], lastByPrefix: Map<string, number>): void {
   for (let mi = messages.length - 1; mi >= 0; mi -= 1) {
     const message = messages[mi];
-    if (!message || message.role === "system") continue;
+    if (!message || message.role === "system" || message.role === "assistant") continue;
     for (const block of textBlocksOf(message)) {
       updatePrefixesFromText(block.text, lastByPrefix);
     }
@@ -291,8 +291,7 @@ function rawMessageOfEvent(event: SessionEvent): Message | undefined {
 }
 
 function applyRefsToMessage(message: Message, refs: readonly string[]): Message {
-  // assistant 绝不注入 ctx 标签：模型会把自己历史里的标签模仿到思考/回复正文。
-  // 已有 assistant 消息里的标签在这里清洗；规范编号仍由外层登记，供剪报页与召回使用。
+  // assistant 绝不注入 ctx 标签、也不分配编号；这里只清洗历史里模型误输出的标签。
   if (message.role === "assistant") return sanitizeAssistantMessage(message);
   if (refs.length === 0 || !Array.isArray(message.content)) return message;
   if (textBlocksOf(message).length === 0) return message;
@@ -357,6 +356,8 @@ function scanLogRecordPrefixes(session: Session, state: SessionRefState): void {
         || (event.type !== TEXT_REF_EVENT_TYPE && event.type !== TEXT_REF_MAP_EVENT_TYPE)
       ) continue;
       for (const target of parseProjectionData(event.data)) {
+        const targetEvent = eventAt.call(session, SessionSeq(target.seq));
+        if (targetEvent?.type === "assistant/message") continue;
         for (const ref of target.refs) updatePrefixFromRef(ref, state.lastByPrefix);
         recordSeqRefs(state, target.seq, target.refs);
       }
@@ -428,7 +429,7 @@ function applySessionTextRefs(
   // 先扫描当前消息里已存在的全部 ctx ref，把每个前缀计数器顶到已有最大值。
   // 模型可能自行输出 <ctx ref="m13" />，或恢复消息带已有标签；不先扫会导致后续消息重号。
   for (const message of messages) {
-    if (!message || message.role === "system") continue;
+    if (!message || message.role === "system" || message.role === "assistant") continue;
     for (const block of textBlocksOf(message)) {
       updatePrefixesFromText(block.text, state.lastByPrefix);
     }
@@ -442,6 +443,11 @@ function applySessionTextRefs(
   messages.forEach((message, index) => {
     if (!message || message.role === "system") {
       output.push(message);
+      return;
+    }
+    if (message.role === "assistant") {
+      // assistant 不占 m 编号；只清洗派生请求里历史误输出的 ctx 标签。
+      output.push(sanitizeAssistantMessage(message));
       return;
     }
     const textCount = textBlocksOf(message).length;
@@ -475,18 +481,14 @@ function applySessionTextRefs(
         if (assigned !== undefined && seq !== undefined && !state.persisted.has(key)) {
           toPersist.push({ key, target: { seq, refs: candidate } });
         }
-        output.push(assigned !== undefined
-          ? applyRefsToMessage(message, candidate)
-          : message.role === "assistant"
-            ? sanitizeAssistantMessage(message)
-            : message);
+        output.push(assigned !== undefined ? applyRefsToMessage(message, candidate) : message);
         return;
       }
       // 已编号但与前面消息重号（例如模型自己输出了重复 m 标签，或旧记录冲突）：重新分配并落新记录覆盖。
     }
 
     if (candidate === null && (state.baseline.has(key) || (seq !== undefined && state.baselineSeqs.has(seq)))) {
-      output.push(message.role === "assistant" ? sanitizeAssistantMessage(message) : message);
+      output.push(message);
       return;
     }
 
@@ -605,7 +607,7 @@ export function textRefsForSessionSeq(session: Session, seq: number): readonly s
   } catch {
     // detached/fake session
   }
-  if (raw === undefined || raw.role === "system") return [];
+  if (raw === undefined || raw.role === "system" || raw.role === "assistant") return [];
   const textCount = textBlocksOf(raw).length;
   if (textCount === 0) return [];
 
@@ -655,7 +657,7 @@ function scanRawLogPrefixes(session: Session, lastByPrefix: Map<string, number>)
       const event = eventAt.call(session, SessionSeq(i));
       if (event === undefined) continue;
       const message = rawMessageOfEvent(event);
-      if (message === undefined || message.role === "system") continue;
+      if (message === undefined || message.role === "system" || message.role === "assistant") continue;
       for (const block of textBlocksOf(message)) {
         updatePrefixesFromText(block.text, lastByPrefix);
       }

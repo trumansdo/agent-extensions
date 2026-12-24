@@ -1394,7 +1394,7 @@ function buildSnapshot(binding, history, hostProjection) {
     const category = categoryOf(event, plain, toolNames);
     const view = buildEventView(event, toolNames, category);
     const hostRefs = hostProjection?.ctxRefs?.[String(event.seq)];
-    const rawRefs = ctxRefsOfContent(messageContentOf(event));
+    const rawRefs = event.type === "assistant/message" ? [] : ctxRefsOfContent(messageContentOf(event));
     view.ctxRefs = Array.isArray(hostRefs) && hostRefs.some((ref) => typeof ref === "string" && ref.trim() !== "") ? hostRefs.map((ref) => String(ref).trim()) : rawRefs;
     if (view.ctxRefs.length === 0) delete view.ctxRefs;
     eventViews.set(event.seq, view);

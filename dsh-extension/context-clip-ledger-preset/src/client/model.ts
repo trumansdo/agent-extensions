@@ -681,7 +681,8 @@ function buildSnapshot(binding: SessionBindingLike, history: ModelHistoryState, 
     const category = categoryOf(event, plain, toolNames);
     const view = buildEventView(event, toolNames, category);
     const hostRefs = hostProjection?.ctxRefs?.[String(event.seq)];
-    const rawRefs = ctxRefsOfContent(messageContentOf(event));
+    // assistant 不参与 m 编号；原始文本里模型误输出的 ctx 标签不能当规范编号展示。
+    const rawRefs = event.type === 'assistant/message' ? [] : ctxRefsOfContent(messageContentOf(event));
     view.ctxRefs = Array.isArray(hostRefs) && hostRefs.some((ref) => typeof ref === 'string' && ref.trim() !== '')
       ? hostRefs.map((ref) => String(ref).trim())
       : rawRefs;

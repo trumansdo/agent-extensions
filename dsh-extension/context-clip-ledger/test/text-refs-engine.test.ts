@@ -12,7 +12,7 @@ function textOf(content: readonly ContentBlock[]): string {
 }
 
 describe("真实 DSH 请求链路：文本块自动编号", () => {
-  it("deriveMessages() 只给非 assistant 文本注入 <ctx ref=mN>；assistant 不注入且原始事件不变", async () => {
+  it("deriveMessages() 只给非 assistant 文本注入 <ctx ref=mN>；assistant 不分配、不注入且原始事件不变", async () => {
     const harness = await createDshHarness({});
     const session = await harness.createSession("text-refs-engine");
     harness.appendSystemHead(session);
@@ -35,7 +35,7 @@ describe("真实 DSH 请求链路：文本块自动编号", () => {
     const rawAssistant = events.find((event) => event.type === "assistant/message" && JSON.stringify(event.data.message.content).includes("助手原始回答"));
     expect(JSON.stringify(rawUser)).not.toContain("<ctx ref=");
     expect(JSON.stringify(rawAssistant)).not.toContain("<ctx ref=");
-    expect(textRefsForSessionSeq(session, Number(rawAssistant!.seq))).toEqual(["m2"]);
+    expect(textRefsForSessionSeq(session, Number(rawAssistant!.seq))).toEqual([]);
     const refRecords = events.filter((event) => event.type === TEXT_REF_EVENT_TYPE);
     expect(refRecords.length).toBeGreaterThanOrEqual(1);
     expect(refRecords.every((event) => event.ignorable === true)).toBe(true);
@@ -45,11 +45,10 @@ describe("真实 DSH 请求链路：文本块自动编号", () => {
     // 模拟关闭后恢复：DSH 原生 foldSurface + 已注册 projection 重放，编号固定不变。
     const folded = foldSurface(events, harness.ctx.sessions.messageProjections);
     const restoredUser = folded.projectedMessages.get(rawUser!.seq);
-    const restoredAssistant = folded.projectedMessages.get(rawAssistant!.seq);
     expect(textOf(restoredUser!.content)).toContain('<ctx ref="m1" />');
     expect(textOf(restoredUser!.content).startsWith('<ctx ref="m1" />\n')).toBe(true);
-    expect(textOf(restoredAssistant!.content)).toBe('助手原始回答');
-    expect(JSON.stringify(restoredAssistant)).not.toContain('<ctx ref=');
+    expect(folded.projectedMessages.has(rawAssistant!.seq)).toBe(false);
+    expect(folded.projectedMessages.has(rawUser!.seq)).toBe(true);
     expect(folded.projectedMessages.has(rawSystem!.seq)).toBe(false);
 
     // 再取一次请求消息，编号保持稳定且不重复堆积标签。

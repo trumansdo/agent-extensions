@@ -24,7 +24,14 @@ describe("统一规范 m 编号", () => {
     const startNode = nodes[1]!;
     const endNode = nodes[nodes.length - 1]!;
     const startRef = textRefForSessionSeq(session, startNode)!;
-    const endRef = textRefForSessionSeq(session, endNode)!;
+    // assistant 不分配 m 编号；范围终点 ref 落在范围内最后一个有编号的消息（这里是 user round 3）。
+    expect(textRefForSessionSeq(session, endNode)).toBeUndefined();
+    expect(peekTextRefsForSessionSeq(session, endNode)).toHaveLength(0);
+    const endRef = [...nodes]
+      .reverse()
+      .map((seq) => textRefForSessionSeq(session, seq))
+      .find((ref): ref is string => ref !== undefined)!;
+    expect(endRef).toBeDefined();
     expect(peekTextRefsForSessionSeq(session, startNode).length).toBeGreaterThan(0);
     expect(Number(startRef.slice(1))).not.toBe(startNode);
 
@@ -46,8 +53,8 @@ describe("统一规范 m 编号", () => {
       .join("\n");
     expect(pageText).toContain(`本页替掉 ${startRef}–${endRef}`);
     expect(pageText).toContain(`- ${startRef}（用户`);
-    // 不能出现基于 startNode seq 的旧 m{seq} 标签。
-    expect(pageText).not.toContain(`- m${startNode}（`);
+    // assistant 不分配 m 编号，剪报页里不能出现带 m 编号的助手条目。
+    expect(pageText).not.toMatch(/- m\d+（助手/u);
 
     const recall = await harness.engine.executeTool(
       "ctx_recall",

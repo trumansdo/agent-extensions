@@ -115,7 +115,7 @@ ref 会话内唯一、不可复用；已归档/作废页不可再引用。活跃
 
 | 工具 | 输入 | 输出/行为 |
 |---|---|---|
-| `ctx_rebase` | `{segments:[{range,summary}]}` | 仅边界兜底使用；按插件提示范围连续覆盖，落 `R{N}` 页并作废旧页 |
+| `ctx_rebase` | `{segments:[{range,summary}]}` | 仅边界兜底使用；按插件提示范围连续覆盖，落 `R{N}` 页并作废旧页；最后一段可省略 `range.end` 表示覆盖到提示范围末尾 |
 | `ctx_status` | `{}` | 报头/剪报册/桌上厚度、保护区、剪报机下一步自动动作或边界等待 |
 | `ctx_index` | `{query}` | 档案馆检索日志中的旧页与原文预览 |
 | `ctx_recall` | `{refs,max_tokens}` | 硬预算调阅原文，带不可信数据信封 |
@@ -132,7 +132,7 @@ ref 会话内唯一、不可复用；已归档/作废页不可再引用。活跃
 3. `user/message`：`surfaceOp.replace(startSeq,endSeq)`，`source` 为 `compactCheckpointSource(compactionId, sourceCommandId)`，`sourceEventSeqs` 包含 `[startSeq, summarySeq, ...全部被影子节点]`。
 4. `compaction/end`。
 
-失败时 catch 恰补一条带 `errorChain` 的 `compaction/end`，锁释放。剪报页不再写 `[剪报 ref]` 页首；原始剪报页每个 text block 末尾都带 `<ctx ref="..." />`，这是剪报页 ref 的唯一来源（不认事件 seq 兜底）。模型请求层只给已有 text block 的非 assistant 消息（用户/工具/开发者）分配会话内自增的规范 `m{N}` 并在块开头注入标签；assistant 文本块只登记内部编号、不注入请求正文，并清洗历史误输出的 ctx 标签（空标签块移除并同步过滤 `replayState.blocks`）。没有 text block 的消息不补合成块、不分配编号、不改 `replayState.blocks`。压缩区间连续且首段必须从最后一个检查点开始，分段间不中断；区间内无标签消息照常进入剪报。剪报源与档案馆通过统一块渲染覆盖 text / reasoning / tool-call / 图片占位；可视化在剪报 user 旁展示范围端点 ref 与 seq 区间；剪报页正文、边界提示、`ctx_rebase`、`ctx_status` 与 `ctx_recall` 统一使用这套规范 m 编号，内部事件 seq 只作日志定位。
+失败时 catch 恰补一条带 `errorChain` 的 `compaction/end`，锁释放。剪报页不再写 `[剪报 ref]` 页首；原始剪报页每个 text block 末尾都带 `<ctx ref="..." />`，这是剪报页 ref 的唯一来源（不认事件 seq 兜底）。模型请求层只给已有 text block 的非 assistant 消息（用户/工具/开发者）分配会话内自增的规范 `m{N}` 并在块开头注入标签；assistant 不分配、不登记、不占用编号，也不注入请求正文，只清洗历史误输出的 ctx 标签（空标签块移除并同步过滤 `replayState.blocks`）。没有 text block 的消息不补合成块、不分配编号、不改 `replayState.blocks`。压缩区间连续且首段必须从最后一个检查点开始，分段间不中断；区间内无标签消息照常进入剪报。剪报源与档案馆通过统一块渲染覆盖 text / reasoning / tool-call / 图片占位；可视化在剪报 user 旁展示范围端点 ref 与 seq 区间；剪报页正文、边界提示、`ctx_rebase`、`ctx_status` 与 `ctx_recall` 统一使用这套规范 m 编号，内部事件 seq 只作日志定位。
 
 ## 8. 当前边界与非目标
 

@@ -246,18 +246,24 @@ function sumRangeTokens(snapshot: SurfaceSnapshot, range: IndexedRange): number 
   return total;
 }
 
-function parseRequestedSegments(session: Session, args: unknown): RequestedSegment[] {
+function parseRequestedSegments(session: Session, args: unknown, fallbackEndSeq?: number): RequestedSegment[] {
   const record = asRecord(args);
   if (!Array.isArray(record.segments)) {
     throw new RangeValidationError("invalid_range", "没有给出要剪的格子");
   }
-  return record.segments.map((item) => {
+  const lastIndex = record.segments.length - 1;
+  return record.segments.map((item, index) => {
     const seg = asRecord(item);
     const range = asRecord(seg.range);
     const startSeq = typeof range.start === "string" ? resolveTextRefSeq(session, range.start) : undefined;
-    const endSeq = typeof range.end === "string" ? resolveTextRefSeq(session, range.end) : undefined;
+    const rawEnd = typeof range.end === "string" ? range.end.trim() : "";
+    const endSeq = rawEnd !== ""
+      ? resolveTextRefSeq(session, rawEnd)
+      : index === lastIndex
+        ? fallbackEndSeq
+        : undefined;
     if (startSeq === undefined || endSeq === undefined) {
-      throw new RangeValidationError("invalid_range", "范围必须写成已存在的 m 编号（如 m12）");
+      throw new RangeValidationError("invalid_range", "范围必须写成已存在的 m 编号（如 m12）；最后一段缺少结束编号时覆盖到提示范围末尾");
     }
     return {
       startSeq,
@@ -876,13 +882,16 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
     const last = nodes[view.rebaseRange.endIdx];
     if (!first || !last) return null;
     const tokens = sumRangeTokens(view.planningSnapshot, view.rebaseRange);
-    const firstRef = textRefForSessionSeq(session, first.seq) ?? "m1";
-    const lastRef = textRefForSessionSeq(session, last.seq) ?? firstRef;
-    const coverRange = rangeLabel(firstRef, lastRef);
+    const firstRef = textRefForSessionSeq(session, first.seq);
+    if (firstRef === undefined) return null;
+    const lastRef = textRefForSessionSeq(session, last.seq);
+    const coverRange = lastRef === undefined ? `${firstRef}–末尾` : rangeLabel(firstRef, lastRef);
+    const rangeJson = lastRef === undefined
+      ? `{"start":"${firstRef}"}`
+      : `{"start":"${firstRef}","end":"${lastRef}"}`;
     const text = [
       "剪报册已经到压缩上限，普通剪报和确定性重编都压不动了（这一段约 " + tokens + " token）。",
-      "请做最后一次重编：调用 ctx_rebase({\"segments\":[{\"range\":{\"start\":\"" + firstRef +
-        "\",\"end\":\"" + lastRef + "\"},\"summary\":\"...\"}]})；",
+      "请做最后一次重编：调用 ctx_rebase({\"segments\":[{\"range\":" + rangeJson + ",\"summary\":\"...\"}]})；",
       "segments 必须连续覆盖 " + coverRange + "，不能漏期、不能越界、不能碰最近几轮。",
     ].join("\n");
     this.trackOf(session).boundaryAskedEpoch = view.state.rebaseEpoch;
@@ -1600,7 +1609,9 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
       throw new RangeValidationError("invalid_range", "旧页太薄，整本重编后不会更小。");
     }
 
-    const requested = parseRequestedSegments(session, args);
+    const endNode = view.read.snapshot.nodes[view.rebaseRange.endIdx];
+    const fallbackEndSeq = endNode === undefined ? undefined : Number(endNode.seq);
+    const requested = parseRequestedSegments(session, args, fallbackEndSeq);
     const validated = validateSegmentCoverage(
       view.read.snapshot,
       view.rebaseRange,
@@ -1730,14 +1741,18 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
     }
 
     const pendingLayout = view.clipPlan
-      ? view.clipPlan.segments.map((segment, index) => ({
-          ref: peekSessionRef(session, "c", index),
-          range: rangeLabel(
-            textRefForSessionSeq(session, segment.startSeq) ?? "?",
-            textRefForSessionSeq(session, segment.endSeq) ?? "?",
-          ),
-          tokens: segment.tokens,
-        }))
+      ? view.clipPlan.segments.map((segment, index) => {
+          const startIdx = snapshot.nodes.findIndex((node) => node.seq === segment.startSeq);
+          const endIdx = snapshot.nodes.findIndex((node) => node.seq === segment.endSeq);
+          const endpoints = startIdx >= 0 && endIdx >= 0
+            ? rangeEndpointRefs(session, snapshot.nodes, startIdx, endIdx)
+            : {};
+          return {
+            ref: peekSessionRef(session, "c", index),
+            range: rangeLabel(endpoints.rangeStartRef ?? "?", endpoints.rangeEndRef ?? "?"),
+            tokens: segment.tokens,
+          };
+        })
       : null;
 
     return {
