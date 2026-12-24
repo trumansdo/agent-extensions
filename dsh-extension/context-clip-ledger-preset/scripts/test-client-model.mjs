@@ -69,6 +69,8 @@ assert.equal(snap.pages[0].model, "clip-rules-v12-rust");
 assert.equal(snap.pages[0].shadowedTokenCount, 123);
 assert.equal(snap.pages[0].rangeStartRef, "c17");
 assert.equal(snap.pages[0].rangeEndRef, "m33");
+assert.equal(typeof snap.pages[0].pageTokenCount, "number");
+assert.ok(snap.pages[0].pageTokenCount > 0, "checkpoint page token estimate is present");
 assert.equal(snap.protectedRounds, 3);
 assert.deepEqual(snap.surfaceBands.map((band) => [band.seq, band.kind]), [[1, "system"], [6, "checkpoint"], [9, "protected"], [10, "protected"]]);
 assert.deepEqual(snap.pages[0].shadowedSeqs, [2, 3]);

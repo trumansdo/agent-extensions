@@ -96,6 +96,8 @@ export interface CheckpointView {
   rangeStartRef?: string;
   rangeEndRef?: string;
   shadowedTokenCount?: number;
+  /** 剪报页自身的 heuristic token 估算（与 DSH tokenMeter 密度一致）。 */
+  pageTokenCount?: number;
   pageText: string;
   summaryText?: string;
   onSurface: boolean;
@@ -749,6 +751,7 @@ function buildSnapshot(binding: SessionBindingLike, history: ModelHistoryState, 
       shadowedSeqs,
       shadowedRange: range,
       shadowedTokenCount: summary?.tokens,
+      pageTokenCount: estimateEventTokens(view.raw),
       pageText: view.plainText || summary?.text || '',
       summaryText: summary?.text,
       onSurface: surfaceOrderSet.has(view.seq),

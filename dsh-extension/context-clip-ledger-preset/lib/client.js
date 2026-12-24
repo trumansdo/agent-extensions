@@ -220,6 +220,33 @@ function uniqueCtxRefs(refs) {
   if (!refs || refs.length === 0) return [];
   return [...new Set(refs.map((ref) => ref.trim()).filter((ref) => ref !== ""))];
 }
+function formatRefRangeList(refs) {
+  const unique = uniqueCtxRefs(refs);
+  if (unique.length === 0) return "";
+  const parts = [];
+  for (let index = 0; index < unique.length; ) {
+    const head = /^(.*?)(\d+)$/u.exec(unique[index]);
+    if (head === null || head[1] === "") {
+      parts.push(unique[index]);
+      index += 1;
+      continue;
+    }
+    const prefix = head[1];
+    const runStart = Number(head[2]);
+    let end = runStart;
+    let cursor = index + 1;
+    while (cursor < unique.length) {
+      const next = /^(.*?)(\d+)$/u.exec(unique[cursor]);
+      if (next === null || next[1] !== prefix || Number(next[2]) !== end + 1) break;
+      end = Number(next[2]);
+      cursor += 1;
+    }
+    if (cursor - index >= 2) parts.push(`${prefix}${runStart}-${prefix}${end}`);
+    else parts.push(unique[index]);
+    index = cursor;
+  }
+  return `[${parts.join(",")}]`;
+}
 function previewText(text, max = 96) {
   const clean = displayText(text).replace(/\s+/g, " ").trim();
   if (clean.length <= max) return clean;
@@ -347,18 +374,21 @@ function PageCard({ page, snap, onOpenNestedPage }) {
         "\u8303\u56F4 ",
         range
       ] }) : null,
-      page.provider ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
-        "provider ",
-        page.provider
-      ] }) : null,
-      page.model ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
-        "model ",
-        page.model
-      ] }) : null,
-      typeof page.shadowedTokenCount === "number" ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
-        "\u526A\u4E0B ",
+      typeof page.shadowedTokenCount === "number" ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { "data-clp-page-original-tokens": page.shadowedTokenCount, children: [
+        "\u539F ",
         fmtNum(page.shadowedTokenCount),
-        " tokens"
+        " tok"
+      ] }) : null,
+      typeof page.pageTokenCount === "number" ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { "data-clp-page-tokens": page.pageTokenCount, children: [
+        "\u526A\u62A5 ",
+        fmtNum(page.pageTokenCount),
+        " tok"
+      ] }) : null,
+      typeof page.shadowedTokenCount === "number" && typeof page.pageTokenCount === "number" ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { "data-clp-page-saved-tokens": Math.max(0, page.shadowedTokenCount - page.pageTokenCount), children: [
+        "\u51C0\u7701 ",
+        fmtNum(Math.max(0, page.shadowedTokenCount - page.pageTokenCount)),
+        " tok",
+        page.shadowedTokenCount > 0 ? `\uFF08-${(Math.max(0, page.shadowedTokenCount - page.pageTokenCount) / page.shadowedTokenCount * 100).toFixed(1)}%\uFF09` : ""
       ] }) : null,
       page.shadowedSeqs.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
         "\u526A\u4E0B ",
@@ -407,7 +437,7 @@ function PageCard({ page, snap, onOpenNestedPage }) {
             /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: `clp-role-badge clp-role-badge-${original.role}`, children: original.role }),
             " ",
             original.ctxRefs && original.ctxRefs.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
-              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "clp-seq", children: uniqueCtxRefs(original.ctxRefs).join(" \xB7 ") }),
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "clp-seq", children: formatRefRangeList(original.ctxRefs) }),
               " "
             ] }) : null,
             subtypeLabel(original) ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: subtypeLabel(original) }) : null,
@@ -416,7 +446,7 @@ function PageCard({ page, snap, onOpenNestedPage }) {
           ] }),
           /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "clp-original-body", children: [
             /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "clp-original-meta", children: [
-              original.ctxRefs && original.ctxRefs.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: uniqueCtxRefs(original.ctxRefs).join(" \xB7 ") }) : null,
+              original.ctxRefs && original.ctxRefs.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: formatRefRangeList(original.ctxRefs) }) : null,
               /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: original.type }),
               original.toolName ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
                 "tool ",
@@ -445,13 +475,13 @@ var BAND_LABELS = {
 var BAND_KINDS = ["system", "raw", "checkpoint", "protected"];
 function bandRefText(band) {
   if (band.kind === "checkpoint") {
-    const page = band.pageRef ? `\u9875 ${band.pageRef}` : band.refs.join(" \xB7 ");
+    const page = band.pageRef ? `\u9875 ${band.pageRef}` : formatRefRangeList(band.refs);
     const range = band.rangeStartRef && band.rangeEndRef ? `${band.rangeStartRef} \u2192 ${band.rangeEndRef}` : band.rangeStartRef ?? band.rangeEndRef ?? "";
     const seqs = band.shadowedRange ? `seq ${band.shadowedRange.start}\u2013${band.shadowedRange.end}` : "";
     return [page, range ? `\u8303\u56F4 ${range}` : "", seqs].filter((part) => part !== "").join(" \xB7 ") || `seq ${band.seq}`;
   }
   if (band.kind === "system") return `system \xB7 seq ${band.seq}`;
-  if (band.refs.length > 0) return band.refs.join(" \xB7 ");
+  if (band.refs.length > 0) return formatRefRangeList(band.refs);
   return `seq ${band.seq}\uFF08\u65E0 m \u7F16\u53F7\uFF09`;
 }
 function bandTitle(band) {
@@ -509,7 +539,7 @@ function MessageCard({ view, snap, onOpenClips, linked, onHover, onSelect }) {
             range
           ] }) : null,
           view.isError ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "clp-subtag", style: { color: "var(--dsw-alias-state-error-primary,#c62828)", borderColor: "currentColor" }, children: "error" }) : null,
-          ctxRefs.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "clp-seq", "data-clp-ctx-refs": ctxRefs.join(","), children: ctxRefs.join(" \xB7 ") }) : null,
+          ctxRefs.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "clp-seq", "data-clp-ctx-refs": ctxRefs.join(","), children: formatRefRangeList(ctxRefs) }) : null,
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "clp-time", children: fmtTime(view.time) })
         ] }),
         clickable ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
@@ -523,7 +553,7 @@ function MessageCard({ view, snap, onOpenClips, linked, onHover, onSelect }) {
             },
             children: [
               "\u6709\u526A\u62A5 ",
-              refs.join(" / "),
+              formatRefRangeList(refs),
               " \xB7 \u70B9\u51FB\u65C1\u5F00\u4E00\u5217 \u2192"
             ]
           }
@@ -563,16 +593,21 @@ function ClipColumnView({ column, displayIndex, snap, onClose, onOpenNestedPage 
     ] }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "clp-col-body", children: [
       sourceView ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "clp-empty", style: { marginBottom: 8 }, children: [
-        "\u6765\u81EA\u6D88\u606F ",
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: `clp-role-badge clp-role-badge-${sourceView.role}`, children: sourceView.role }),
-        " ",
-        sourceView.ctxRefs && sourceView.ctxRefs.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "clp-seq", children: uniqueCtxRefs(sourceView.ctxRefs).join(" \xB7 ") }),
-          " "
-        ] }) : null,
-        "\u7684\u526A\u62A5\u5F15\u7528\uFF1A",
-        refs.length > 0 ? refs.join(" / ") : "\u2014",
-        "\uFF08\u6309\u526A\u62A5\u5E8F\u53F7\u6392\u5217\uFF09"
+        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
+          "\u6765\u6E90\uFF1A",
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: `clp-role-badge clp-role-badge-${sourceView.role}`, children: sourceView.role }),
+          " \u6D88\u606F",
+          sourceView.ctxRefs && sourceView.ctxRefs.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+            "\uFF08\u6587\u672C\u5757 ",
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "clp-seq", children: formatRefRangeList(sourceView.ctxRefs) }),
+            "\uFF09"
+          ] }) : null
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
+          "\u5F15\u7528\u526A\u62A5\u9875\uFF1A",
+          refs.length > 0 ? formatRefRangeList(refs) : "\u2014",
+          "\uFF08\u6309\u526A\u62A5\u5E8F\u53F7\u6392\u5217\uFF09"
+        ] })
       ] }) : null,
       refs.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "clp-empty", children: "\u8FD9\u6761\u6D88\u606F\u6CA1\u6709\u53EF\u5C55\u5F00\u7684\u526A\u62A5\u9875\u3002" }) : null,
       refs.map((ref) => {
@@ -1506,6 +1541,7 @@ function buildSnapshot(binding, history, hostProjection) {
       shadowedSeqs,
       shadowedRange: range,
       shadowedTokenCount: summary?.tokens,
+      pageTokenCount: estimateEventTokens(view.raw),
       pageText: view.plainText || summary?.text || "",
       summaryText: summary?.text,
       onSurface: surfaceOrderSet.has(view.seq),

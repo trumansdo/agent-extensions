@@ -176,6 +176,35 @@ function uniqueCtxRefs(refs: readonly string[] | undefined): string[] {
   if (!refs || refs.length === 0) return [];
   return [...new Set(refs.map((ref) => ref.trim()).filter((ref) => ref !== ''))];
 }
+
+/** 引用列表数组形式：[m1-m2,m5,m7-m9]；连续段折叠为范围。 */
+function formatRefRangeList(refs: readonly string[] | undefined): string {
+  const unique = uniqueCtxRefs(refs);
+  if (unique.length === 0) return '';
+  const parts: string[] = [];
+  for (let index = 0; index < unique.length;) {
+    const head = /^(.*?)(\d+)$/u.exec(unique[index]!);
+    if (head === null || head[1] === '') {
+      parts.push(unique[index]!);
+      index += 1;
+      continue;
+    }
+    const prefix = head[1];
+    const runStart = Number(head[2]);
+    let end = runStart;
+    let cursor = index + 1;
+    while (cursor < unique.length) {
+      const next = /^(.*?)(\d+)$/u.exec(unique[cursor]!);
+      if (next === null || next[1] !== prefix || Number(next[2]) !== end + 1) break;
+      end = Number(next[2]);
+      cursor += 1;
+    }
+    if (cursor - index >= 2) parts.push(`${prefix}${runStart}-${prefix}${end}`);
+    else parts.push(unique[index]!);
+    index = cursor;
+  }
+  return `[${parts.join(',')}]`;
+}
 function previewText(text: string, max = 96): string {
   const clean = displayText(text).replace(/\s+/g, ' ').trim();
   if (clean.length <= max) return clean;
@@ -334,9 +363,16 @@ function PageCard({ page, snap, onOpenNestedPage }: {
       </div>
       <div className="clp-page-meta">
         {range ? <span className="clp-range" data-clp-clip-range={range}>范围 {range}</span> : null}
-        {page.provider ? <span>provider {page.provider}</span> : null}
-        {page.model ? <span>model {page.model}</span> : null}
-        {typeof page.shadowedTokenCount === 'number' ? <span>剪下 {fmtNum(page.shadowedTokenCount)} tokens</span> : null}
+        {typeof page.shadowedTokenCount === 'number' ? <span data-clp-page-original-tokens={page.shadowedTokenCount}>原 {fmtNum(page.shadowedTokenCount)} tok</span> : null}
+        {typeof page.pageTokenCount === 'number' ? <span data-clp-page-tokens={page.pageTokenCount}>剪报 {fmtNum(page.pageTokenCount)} tok</span> : null}
+        {typeof page.shadowedTokenCount === 'number' && typeof page.pageTokenCount === 'number' ? (
+          <span data-clp-page-saved-tokens={Math.max(0, page.shadowedTokenCount - page.pageTokenCount)}>
+            净省 {fmtNum(Math.max(0, page.shadowedTokenCount - page.pageTokenCount))} tok
+            {page.shadowedTokenCount > 0
+              ? `（-${((Math.max(0, page.shadowedTokenCount - page.pageTokenCount) / page.shadowedTokenCount) * 100).toFixed(1)}%）`
+              : ''}
+          </span>
+        ) : null}
         {page.shadowedSeqs.length > 0 ? <span>剪下 {page.shadowedSeqs.length} 项</span> : null}
       </div>
       <div className="clp-page-text">{displayText(page.pageText) || '（空剪报页）'}</div>
@@ -375,12 +411,12 @@ function PageCard({ page, snap, onOpenNestedPage }: {
                 <details className="clp-old-original" key={original.seq} data-clp-old-seq={original.seq}>
                   <summary>
                     <span className={`clp-role-badge clp-role-badge-${original.role}`}>{original.role}</span>{' '}
-                    {original.ctxRefs && original.ctxRefs.length > 0 ? <><span className="clp-seq">{uniqueCtxRefs(original.ctxRefs).join(' · ')}</span>{' '}</> : null}
+                    {original.ctxRefs && original.ctxRefs.length > 0 ? <><span className="clp-seq">{formatRefRangeList(original.ctxRefs)}</span>{' '}</> : null}
                     {subtypeLabel(original) ? <span>{subtypeLabel(original)}</span> : null} · {previewText(original.plainText, 52)}
                   </summary>
                   <div className="clp-original-body">
                     <div className="clp-original-meta">
-                      {original.ctxRefs && original.ctxRefs.length > 0 ? <span>{uniqueCtxRefs(original.ctxRefs).join(' · ')}</span> : null}
+                      {original.ctxRefs && original.ctxRefs.length > 0 ? <span>{formatRefRangeList(original.ctxRefs)}</span> : null}
                       <span>{original.type}</span>
                       {original.toolName ? <span>tool {original.toolName}</span> : null}
                       {original.time ? <span>{new Date(original.time).toLocaleString('zh-CN', { hour12: false })}</span> : null}
@@ -414,7 +450,7 @@ const BAND_KINDS: readonly SurfaceBandKind[] = ['system', 'raw', 'checkpoint', '
 
 function bandRefText(band: SurfaceBandView): string {
   if (band.kind === 'checkpoint') {
-    const page = band.pageRef ? `页 ${band.pageRef}` : band.refs.join(' · ');
+    const page = band.pageRef ? `页 ${band.pageRef}` : formatRefRangeList(band.refs);
     const range = band.rangeStartRef && band.rangeEndRef
       ? `${band.rangeStartRef} → ${band.rangeEndRef}`
       : (band.rangeStartRef ?? band.rangeEndRef ?? '');
@@ -422,7 +458,7 @@ function bandRefText(band: SurfaceBandView): string {
     return [page, range ? `范围 ${range}` : '', seqs].filter((part) => part !== '').join(' · ') || `seq ${band.seq}`;
   }
   if (band.kind === 'system') return `system · seq ${band.seq}`;
-  if (band.refs.length > 0) return band.refs.join(' · ');
+  if (band.refs.length > 0) return formatRefRangeList(band.refs);
   return `seq ${band.seq}（无 m 编号）`;
 }
 
@@ -481,7 +517,7 @@ function MessageCard({ view, snap, onOpenClips, linked, onHover, onSelect }: {
         {subtype ? <span className="clp-subtag">{subtype}</span> : null}
         {range ? <span className="clp-range" data-clp-clip-range={range}>范围 {range}</span> : null}
         {view.isError ? <span className="clp-subtag" style={{ color: 'var(--dsw-alias-state-error-primary,#c62828)', borderColor: 'currentColor' }}>error</span> : null}
-        {ctxRefs.length > 0 ? <span className="clp-seq" data-clp-ctx-refs={ctxRefs.join(',')}>{ctxRefs.join(' · ')}</span> : null}
+        {ctxRefs.length > 0 ? <span className="clp-seq" data-clp-ctx-refs={ctxRefs.join(',')}>{formatRefRangeList(ctxRefs)}</span> : null}
         <span className="clp-time">{fmtTime(view.time)}</span>
       </div>
       {clickable ? (
@@ -490,7 +526,7 @@ function MessageCard({ view, snap, onOpenClips, linked, onHover, onSelect }: {
           className="clp-clip-cta"
           onClick={(event) => { event.stopPropagation(); onOpenClips(view); }}
         >
-          有剪报 {refs.join(' / ')} · 点击旁开一列 →
+          有剪报 {formatRefRangeList(refs)} · 点击旁开一列 →
         </button>
       ) : null}
       <div ref={bodyRef} className={`clp-msg-body${expanded ? '' : ' clp-msg-body-collapsed'}`}>
@@ -539,10 +575,15 @@ function ClipColumnView({ column, displayIndex, snap, onClose, onOpenNestedPage 
       <div className="clp-col-body">
         {sourceView ? (
           <div className="clp-empty" style={{ marginBottom: 8 }}>
-            来自消息 <span className={`clp-role-badge clp-role-badge-${sourceView.role}`}>{sourceView.role}</span>{' '}
-            {sourceView.ctxRefs && sourceView.ctxRefs.length > 0 ? <><span className="clp-seq">{uniqueCtxRefs(sourceView.ctxRefs).join(' · ')}</span>{' '}</> : null}
-            的剪报引用：
-            {refs.length > 0 ? refs.join(' / ') : '—'}（按剪报序号排列）
+            <div>
+              来源：<span className={`clp-role-badge clp-role-badge-${sourceView.role}`}>{sourceView.role}</span> 消息
+              {sourceView.ctxRefs && sourceView.ctxRefs.length > 0
+                ? <>（文本块 <span className="clp-seq">{formatRefRangeList(sourceView.ctxRefs)}</span>）</>
+                : null}
+            </div>
+            <div>
+              引用剪报页：{refs.length > 0 ? formatRefRangeList(refs) : '—'}（按剪报序号排列）
+            </div>
           </div>
         ) : null}
         {refs.length === 0 ? <div className="clp-empty">这条消息没有可展开的剪报页。</div> : null}
