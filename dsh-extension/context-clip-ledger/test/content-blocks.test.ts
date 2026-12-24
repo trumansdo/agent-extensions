@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { ToolCallId, createToolResultMessage } from "@deepseek-ai/dsh-llm";
+import { ToolCallId, createToolResultMessage, createUserMessage } from "@deepseek-ai/dsh-llm";
 import { clipSourceMessagesForSeqs, renderContentBlocks } from "../ts-dsh/surface.ts";
 import { textRefForSessionSeq } from "../ts-dsh/text-refs.ts";
-import { generateDeterministicClip } from "../ts-core/deterministic-clip.ts";
 import { createDshHarness } from "./helpers/dsh-harness.ts";
 
 describe("全内容块进入剪报与档案馆", () => {
@@ -21,7 +20,7 @@ describe("全内容块进入剪报与档案馆", () => {
     expect(rendered).toContain("[文件 spec.md]");
   });
 
-  it("只有 reasoning/tool-call 的助手消息进入剪报源与档案馆，并带规范 m 编号", async () => {
+  it("无 text 的助手消息不占 m 编号，但内容随连续范围进入剪报并可按剪报页召回", async () => {
     const harness = await createDshHarness({
       contextWindow: 10_000,
       defaultMaxTokens: 200,
@@ -30,6 +29,14 @@ describe("全内容块进入剪报与档案馆", () => {
     const session = await harness.createSession("content-blocks-clip");
     harness.appendSystemHead(session);
     harness.addRound(session, 1, "普通用户消息", "普通助手回答");
+    harness.closeTurn(session, 1);
+    session.append("turn/start", { turn: 2 });
+    session.append("step/start", { turn: 2, step: 1 });
+
+    const prompt = session.append("user/message", createUserMessage({
+      content: [{ type: "text", text: "查看配置 " + "alpha beta gamma ".repeat(30) }],
+      source: { kind: "user" },
+    }), { surfaceOp: "append" });
     const callId = ToolCallId("call-content-1");
     const toolArgs = JSON.stringify({ file_path: "src/core.ts" });
     const assistant = session.append("assistant/message", {
@@ -39,7 +46,7 @@ describe("全内容块进入剪报与档案馆", () => {
         id: "a-content-tool" as never,
         role: "assistant",
         content: [
-          { type: "reasoning", text: "需要先读配置再决定" },
+          { type: "reasoning", text: "需要先读配置再决定 " + "alpha beta gamma ".repeat(20) },
           { type: "tool-call", id: callId, name: "read", arguments: toolArgs },
         ],
         source: { kind: "model", provider: "test", model: "test-model" },
@@ -52,62 +59,117 @@ describe("全内容块进入剪报与档案馆", () => {
       step: 1,
       message: createToolResultMessage({
         callId,
-        content: [{ type: "text", text: "配置内容" }],
+        content: [{ type: "text", text: "配置内容 " + "alpha beta gamma ".repeat(30) }],
         isError: false,
       }),
     }, { surfaceOp: "append" });
 
     session.deriveMessages();
+    const promptRef = textRefForSessionSeq(session, Number(prompt.seq));
     const assistantRef = textRefForSessionSeq(session, Number(assistant.seq));
     const resultRef = textRefForSessionSeq(session, Number(result.seq));
-    expect(assistantRef).toMatch(/^m\d+$/);
+    expect(promptRef).toMatch(/^m\d+$/);
+    expect(assistantRef).toBeUndefined();
     expect(resultRef).toMatch(/^m\d+$/);
 
     const events = await session.readEvents();
     const sources = clipSourceMessagesForSeqs(
       events,
-      [Number(assistant.seq), Number(result.seq)],
+      [Number(prompt.seq), Number(assistant.seq), Number(result.seq)],
       session,
     );
     const assistantSource = sources.find((message) => message.seq === Number(assistant.seq));
     expect(assistantSource).toBeDefined();
-    expect(assistantSource!.ref).toBe(assistantRef);
+    expect(assistantSource!.ref).toBeUndefined();
     expect(assistantSource!.content).toContain("思考：需要先读配置再决定");
     expect(assistantSource!.content).toContain("工具调用 read");
     expect(assistantSource!.content).toContain("src/core.ts");
-    expect(sources.find((message) => message.seq === Number(result.seq))?.content).toContain("配置内容");
-
-    const generated = generateDeterministicClip({
-      kind: "compact",
-      ref: "seg1",
-      rangeStartSeq: Number(assistant.seq),
-      rangeEndSeq: Number(result.seq),
-      rangeStartRef: assistantRef,
-      rangeEndRef: resultRef,
-      originalTokens: 1200,
-      targetTokens: 600,
-      modelId: "test-model",
-      messages: sources,
-      countTokens: (text: string) => Math.max(1, Math.ceil(Array.from(text).length / 2)),
-    });
-    expect(generated).not.toBeNull();
-    expect(generated!.text).toContain(assistantRef!);
-    expect(generated!.text).toMatch(/需要先读配置|原文收进档案馆/);
+    expect(sources.find((message) => message.seq === Number(prompt.seq))?.ref).toBe(promptRef);
+    expect(sources.find((message) => message.seq === Number(result.seq))?.ref).toBe(resultRef);
 
     const agent = harness.agentFor(session);
+    const compaction = await harness.engine.compactRegion(
+      prompt.seq,
+      result.seq,
+      agent,
+    );
+    const summaryText = compaction.summary
+      .map((block) => String((block as { text?: unknown }).text ?? ""))
+      .join("\n");
+    // 范围端点 ref 来自连续区间：起点（无旧检查点时为首条带编号消息）→ 终点。
+    expect(summaryText).toContain(`${promptRef}–${resultRef}`);
+
+    const state = session.readonlyView().getState("clip-ledger")?.value as {
+      checkpoints: Array<{ ref: string }>;
+    };
+    const checkpointRef = state.checkpoints[state.checkpoints.length - 1]!.ref;
     const signal = new AbortController().signal;
     const recall = await harness.engine.executeTool(
       "ctx_recall",
-      { refs: [assistantRef!], max_tokens: 4000 },
+      { refs: [checkpointRef], max_tokens: 4000 },
       agent,
       signal,
     );
     expect(recall.status).toBe("ok");
-    const items = recall.recalled as Array<{ origin: string; content: string }>;
-    const item = items.find((entry) => entry.origin === assistantRef);
-    expect(item).toBeDefined();
-    expect(item!.content).toContain("思考：需要先读配置再决定");
-    expect(item!.content).toContain("工具调用 read");
-    expect(item!.content).toContain("src/core.ts");
-  });
+    const items = recall.recalled as Array<{ content: string }>;
+    const assistantContent = items.map((entry) => entry.content).join("\n");
+    expect(assistantContent).toContain("思考：需要先读配置再决定");
+    expect(assistantContent).toContain("工具调用 read");
+    expect(assistantContent).toContain("src/core.ts");
+
+    // 第二次压缩：范围紧接最后一个剪报检查点；起点 ref 必须是该检查点 ref。
+    session.append("step/end", { turn: 2, step: 1 });
+    session.append("step/start", { turn: 2, step: 2 });
+    const callId2 = ToolCallId("call-content-2");
+    const toolArgs2 = JSON.stringify({ file_path: "src/second.ts" });
+    const assistant2 = session.append("assistant/message", {
+      turn: 2,
+      step: 2,
+      message: {
+        id: "a-content-tool-2" as never,
+        role: "assistant",
+        content: [
+          { type: "reasoning", text: "第二次读取前先检查 " + "alpha beta gamma ".repeat(40) },
+          { type: "tool-call", id: callId2, name: "read", arguments: toolArgs2 },
+        ],
+        source: { kind: "model", provider: "test", model: "test-model" },
+      },
+      stream: [],
+    }, { surfaceOp: "append" });
+    session.append("tool/call", { turn: 2, step: 2, callId: callId2, name: "read", arguments: toolArgs2 });
+    const result2 = session.append("tool/result", {
+      turn: 2,
+      step: 2,
+      message: createToolResultMessage({
+        callId: callId2,
+        content: [{ type: "text", text: "第二次配置内容 " + "alpha beta gamma ".repeat(40) }],
+        isError: false,
+      }),
+    }, { surfaceOp: "append" });
+    session.deriveMessages();
+    expect(textRefForSessionSeq(session, Number(assistant2.seq))).toBeUndefined();
+    const result2Ref = textRefForSessionSeq(session, Number(result2.seq));
+    expect(result2Ref).toMatch(/^m\d+$/);
+    const compaction2 = await harness.engine.compactRegion(assistant2.seq, result2.seq, agent);
+    const summaryText2 = compaction2.summary
+      .map((block) => String((block as { text?: unknown }).text ?? ""))
+      .join("\n");
+    expect(summaryText2).toContain(`${checkpointRef}–${result2Ref}`);
+    const state2 = session.readonlyView().getState("clip-ledger")?.value as {
+      checkpoints: Array<{ ref: string }>;
+    };
+    const checkpointRef2 = state2.checkpoints[state2.checkpoints.length - 1]!.ref;
+    const recall2 = await harness.engine.executeTool(
+      "ctx_recall",
+      { refs: [checkpointRef2], max_tokens: 4000 },
+      agent,
+      signal,
+    );
+    expect(recall2.status).toBe("ok");
+    const joined2 = (recall2.recalled as Array<{ content: string }>)
+      .map((entry) => entry.content)
+      .join("\n");
+    expect(joined2).toContain("第二次读取前先检查");
+    expect(joined2).toContain("工具调用 read");
+    expect(joined2).toContain("src/second.ts");  });
 });

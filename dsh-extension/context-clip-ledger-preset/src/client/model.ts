@@ -28,6 +28,22 @@ export interface ProjectionFaceLike {
 }
 
 export type PageKind = 'clip' | 'compact' | 'rebase' | 'force' | 'unknown';
+export type SurfaceBandKind = 'system' | 'raw' | 'checkpoint' | 'protected';
+export interface SurfaceBandView {
+  seq: number;
+  kind: SurfaceBandKind;
+  tokens: number;
+  role: string;
+  roleLabel: string;
+  category: string;
+  sourceKind: string;
+  refs: string[];
+  pageRef?: string;
+  pageKind?: PageKind;
+  rangeStartRef?: string;
+  rangeEndRef?: string;
+  shadowedRange?: { start: number; end: number };
+}
 export interface BlockView { kind: string; label: string; text?: string; json?: unknown; name?: string; id?: string }
 export interface EventView {
   seq: number;
@@ -76,6 +92,9 @@ export interface CheckpointView {
   model?: string;
   shadowedSeqs: number[];
   shadowedRange?: { start: number; end: number };
+  /** 剪报范围端点 ref：起点取最后一个检查点/首条带编号消息，终点取范围内最后一条带编号消息。 */
+  rangeStartRef?: string;
+  rangeEndRef?: string;
   shadowedTokenCount?: number;
   pageText: string;
   summaryText?: string;
@@ -161,6 +180,10 @@ export interface ClipContextSnapshot {
   skills: { catalogs: SkillCatalogView[]; loaded: EventView[] };
   tools: ToolView[];
   surface: EventView[];
+  /** 当前接口 surface 的色条分段，按真实 surface 顺序排列，宽度按 heuristic token 占比。 */
+  surfaceBands: SurfaceBandView[];
+  /** 尾部保护区轮数（来自 clip-ledger 运行时配置）。 */
+  protectedRounds: number;
   pages: CheckpointView[];
   archivedEvents: EventView[];
   archiveGroups: ArchiveGroupView[];
@@ -178,6 +201,7 @@ export function isMessageEvent(event: RawEvent): boolean {
 export interface HostSurfaceProjection {
   nodes: number[];
   ctxRefs: Record<string, string[]>;
+  protectedRounds?: number;
 }
 
 const CTX_REF_GLOBAL = /<ctx\s+ref\s*=\s*(?:"([^"]+)"|([^\s/>]+))\s*\/?>/gu;
@@ -284,6 +308,30 @@ function parseCheckpointRef(text: string): string | null {
   const ref = (match?.[1] ?? match?.[2] ?? '').trim();
   return ref === '' ? null : ref;
 }
+
+const CHECKPOINT_RANGE_REF = "[A-Za-z]+\\d+(?:-\\d+)?";
+
+function parseCheckpointRangeRefs(text: string): { startRef?: string; endRef?: string } {
+  const both = [
+    new RegExp(`本页替掉\\s+(${CHECKPOINT_RANGE_REF})–(${CHECKPOINT_RANGE_REF})\\s+的旧报纸`, "u"),
+    new RegExp(`(?:^|\\n)\\s*-?\\s*(${CHECKPOINT_RANGE_REF})–(${CHECKPOINT_RANGE_REF})\\s+旧报`, "u"),
+    new RegExp(`(?:^|\\n)\\s*-\\s*(${CHECKPOINT_RANGE_REF})–(${CHECKPOINT_RANGE_REF})（(?:本页旧报|旧报)`, "u"),
+  ];
+  for (const pattern of both) {
+    const match = pattern.exec(text);
+    if (match) return { startRef: match[1]!.trim(), endRef: match[2]!.trim() };
+  }
+  const single = [
+    new RegExp(`本页替掉\\s+(${CHECKPOINT_RANGE_REF})\\s+的旧报纸`, "u"),
+    new RegExp(`(?:^|\\n)\\s*-?\\s*(${CHECKPOINT_RANGE_REF})\\s+旧报`, "u"),
+  ];
+  for (const pattern of single) {
+    const match = pattern.exec(text);
+    if (match) return { startRef: match[1]!.trim(), endRef: match[1]!.trim() };
+  }
+  return {};
+}
+
 
 function messageContentOf(event: RawEvent): unknown {
   const data = event.data ?? {};
@@ -502,6 +550,119 @@ export interface ModelHistoryState {
   lastHistoryAt: number | null;
 }
 
+const DEFAULT_PROTECTED_ROUNDS = 3;
+const ESTIMATE_CHARS_PER_TOKEN = 4;
+const ESTIMATE_BLOCK_OVERHEAD = 4;
+const ESTIMATE_ROLE_OVERHEAD = 4;
+
+function estimateBlockTokens(block: unknown): number {
+  if (block === null || typeof block !== 'object' || Array.isArray(block)) return 0;
+  const record = block as Record<string, unknown>;
+  const type = typeof record.type === 'string' ? record.type : '';
+  if (type === 'text' || type === 'reasoning') {
+    const text = typeof record.text === 'string' ? record.text : '';
+    return Math.ceil(text.length / ESTIMATE_CHARS_PER_TOKEN) + ESTIMATE_BLOCK_OVERHEAD;
+  }
+  if (type === 'tool-call') {
+    const name = typeof record.name === 'string' ? record.name : '';
+    const args = typeof record.arguments === 'string' ? record.arguments : JSON.stringify(record.arguments ?? '');
+    return Math.ceil(name.length / ESTIMATE_CHARS_PER_TOKEN)
+      + Math.ceil(String(args).length / ESTIMATE_CHARS_PER_TOKEN)
+      + ESTIMATE_BLOCK_OVERHEAD;
+  }
+  try {
+    return ESTIMATE_BLOCK_OVERHEAD + Math.ceil(JSON.stringify(block).length / ESTIMATE_CHARS_PER_TOKEN);
+  } catch {
+    return ESTIMATE_BLOCK_OVERHEAD;
+  }
+}
+
+/** 与 DSH tokenMeter 的固定密度 heuristic 一致的估算，用于色条宽度。 */
+function estimateEventTokens(event: RawEvent): number {
+  if (event.type === 'system/message') {
+    const content = event.data?.message?.content;
+    if (!Array.isArray(content)) return 0;
+    let characters = 0;
+    for (const block of content) {
+      if (block === null || typeof block !== 'object') continue;
+      const record = block as { type?: unknown; text?: unknown };
+      const text = record.type === 'text' && typeof record.text === 'string'
+        ? record.text.trim()
+        : JSON.stringify(block);
+      if (text.length === 0) continue;
+      if (characters > 0) characters += 2;
+      characters += text.length;
+    }
+    return characters === 0 ? 0 : Math.ceil(characters / ESTIMATE_CHARS_PER_TOKEN) + ESTIMATE_ROLE_OVERHEAD;
+  }
+  const content = messageContentOf(event);
+  if (typeof content === 'string') {
+    return content.length === 0 ? 0 : Math.ceil(content.length / ESTIMATE_CHARS_PER_TOKEN) + ESTIMATE_ROLE_OVERHEAD;
+  }
+  if (!Array.isArray(content) || content.length === 0) return 0;
+  let tokens = ESTIMATE_ROLE_OVERHEAD;
+  for (const block of content) tokens += estimateBlockTokens(block);
+  return tokens;
+}
+
+function isProtectedRoundStart(view: EventView): boolean {
+  return view.role === 'user'
+    && view.category !== 'checkpoint'
+    && view.category !== 'nudge'
+    && view.sourceKind !== 'runtime-context';
+}
+
+function protectedStartIndexOf(views: readonly EventView[], protectedRounds: number): number {
+  if (protectedRounds <= 0) return views.length;
+  let seen = 0;
+  for (let index = views.length - 1; index >= 0; index -= 1) {
+    if (!isProtectedRoundStart(views[index]!)) continue;
+    seen += 1;
+    if (seen >= protectedRounds) return index;
+  }
+  return views[0]?.role === 'system' ? Math.min(1, views.length) : 0;
+}
+
+function uniqueBandRefs(refs: readonly string[] | undefined): string[] {
+  if (!refs || refs.length === 0) return [];
+  return [...new Set(refs.map((ref) => ref.trim()).filter((ref) => ref !== ''))];
+}
+
+function buildSurfaceBands(
+  surfaceViews: readonly EventView[],
+  pagesByNodeSeq: ReadonlyMap<number, CheckpointView>,
+  protectedRounds: number,
+): SurfaceBandView[] {
+  const protectedStart = protectedStartIndexOf(surfaceViews, protectedRounds);
+  return surfaceViews.map((view, index) => {
+    const page = pagesByNodeSeq.get(view.seq);
+    const kind: SurfaceBandKind = view.role === 'system' || view.category === 'system'
+      ? 'system'
+      : view.category === 'checkpoint'
+        ? 'checkpoint'
+        : index >= protectedStart
+          ? 'protected'
+          : 'raw';
+    return {
+      seq: view.seq,
+      kind,
+      tokens: estimateEventTokens(view.raw),
+      role: view.role,
+      roleLabel: view.roleLabel,
+      category: view.category,
+      sourceKind: view.sourceKind,
+      refs: uniqueBandRefs(view.ctxRefs),
+      ...(page === undefined ? {} : {
+        pageRef: page.ref,
+        pageKind: page.kind,
+        ...(page.rangeStartRef === undefined ? {} : { rangeStartRef: page.rangeStartRef }),
+        ...(page.rangeEndRef === undefined ? {} : { rangeEndRef: page.rangeEndRef }),
+        ...(page.shadowedRange === undefined ? {} : { shadowedRange: page.shadowedRange }),
+      }),
+    };
+  });
+}
+
 function buildSnapshot(binding: SessionBindingLike, history: ModelHistoryState, hostProjection?: HostSurfaceProjection): ClipContextSnapshot {
   const window = binding.eventSource.getSnapshot() ?? {};
   const sessionSnap = binding.session.getSnapshot() ?? {};
@@ -595,10 +756,37 @@ function buildSnapshot(binding: SessionBindingLike, history: ModelHistoryState, 
     view.checkpointRef = ref;
     view.checkpointKind = kind;
     view.shadowedSeqs = shadowedSeqs;
+    const parsedRange = parseCheckpointRangeRefs(page.pageText || page.summaryText || '');
+    if (parsedRange.startRef !== undefined) page.rangeStartRef = parsedRange.startRef;
+    if (parsedRange.endRef !== undefined) page.rangeEndRef = parsedRange.endRef;
     pages.push(page);
     pagesByNodeSeq.set(view.seq, page);
   }
   pages.sort((a, b) => a.nodeSeq - b.nodeSeq);
+  // 回退：旧 clipping 页没有范围行时，用上一页 ref 与范围内首尾带 m 的事件补端点。
+  for (let index = 0; index < pages.length; index += 1) {
+    const page = pages[index]!;
+    if (page.rangeStartRef === undefined) {
+      const previous = pages
+        .slice(0, index)
+        .reverse()
+        .find((candidate) => candidate.nodeSeq < page.nodeSeq && !page.shadowedSeqs.includes(candidate.nodeSeq));
+      if (previous !== undefined) page.rangeStartRef = previous.ref;
+    }
+    if (page.rangeStartRef === undefined) {
+      for (const seq of page.shadowedSeqs) {
+        const ref = eventViews.get(seq)?.ctxRefs?.[0]?.trim();
+        if (ref) { page.rangeStartRef = ref; break; }
+      }
+    }
+    if (page.rangeEndRef === undefined) {
+      for (const seq of [...page.shadowedSeqs].reverse()) {
+        const ref = eventViews.get(seq)?.ctxRefs?.[0]?.trim();
+        if (ref) { page.rangeEndRef = ref; break; }
+      }
+    }
+    if (page.rangeEndRef === undefined) page.rangeEndRef = page.rangeStartRef;
+  }
   const pagesByRef = new Map<string, CheckpointView>();
   for (const page of pages) if (!pagesByRef.has(page.ref)) pagesByRef.set(page.ref, page);
   const shadowedBy = new Map<number, string>();
@@ -634,6 +822,10 @@ function buildSnapshot(binding: SessionBindingLike, history: ModelHistoryState, 
     const view = eventViews.get(seq);
     if (view && producesWireMessage(view.raw)) surfaceViews.push(view);
   }
+  const protectedRounds = hostProjection?.protectedRounds !== undefined && Number.isFinite(hostProjection.protectedRounds)
+    ? Math.max(0, Math.floor(hostProjection.protectedRounds))
+    : DEFAULT_PROTECTED_ROUNDS;
+  const surfaceBands = buildSurfaceBands(surfaceViews, pagesByNodeSeq, protectedRounds);
   const surfaceMissingSeqs = wireHostOrder ? wireHostOrder.filter((seq) => !eventViews.has(seq)) : [];
   const surfaceTotal = wireHostOrder ? wireHostOrder.length : surfaceViews.length;
   const exactReplacements = surfaceFold.replacements.filter((item) => item.mode === 'exact').length;
@@ -755,6 +947,8 @@ function buildSnapshot(binding: SessionBindingLike, history: ModelHistoryState, 
     skills: { catalogs: skillCatalogs, loaded: loadedSkills },
     tools,
     surface: surfaceViews,
+    surfaceBands,
+    protectedRounds,
     pages,
     archivedEvents,
     archiveGroups,
@@ -888,7 +1082,11 @@ export class ClipContextModel {
             if (clean.some((ref) => ref !== '')) ctxRefs[key] = clean;
           }
         }
-        return { nodes, ctxRefs };
+        const rawProtectedRounds = (value as { protectedRounds?: unknown }).protectedRounds;
+        const protectedRounds = typeof rawProtectedRounds === 'number' && Number.isFinite(rawProtectedRounds) && rawProtectedRounds >= 0
+          ? Math.floor(rawProtectedRounds)
+          : undefined;
+        return { nodes, ctxRefs, ...(protectedRounds === undefined ? {} : { protectedRounds }) };
       }
     } catch {
       return undefined;

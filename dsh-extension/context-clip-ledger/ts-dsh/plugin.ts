@@ -10,7 +10,8 @@ import {
   ClipLedgerCompactionEngine,
   type ClipLedgerConfig,
 } from "./compaction-engine.ts";
-import { clipLedgerSurfaceProjectionDefinition } from "./surface-projection.ts";
+import { loadClipLedgerConfig } from "./config-file.ts";
+import { createClipLedgerSurfaceProjectionDefinition } from "./surface-projection.ts";
 
 export const name = "context-clip-ledger";
 
@@ -18,12 +19,14 @@ export type { ClipLedgerConfig };
 
 export function apply(ctx: Context, config: ClipLedgerConfig = {}): void {
   ctx.plugin(ClipLedgerCompactionEngine, config);
-  // 只发布当前 surface 的节点 seq 顺序，供剪报上下文视图准确还原真实接口消息。
+  const protectedRounds = loadClipLedgerConfig(config).runtime.protection.recentRounds;
+  const surfaceProjection = createClipLedgerSurfaceProjectionDefinition(protectedRounds);
+  // 发布当前 surface 的节点 seq 顺序与保护区轮数，供剪报上下文视图准确还原真实接口消息与色条。
   ctx.inject(["sessionProjections"], (scope) => {
     scope.effect(() => {
       let active = true;
       let handle: { dispose(): Promise<void> } | undefined;
-      const pending = scope.sessionProjections.register(clipLedgerSurfaceProjectionDefinition);
+      const pending = scope.sessionProjections.register(surfaceProjection);
       void pending.then((registered) => {
         if (active) handle = registered;
         else void registered.dispose();

@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { clipLedgerSurfaceProjectionDefinition as projection } from "../ts-dsh/surface-projection.ts";
+import {
+  clipLedgerSurfaceProjectionDefinition as projection,
+  createClipLedgerSurfaceProjectionDefinition,
+} from "../ts-dsh/surface-projection.ts";
 import { TEXT_REF_EVENT_TYPE } from "../ts-dsh/text-refs.ts";
 
 function ev(seq: number, type: string, data: unknown, surfaceOp?: unknown) {
@@ -9,6 +12,7 @@ function ev(seq: number, type: string, data: unknown, surfaceOp?: unknown) {
 describe("clipLedgerSurface 投影：只携带 <ctx ref> 编号", () => {
   it("无 ctx ref 的消息不产生条目；请求层编号记录会覆盖原始页 ref；system 永不出现", () => {
     let state = projection.init();
+    expect(state.protectedRounds).toBe(3);
     state = projection.apply(state, ev(1, "system/message", {
       message: { role: "system", content: [{ type: "text", text: "SYSTEM PROMPT" }] },
     }, "append"));
@@ -44,5 +48,17 @@ describe("clipLedgerSurface 投影：只携带 <ctx ref> 编号", () => {
     state = projection.apply(state, ev(9, TEXT_REF_EVENT_TYPE, { targets: [{ seq: 8, refs: ["m4"] }] }));
     expect(state.ctxRefs["8"]).toEqual(["m5"]);
     expect(projection.wire.view(state)).toEqual(state);
+  });
+
+  it("保护区轮数由注册时的运行时配置带入颜色条投影", () => {
+    const configured = createClipLedgerSurfaceProjectionDefinition(1);
+    const state = configured.init();
+    expect(state.protectedRounds).toBe(1);
+    expect(configured.wire.view(state).protectedRounds).toBe(1);
+    let next = configured.apply(state, ev(1, "user/message", {
+      role: "user", id: "u1", content: [{ type: "text", text: "hello" }],
+    }, "append"));
+    expect(next.protectedRounds).toBe(1);
+    expect(next.nodes).toEqual([1]);
   });
 });

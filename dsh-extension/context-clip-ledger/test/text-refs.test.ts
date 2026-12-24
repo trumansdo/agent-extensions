@@ -48,7 +48,7 @@ function richFakeSession(initial: Message[]): { session: Session; state: { messa
 }
 
 describe("API 请求层文本编号（前缀 m + 会话内自增）", () => {
-  it("所有非 system 消息的每个 text 块都编号；无 text 块时补一个标签块；system 永不编号", () => {
+  it("只有 text block 才编号；无 text 的助手不补块、不占号；system 永不编号", () => {
     const system = msg("sys", "system", [text("system prompt must stay clean")]);
     const user = msg("u1", "user", [text("用户问题")]);
     const { session, state } = fakeSession([system]);
@@ -65,9 +65,10 @@ describe("API 请求层文本编号（前缀 m + 会话内自增）", () => {
     expect((first[1]!.content[0] as { text: string }).text).toContain("<ctx ref=\"m1\" />");
     expect((first[2]!.content[0] as { text: string }).text).toContain("<ctx ref=\"m2\" />");
     expect((first[2]!.content[1] as { text: string }).text).toContain("<ctx ref=\"m3\" />");
-    expect(first[3]!.content[0]).toEqual({ type: "text", text: "<ctx ref=\"m4\" />" });
-    expect(first[3]!.content.at(-1)).toMatchObject({ type: "tool-call", id: "c1" });
-    expect((first[4]!.content[0] as { text: string }).text).toContain("<ctx ref=\"m5\" />");
+    expect(first[3]!.content).toHaveLength(1);
+    expect(first[3]!.content[0]).toMatchObject({ type: "tool-call", id: "c1" });
+    expect(JSON.stringify(first[3])).not.toContain("<ctx ref=");
+    expect((first[4]!.content[0] as { text: string }).text).toBe("<ctx ref=\"m4\" />\n工具结果正文");
     expect(JSON.stringify(first[0])).not.toContain("<ctx ref=");
 
     // 多次 deriveMessages 复用同一批编号，不重复累加标签。
@@ -176,7 +177,7 @@ describe("API 请求层文本编号（前缀 m + 会话内自增）", () => {
     expect((derived[1]!.content[0] as { text: string }).text).toBe("恢复前旧消息");
     expect((derived[2]!.content[0] as { text: string }).text).toContain('<ctx ref="m2" />');
   });
-  it("无 text 的助手工具调用消息把补充编号块插在 tool-call 之前，避免破坏 tool_use/tool_result 配对", () => {
+  it("无 text 的助手工具调用消息不插入 ctx 标签块、不分配 m 编号，tool-call 保持在末尾", () => {
     const system = msg("sys-tools", "system", [text("sys")]);
     const { session, state } = fakeSession([system]);
     ensureSessionTextRefs(session);
@@ -191,14 +192,15 @@ describe("API 请求层文本编号（前缀 m + 会话内自增）", () => {
     const blocks = derived[1]!.content as Array<{ type: string; text?: string }>;
     expect(blocks.map((block) => block.type)).toEqual([
       "reasoning",
-      "text",
       "tool-call",
       "tool-call",
     ]);
-    expect(blocks[1]!.text).toContain('<ctx ref="m1" />');
-    expect((derived[2]!.content[0] as { text: string }).text).toContain('<ctx ref="m2" />');
+    expect(JSON.stringify(derived[1])).not.toContain("<ctx ref=");
+    // 助手消息没有 text block：不插入标签块、也不占用编号；工具结果直接从 m1 开始。
+    expect((derived[2]!.content[0] as { text: string }).text).toBe('<ctx ref="m1" />\nok');
   });
-  it("无 text 的助手消息补块时同步镜像 DeepSeek replayState，signature 保留且索引对齐", () => {
+
+  it("无 text 的助手消息不改变 content/replayState，DeepSeek signature 保持原索引", () => {
     const system = msg("sys-replay-ds", "system", [text("sys")]);
     const { session, state } = fakeSession([system]);
     ensureSessionTextRefs(session);
@@ -228,25 +230,23 @@ describe("API 请求层文本编号（前缀 m + 会话内自增）", () => {
     state.messages = [system, assistant];
     const derived = session.deriveMessages();
     const blocks = derived[1]!.content as Array<{ type: string; text?: string }>;
-    expect(blocks.map((block) => block.type)).toEqual(["reasoning", "text", "tool-call", "tool-call"]);
-    expect(blocks[1]!.text).toBe('<ctx ref="m1" />');
+    expect(blocks.map((block) => block.type)).toEqual(["reasoning", "tool-call", "tool-call"]);
+    expect(JSON.stringify(derived[1])).not.toContain("<ctx ref=");
     const source = (derived[1] as unknown as {
       source: { replayState: { blocks: Array<Record<string, unknown>> } };
     }).source;
     expect(source.replayState.blocks.map((block) => block.type)).toEqual([
       "reasoning",
-      "text",
       "tool-call",
       "tool-call",
     ]);
     expect(source.replayState.blocks[0]!.signature).toBe("sig-1");
-    expect(source.replayState.blocks[1]).toEqual({ type: "text" });
     // 原始消息与 replayState 不可被原地修改。
     expect(replayState.blocks.map((block) => block.type)).toEqual(["reasoning", "tool-call", "tool-call"]);
     expect(assistant.content).toHaveLength(3);
   });
 
-  it("pi-ai replayState：改 text 清 textSignature；无 text 时插入对齐块并保留 thinking/thought signature", () => {
+  it("pi-ai replayState：改 text 清 textSignature；无 text 时原样保留 replay blocks 与 signature", () => {
     const system = msg("sys-replay-pi", "system", [text("sys")]);
     const { session, state } = fakeSession([system]);
     ensureSessionTextRefs(session);
@@ -315,18 +315,17 @@ describe("API 请求层文本编号（前缀 m + 会话内自增）", () => {
     expect(textReplay[2]!.thoughtSignature).toBe("thought-1");
 
     const toolBlocks = derived[2]!.content as Array<{ type: string; text?: string }>;
-    expect(toolBlocks.map((block) => block.type)).toEqual(["reasoning", "text", "tool-call"]);
-    expect(toolBlocks[1]!.text).toBe('<ctx ref="m2" />');
+    expect(toolBlocks.map((block) => block.type)).toEqual(["reasoning", "tool-call"]);
+    expect(JSON.stringify(derived[2])).not.toContain("<ctx ref=");
     const toolReplay = (derived[2] as unknown as {
       source: { replayState: { blocks: Array<Record<string, unknown>> } };
     }).source.replayState.blocks;
-    expect(toolReplay.map((block) => block.type)).toEqual(["reasoning", "text", "tool-call"]);
+    expect(toolReplay.map((block) => block.type)).toEqual(["reasoning", "tool-call"]);
     expect(toolReplay[0]!.thinkingSignature).toBe("think-2");
-    expect(toolReplay[1]).toEqual({ type: "text" });
-    expect(toolReplay[2]!.thoughtSignature).toBe("thought-2");
+    expect(toolReplay[1]!.thoughtSignature).toBe("thought-2");
   });
 
-  it("只有 reasoning 的助手消息把补充编号放在 reasoning 之后，并同步 replayState", () => {
+  it("只有 reasoning 的助手消息保持原样，不插入编号块也不改 replayState", () => {
     const system = msg("sys-reason-only", "system", [text("sys")]);
     const { session, state } = fakeSession([system]);
     ensureSessionTextRefs(session);
@@ -347,14 +346,16 @@ describe("API 请求层文本编号（前缀 m + 会话内自增）", () => {
     state.messages = [system, assistant];
     const derived = session.deriveMessages();
     const blocks = derived[1]!.content as Array<{ type: string; text?: string }>;
-    expect(blocks.map((block) => block.type)).toEqual(["reasoning", "text"]);
-    expect(blocks[1]!.text).toBe('<ctx ref="m1" />');
+    expect(blocks.map((block) => block.type)).toEqual(["reasoning"]);
+    expect(JSON.stringify(derived[1])).not.toContain("<ctx ref=");
     const replayBlocks = (derived[1] as unknown as {
       source: { replayState: { blocks: Array<Record<string, unknown>> } };
     }).source.replayState.blocks;
-    expect(replayBlocks.map((block) => block.type)).toEqual(["reasoning", "text"]);
+    expect(replayBlocks.map((block) => block.type)).toEqual(["reasoning"]);
     expect(replayBlocks[0]!.signature).toBe("sig-r");
-  });  it("DSH 原生 textRefProjection.project 也使用前缀并在补块时镜像 replayState", () => {
+  });
+
+  it("DSH 原生 textRefProjection.project：无 text 助手消息不加标签、不改 replayState", () => {
     const replayState = {
       response: { kind: "deepseek-messages", version: 1, model: "deepseek-flash" },
       blocks: [
@@ -398,11 +399,11 @@ describe("API 请求层文本编号（前缀 m + 会话内自增）", () => {
     });
     const message = projected.get(0 as never)!;
     const content = message.content as Array<{ type: string; text?: string }>;
-    expect(content.map((block) => block.type)).toEqual(["reasoning", "text", "tool-call"]);
-    expect(content[1]!.text).toBe('<ctx ref="m7" />');
+    expect(content.map((block) => block.type)).toEqual(["reasoning", "tool-call"]);
+    expect(JSON.stringify(message)).not.toContain("<ctx ref=");
     const replayed = (message.source as unknown as {
       replayState: { blocks: Array<{ type: string; signature?: string }> };
     }).replayState;
-    expect(replayed.blocks.map((block) => block.type)).toEqual(["reasoning", "text", "tool-call"]);
+    expect(replayed.blocks.map((block) => block.type)).toEqual(["reasoning", "tool-call"]);
     expect(replayed.blocks[0]!.signature).toBe("proj-sig");
   });});

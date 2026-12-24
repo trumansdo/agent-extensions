@@ -267,6 +267,52 @@ function parseRequestedSegments(session: Session, args: unknown): RequestedSegme
   });
 }
 
+/**
+ * 计算剪报连续区间的端点 ref：
+ * - 起点：必须锚定范围开始处（或紧邻其前）的最后一个剪报检查点；首次压缩没有检查点时，
+ *   才退回范围内第一条有 text block 的规范 m 编号。
+ * - 终点：范围内最后一个有 text block 的规范 m 编号（无 text 的尾部消息仍纳入范围，只是不占 m）。
+ */
+function rangeEndpointRefs(
+  session: Session,
+  nodes: readonly { seq: number }[],
+  startIdx: number,
+  endIdx: number,
+): { readonly rangeStartRef?: string; readonly rangeEndRef?: string } {
+  let rangeStartRef: string | undefined;
+  const liveSurface = session.surface.nodes as unknown as readonly number[];
+  const firstSeq = Number(nodes[startIdx]?.seq);
+  const liveStartIdx = Number.isSafeInteger(firstSeq) ? liveSurface.indexOf(firstSeq) : -1;
+  if (liveStartIdx >= 0) {
+    const state = readClipLedgerState(session);
+    let bestPos = -1;
+    for (const checkpoint of state.checkpoints) {
+      const pos = liveSurface.indexOf(checkpoint.nodeSeq);
+      if (pos < 0 || pos > liveStartIdx) continue;
+      if (pos > bestPos) {
+        bestPos = pos;
+        rangeStartRef = checkpoint.ref;
+      }
+    }
+  }
+  if (rangeStartRef === undefined) {
+    for (let i = startIdx; i <= endIdx && rangeStartRef === undefined; i += 1) {
+      const seq = Number(nodes[i]?.seq);
+      if (!Number.isSafeInteger(seq)) continue;
+      rangeStartRef = textRefForSessionSeq(session, seq);
+    }
+  }
+  let rangeEndRef: string | undefined;
+  for (let i = endIdx; i >= startIdx && rangeEndRef === undefined; i -= 1) {
+    const seq = Number(nodes[i]?.seq);
+    if (!Number.isSafeInteger(seq)) continue;
+    rangeEndRef = textRefForSessionSeq(session, seq);
+  }
+  return {
+    ...(rangeStartRef === undefined ? {} : { rangeStartRef }),
+    ...(rangeEndRef === undefined ? {} : { rangeEndRef }),
+  };
+}
 export class ClipLedgerCompactionEngine extends CompactionEngine implements ClipToolExecutor {
   static inject = ["llm", "tokenMeter", "sessions", "sessionData", "systemPrompt"];
 
@@ -1245,6 +1291,7 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
       throw new ManualCompactionError("summary", "compaction range contains no readable text");
     }
 
+    const { rangeStartRef, rangeEndRef } = rangeEndpointRefs(args.session, nodes, startIdx, endIdx);
     const targets = [
       Math.floor(args.targetTokens),
       Math.floor(args.targetTokens / 2),
@@ -1264,8 +1311,8 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
         ref: args.ref,
         rangeStartSeq: first.seq,
         rangeEndSeq: last.seq,
-        rangeStartRef: textRefForSessionSeq(args.session, first.seq),
-        rangeEndRef: textRefForSessionSeq(args.session, last.seq),
+        ...(rangeStartRef === undefined ? {} : { rangeStartRef }),
+        ...(rangeEndRef === undefined ? {} : { rangeEndRef }),
         originalTokens,
         targetTokens: target,
         modelId: args.route.modelId,

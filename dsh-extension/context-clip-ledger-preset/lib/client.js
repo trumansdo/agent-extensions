@@ -61,6 +61,24 @@ var CSS = `
 .clp-toolbar-btn:disabled{opacity:.55;cursor:default}
 .clp-toolbar-btn:focus-visible,.clp-close-btn:focus-visible,.clp-nested-btn:focus-visible,.clp-clip-cta:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#2563eb);outline-offset:1px}
 .clp-subline{flex:0 0 100%;font-size:11px;color:var(--dsw-alias-label-tertiary,#777);display:flex;flex-wrap:wrap;gap:2px 10px;align-items:center}
+.clp-band-panel{flex:none;margin:8px 12px 0;padding:8px 10px;border:1px solid var(--dsw-alias-border-secondary,rgba(127,127,127,.28));border-radius:8px;background:var(--dsw-alias-bg-layer-2,rgba(127,127,127,.04))}
+.clp-band-head{display:flex;align-items:center;gap:4px 10px;flex-wrap:wrap;margin-bottom:6px}
+.clp-band-title{font-size:11px;font-weight:700;color:var(--dsw-alias-label-primary,#222)}
+.clp-band-legend{display:inline-flex;align-items:center;gap:4px;font-size:10px;color:var(--dsw-alias-label-secondary,#555);font-variant-numeric:tabular-nums}
+.clp-band-legend i{display:inline-block;width:9px;height:9px;border-radius:2px}
+.clp-band-legend-system i{background:#64748b}
+.clp-band-legend-raw i{background:#22c55e}
+.clp-band-legend-checkpoint i{background:#f59e0b}
+.clp-band-legend-protected i{background:#3b82f6}
+.clp-band-total{margin-left:auto;font-size:10px;color:var(--dsw-alias-label-tertiary,#777);font-variant-numeric:tabular-nums}
+.clp-band-track{display:flex;width:100%;height:20px;border-radius:5px;overflow:hidden;background:rgba(127,127,127,.12);border:1px solid var(--dsw-alias-border-secondary,rgba(127,127,127,.28))}
+.clp-band-seg{flex-basis:0;min-width:1px;height:100%;box-shadow:inset -1px 0 0 rgba(255,255,255,.35);transition:filter .1s}
+.clp-band-seg:hover{filter:brightness(1.14)}
+.clp-band-seg-system{background:#64748b}
+.clp-band-seg-raw{background:#22c55e}
+.clp-band-seg-checkpoint{background:#f59e0b}
+.clp-band-seg-protected{background:#3b82f6}
+.clp-band-readout{margin-top:4px;min-height:15px;font-size:10.5px;color:var(--dsw-alias-label-secondary,#555);font-family:"Cascadia Code",Consolas,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .clp-error{padding:3px 7px;border:1px solid var(--dsw-alias-state-error-primary,#c62828);border-radius:5px;color:var(--dsw-alias-state-error-primary,#c62828);font-size:11px;display:inline-flex;gap:7px;align-items:center}
 .clp-warning{color:var(--dsw-alias-state-warning-primary,#a15c00);font-size:11px}
 .clp-btn-sm{border:1px solid currentColor;background:transparent;color:inherit;border-radius:4px;padding:0 6px;font:inherit;font-size:10.5px;cursor:pointer}
@@ -101,6 +119,7 @@ var CSS = `
 .clp-role-badge-assistant{background:rgba(21,128,61,.14);color:#15803d;border-color:rgba(21,128,61,.32)}
 .clp-role-badge-tool{background:rgba(180,83,9,.15);color:#b45309;border-color:rgba(180,83,9,.34)}
 .clp-subtag{font-family:"Cascadia Code",Consolas,monospace;font-size:10px;color:var(--dsw-alias-label-secondary,#555);border:1px solid var(--dsw-alias-border-secondary,rgba(127,127,127,.35));border-radius:3px;padding:0 4px;line-height:1.55}
+.clp-range{font-family:"Cascadia Code",Consolas,monospace;font-size:10px;color:var(--dsw-alias-state-business-primary,#2563eb);border:1px solid var(--dsw-alias-border-secondary,rgba(127,127,127,.35));border-radius:3px;padding:0 5px;line-height:1.55;background:var(--dsw-alias-bg-layer-2,rgba(127,127,127,.06));white-space:nowrap}
 .clp-seq{font-family:"Courier New",ui-monospace,monospace;font-size:10.5px;color:var(--dsw-alias-label-tertiary,#777)}
 .clp-ctx-tag{font-family:"Courier New",ui-monospace,monospace;font-size:11px;color:var(--dsw-alias-label-tertiary,#777);margin-top:3px;white-space:pre-wrap}
 .clp-time{margin-left:auto;font-size:10px;color:var(--dsw-alias-label-tertiary,#777);font-variant-numeric:tabular-nums}
@@ -302,9 +321,18 @@ function ToolCard({ tool }) {
     ] })
   ] });
 }
+function pageRangeLabel(page) {
+  const start = page.rangeStartRef?.trim() ?? "";
+  const end = page.rangeEndRef?.trim() ?? "";
+  const refs = start && end ? start === end ? start : `${start} \u2192 ${end}` : start || end;
+  const seqs = page.shadowedRange ? `seq ${page.shadowedRange.start}\u2013${page.shadowedRange.end}` : "";
+  if (refs && seqs) return `${refs} \xB7 ${seqs}`;
+  return refs || seqs;
+}
 function PageCard({ page, snap, onOpenNestedPage }) {
   const nested = nestedPagesOfPage(page, snap);
   const originals = originalsOfPage(page, snap);
+  const range = pageRangeLabel(page);
   return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("article", { className: "clp-page-card", "data-clip-page-ref": page.ref, children: [
     /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "clp-page-head", children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "clp-ref", children: page.ref }),
@@ -312,6 +340,10 @@ function PageCard({ page, snap, onOpenNestedPage }) {
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: `clp-status${page.onSurface ? "" : " clp-status-old"}`, children: page.onSurface ? "\u5F53\u524D\u684C\u9762" : "\u65E7\u62A5\u5B58\u6863" })
     ] }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "clp-page-meta", children: [
+      range ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "clp-range", "data-clp-clip-range": range, children: [
+        "\u8303\u56F4 ",
+        range
+      ] }) : null,
       page.provider ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
         "provider ",
         page.provider
@@ -401,10 +433,33 @@ function PageCard({ page, snap, onOpenNestedPage }) {
     page.raw ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(RawDetails, { raw: page.raw }) : null
   ] });
 }
+var BAND_LABELS = {
+  system: "system",
+  raw: "raw",
+  checkpoint: "\u68C0\u67E5\u70B9",
+  protected: "\u4FDD\u62A4\u533A"
+};
+var BAND_KINDS = ["system", "raw", "checkpoint", "protected"];
+function bandRefText(band) {
+  if (band.kind === "checkpoint") {
+    const page = band.pageRef ? `\u9875 ${band.pageRef}` : band.refs.join(" \xB7 ");
+    const range = band.rangeStartRef && band.rangeEndRef ? `${band.rangeStartRef} \u2192 ${band.rangeEndRef}` : band.rangeStartRef ?? band.rangeEndRef ?? "";
+    const seqs = band.shadowedRange ? `seq ${band.shadowedRange.start}\u2013${band.shadowedRange.end}` : "";
+    return [page, range ? `\u8303\u56F4 ${range}` : "", seqs].filter((part) => part !== "").join(" \xB7 ") || `seq ${band.seq}`;
+  }
+  if (band.kind === "system") return `system \xB7 seq ${band.seq}`;
+  if (band.refs.length > 0) return band.refs.join(" \xB7 ");
+  return `seq ${band.seq}\uFF08\u65E0 m \u7F16\u53F7\uFF09`;
+}
+function bandTitle(band) {
+  return `${BAND_LABELS[band.kind]} \xB7 ${bandRefText(band)} \xB7 ${band.roleLabel || band.role} \xB7 seq ${band.seq} \xB7 ${fmtNum(band.tokens)} tokens`;
+}
 function MessageCard({ view, snap, onOpenClips }) {
   const refs = clipRefsForView(view, snap);
   const clickable = refs.length > 0;
   const subtype = subtypeLabel(view);
+  const page = snap.pagesByNodeSeq.get(view.seq);
+  const range = page ? pageRangeLabel(page) : "";
   const ctxRefs = uniqueCtxRefs(view.ctxRefs);
   const [expanded, setExpanded] = (0, import_react.useState)(false);
   const [overflowing, setOverflowing] = (0, import_react.useState)(false);
@@ -440,6 +495,10 @@ function MessageCard({ view, snap, onOpenClips }) {
         /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "clp-msg-head", children: [
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: `clp-role-badge clp-role-badge-${view.role}`, children: view.role }),
           subtype ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "clp-subtag", children: subtype }) : null,
+          range ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "clp-range", "data-clp-clip-range": range, children: [
+            "\u8303\u56F4 ",
+            range
+          ] }) : null,
           view.isError ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "clp-subtag", style: { color: "var(--dsw-alias-state-error-primary,#c62828)", borderColor: "currentColor" }, children: "error" }) : null,
           ctxRefs.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "clp-seq", "data-clp-ctx-refs": ctxRefs.join(","), children: ctxRefs.join(" \xB7 ") }) : null,
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "clp-time", children: fmtTime(view.time) })
@@ -523,6 +582,7 @@ function ClipLedgerView({ model }) {
   const [toolsOpen, setToolsOpen] = (0, import_react.useState)(false);
   const [archiveOpen, setArchiveOpen] = (0, import_react.useState)(false);
   const [diagnosticsOpen, setDiagnosticsOpen] = (0, import_react.useState)(false);
+  const [bandHover, setBandHover] = (0, import_react.useState)(null);
   const scrollerRef = (0, import_react.useRef)(null);
   const mainBodyRef = (0, import_react.useRef)(null);
   const previousWindowStart = (0, import_react.useRef)(null);
@@ -647,6 +707,9 @@ function ClipLedgerView({ model }) {
   const closeColumn = (index) => setColumns((previous) => previous.slice(0, index));
   const closeAllColumns = () => setColumns([]);
   const pagesByClipOrder = [...snap.pages].sort((left, right) => compareClipRefs(left.ref, right.ref));
+  const bandTotals = { system: 0, raw: 0, checkpoint: 0, protected: 0 };
+  for (const band of snap.surfaceBands) bandTotals[band.kind] += band.tokens;
+  const bandTotalTokens = snap.surfaceBands.reduce((sum, band) => sum + Math.max(0, band.tokens), 0);
   return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
     "div",
     {
@@ -724,6 +787,41 @@ function ClipLedgerView({ model }) {
             snap.surfaceUncertain && !isHostOrder ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "clp-warning", children: "\u5F53\u524D\u7A97\u53E3\u672A\u5305\u542B\u66F4\u65E9\u7684\u6298\u53E0\u7AEF\u70B9\uFF0C\u672C\u5730\u6298\u53E0\u53EF\u80FD\u4E0D\u5B8C\u6574\uFF1B\u53EF\u70B9\u51FB\u300C\u52A0\u8F7D\u66F4\u65E9\u63A5\u53E3\u6D88\u606F\u300D\u6216\u67E5\u770B\u8BCA\u65AD\u3002" }) : null
           ] })
         ] }),
+        snap.surfaceBands.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("section", { className: "clp-band-panel", "data-clp-surface-band": true, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "clp-band-head", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "clp-band-title", children: "\u4F1A\u8BDD\u8868\u9762\u6784\u6210" }),
+            BAND_KINDS.map((kind) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: `clp-band-legend clp-band-legend-${kind}`, children: [
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("i", {}),
+              BAND_LABELS[kind],
+              " ",
+              fmtNum(bandTotals[kind]),
+              " tok"
+            ] }, kind)),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "clp-band-total", children: [
+              "\u5171 ",
+              fmtNum(bandTotalTokens),
+              " tok \xB7 ",
+              snap.surfaceBands.length,
+              " \u8282\u70B9"
+            ] })
+          ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "clp-band-track", "data-clp-band-track": true, role: "img", "aria-label": "\u4F1A\u8BDD\u8868\u9762\u6784\u6210\u8272\u6761", children: snap.surfaceBands.map((band) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+            "div",
+            {
+              className: `clp-band-seg clp-band-seg-${band.kind}`,
+              style: { flexGrow: Math.max(1, band.tokens) },
+              "data-clp-band-kind": band.kind,
+              "data-clp-band-seq": band.seq,
+              "data-clp-band-ref": band.pageRef ?? band.refs.join(","),
+              "data-clp-band-range": band.rangeStartRef && band.rangeEndRef ? `${band.rangeStartRef}\u2192${band.rangeEndRef}` : "",
+              title: bandTitle(band),
+              onMouseEnter: () => setBandHover(band),
+              onMouseLeave: () => setBandHover((current) => current?.seq === band.seq ? null : current)
+            },
+            band.seq
+          )) }),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "clp-band-readout", "data-clp-band-readout": true, children: bandHover ? bandTitle(bandHover) : "\u60AC\u6D6E\u8272\u5757\u67E5\u770B ref / seq / token\uFF1B\u5BBD\u5EA6\u6309 heuristic token \u5360\u6BD4\u3002" })
+        ] }) : null,
         columns.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "clp-col-rail", "data-clp-col-rail": true, children: [
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "clp-mini-label", children: "\u526A\u62A5\u5217" }),
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "button", className: "clp-col-tab clp-col-tab-active", onClick: () => scrollToColumn(0), children: "01 \u63A5\u53E3\u6D88\u606F" }),
@@ -978,6 +1076,27 @@ function parseCheckpointRef(text) {
   const ref = (match?.[1] ?? match?.[2] ?? "").trim();
   return ref === "" ? null : ref;
 }
+var CHECKPOINT_RANGE_REF = "[A-Za-z]+\\d+(?:-\\d+)?";
+function parseCheckpointRangeRefs(text) {
+  const both = [
+    new RegExp(`\u672C\u9875\u66FF\u6389\\s+(${CHECKPOINT_RANGE_REF})\u2013(${CHECKPOINT_RANGE_REF})\\s+\u7684\u65E7\u62A5\u7EB8`, "u"),
+    new RegExp(`(?:^|\\n)\\s*-?\\s*(${CHECKPOINT_RANGE_REF})\u2013(${CHECKPOINT_RANGE_REF})\\s+\u65E7\u62A5`, "u"),
+    new RegExp(`(?:^|\\n)\\s*-\\s*(${CHECKPOINT_RANGE_REF})\u2013(${CHECKPOINT_RANGE_REF})\uFF08(?:\u672C\u9875\u65E7\u62A5|\u65E7\u62A5)`, "u")
+  ];
+  for (const pattern of both) {
+    const match = pattern.exec(text);
+    if (match) return { startRef: match[1].trim(), endRef: match[2].trim() };
+  }
+  const single = [
+    new RegExp(`\u672C\u9875\u66FF\u6389\\s+(${CHECKPOINT_RANGE_REF})\\s+\u7684\u65E7\u62A5\u7EB8`, "u"),
+    new RegExp(`(?:^|\\n)\\s*-?\\s*(${CHECKPOINT_RANGE_REF})\\s+\u65E7\u62A5`, "u")
+  ];
+  for (const pattern of single) {
+    const match = pattern.exec(text);
+    if (match) return { startRef: match[1].trim(), endRef: match[1].trim() };
+  }
+  return {};
+}
 function messageContentOf(event) {
   const data = event.data ?? {};
   if (event.type === "user/message") return data.content;
@@ -1172,6 +1291,94 @@ function buildSurface(events) {
   }
   return { nodes, replacements, uncertain: replacements.some((item) => item.mode === "unresolved") };
 }
+var DEFAULT_PROTECTED_ROUNDS = 3;
+var ESTIMATE_CHARS_PER_TOKEN = 4;
+var ESTIMATE_BLOCK_OVERHEAD = 4;
+var ESTIMATE_ROLE_OVERHEAD = 4;
+function estimateBlockTokens(block) {
+  if (block === null || typeof block !== "object" || Array.isArray(block)) return 0;
+  const record = block;
+  const type = typeof record.type === "string" ? record.type : "";
+  if (type === "text" || type === "reasoning") {
+    const text = typeof record.text === "string" ? record.text : "";
+    return Math.ceil(text.length / ESTIMATE_CHARS_PER_TOKEN) + ESTIMATE_BLOCK_OVERHEAD;
+  }
+  if (type === "tool-call") {
+    const name = typeof record.name === "string" ? record.name : "";
+    const args = typeof record.arguments === "string" ? record.arguments : JSON.stringify(record.arguments ?? "");
+    return Math.ceil(name.length / ESTIMATE_CHARS_PER_TOKEN) + Math.ceil(String(args).length / ESTIMATE_CHARS_PER_TOKEN) + ESTIMATE_BLOCK_OVERHEAD;
+  }
+  try {
+    return ESTIMATE_BLOCK_OVERHEAD + Math.ceil(JSON.stringify(block).length / ESTIMATE_CHARS_PER_TOKEN);
+  } catch {
+    return ESTIMATE_BLOCK_OVERHEAD;
+  }
+}
+function estimateEventTokens(event) {
+  if (event.type === "system/message") {
+    const content2 = event.data?.message?.content;
+    if (!Array.isArray(content2)) return 0;
+    let characters = 0;
+    for (const block of content2) {
+      if (block === null || typeof block !== "object") continue;
+      const record = block;
+      const text = record.type === "text" && typeof record.text === "string" ? record.text.trim() : JSON.stringify(block);
+      if (text.length === 0) continue;
+      if (characters > 0) characters += 2;
+      characters += text.length;
+    }
+    return characters === 0 ? 0 : Math.ceil(characters / ESTIMATE_CHARS_PER_TOKEN) + ESTIMATE_ROLE_OVERHEAD;
+  }
+  const content = messageContentOf(event);
+  if (typeof content === "string") {
+    return content.length === 0 ? 0 : Math.ceil(content.length / ESTIMATE_CHARS_PER_TOKEN) + ESTIMATE_ROLE_OVERHEAD;
+  }
+  if (!Array.isArray(content) || content.length === 0) return 0;
+  let tokens = ESTIMATE_ROLE_OVERHEAD;
+  for (const block of content) tokens += estimateBlockTokens(block);
+  return tokens;
+}
+function isProtectedRoundStart(view) {
+  return view.role === "user" && view.category !== "checkpoint" && view.category !== "nudge" && view.sourceKind !== "runtime-context";
+}
+function protectedStartIndexOf(views, protectedRounds) {
+  if (protectedRounds <= 0) return views.length;
+  let seen = 0;
+  for (let index = views.length - 1; index >= 0; index -= 1) {
+    if (!isProtectedRoundStart(views[index])) continue;
+    seen += 1;
+    if (seen >= protectedRounds) return index;
+  }
+  return views[0]?.role === "system" ? Math.min(1, views.length) : 0;
+}
+function uniqueBandRefs(refs) {
+  if (!refs || refs.length === 0) return [];
+  return [...new Set(refs.map((ref) => ref.trim()).filter((ref) => ref !== ""))];
+}
+function buildSurfaceBands(surfaceViews, pagesByNodeSeq, protectedRounds) {
+  const protectedStart = protectedStartIndexOf(surfaceViews, protectedRounds);
+  return surfaceViews.map((view, index) => {
+    const page = pagesByNodeSeq.get(view.seq);
+    const kind = view.role === "system" || view.category === "system" ? "system" : view.category === "checkpoint" ? "checkpoint" : index >= protectedStart ? "protected" : "raw";
+    return {
+      seq: view.seq,
+      kind,
+      tokens: estimateEventTokens(view.raw),
+      role: view.role,
+      roleLabel: view.roleLabel,
+      category: view.category,
+      sourceKind: view.sourceKind,
+      refs: uniqueBandRefs(view.ctxRefs),
+      ...page === void 0 ? {} : {
+        pageRef: page.ref,
+        pageKind: page.kind,
+        ...page.rangeStartRef === void 0 ? {} : { rangeStartRef: page.rangeStartRef },
+        ...page.rangeEndRef === void 0 ? {} : { rangeEndRef: page.rangeEndRef },
+        ...page.shadowedRange === void 0 ? {} : { shadowedRange: page.shadowedRange }
+      }
+    };
+  });
+}
 function buildSnapshot(binding, history, hostProjection) {
   const window = binding.eventSource.getSnapshot() ?? {};
   const sessionSnap = binding.session.getSnapshot() ?? {};
@@ -1251,10 +1458,39 @@ function buildSnapshot(binding, history, hostProjection) {
     view.checkpointRef = ref;
     view.checkpointKind = kind;
     view.shadowedSeqs = shadowedSeqs;
+    const parsedRange = parseCheckpointRangeRefs(page.pageText || page.summaryText || "");
+    if (parsedRange.startRef !== void 0) page.rangeStartRef = parsedRange.startRef;
+    if (parsedRange.endRef !== void 0) page.rangeEndRef = parsedRange.endRef;
     pages.push(page);
     pagesByNodeSeq.set(view.seq, page);
   }
   pages.sort((a, b) => a.nodeSeq - b.nodeSeq);
+  for (let index = 0; index < pages.length; index += 1) {
+    const page = pages[index];
+    if (page.rangeStartRef === void 0) {
+      const previous = pages.slice(0, index).reverse().find((candidate) => candidate.nodeSeq < page.nodeSeq && !page.shadowedSeqs.includes(candidate.nodeSeq));
+      if (previous !== void 0) page.rangeStartRef = previous.ref;
+    }
+    if (page.rangeStartRef === void 0) {
+      for (const seq of page.shadowedSeqs) {
+        const ref = eventViews.get(seq)?.ctxRefs?.[0]?.trim();
+        if (ref) {
+          page.rangeStartRef = ref;
+          break;
+        }
+      }
+    }
+    if (page.rangeEndRef === void 0) {
+      for (const seq of [...page.shadowedSeqs].reverse()) {
+        const ref = eventViews.get(seq)?.ctxRefs?.[0]?.trim();
+        if (ref) {
+          page.rangeEndRef = ref;
+          break;
+        }
+      }
+    }
+    if (page.rangeEndRef === void 0) page.rangeEndRef = page.rangeStartRef;
+  }
   const pagesByRef = /* @__PURE__ */ new Map();
   for (const page of pages) if (!pagesByRef.has(page.ref)) pagesByRef.set(page.ref, page);
   const shadowedBy = /* @__PURE__ */ new Map();
@@ -1291,6 +1527,8 @@ function buildSnapshot(binding, history, hostProjection) {
     const view = eventViews.get(seq);
     if (view && producesWireMessage(view.raw)) surfaceViews.push(view);
   }
+  const protectedRounds = hostProjection?.protectedRounds !== void 0 && Number.isFinite(hostProjection.protectedRounds) ? Math.max(0, Math.floor(hostProjection.protectedRounds)) : DEFAULT_PROTECTED_ROUNDS;
+  const surfaceBands = buildSurfaceBands(surfaceViews, pagesByNodeSeq, protectedRounds);
   const surfaceMissingSeqs = wireHostOrder ? wireHostOrder.filter((seq) => !eventViews.has(seq)) : [];
   const surfaceTotal = wireHostOrder ? wireHostOrder.length : surfaceViews.length;
   const exactReplacements = surfaceFold.replacements.filter((item) => item.mode === "exact").length;
@@ -1407,6 +1645,8 @@ function buildSnapshot(binding, history, hostProjection) {
     skills: { catalogs: skillCatalogs, loaded: loadedSkills },
     tools,
     surface: surfaceViews,
+    surfaceBands,
+    protectedRounds,
     pages,
     archivedEvents,
     archiveGroups,
@@ -1535,7 +1775,9 @@ var ClipContextModel = class {
             if (clean.some((ref) => ref !== "")) ctxRefs[key] = clean;
           }
         }
-        return { nodes, ctxRefs };
+        const rawProtectedRounds = value.protectedRounds;
+        const protectedRounds = typeof rawProtectedRounds === "number" && Number.isFinite(rawProtectedRounds) && rawProtectedRounds >= 0 ? Math.floor(rawProtectedRounds) : void 0;
+        return { nodes, ctxRefs, ...protectedRounds === void 0 ? {} : { protectedRounds } };
       }
     } catch {
       return void 0;

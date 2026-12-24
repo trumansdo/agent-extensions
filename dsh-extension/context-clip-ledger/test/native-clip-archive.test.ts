@@ -174,4 +174,33 @@ describe("真实 DSH harness 集成（SessionStore / TokenMeter / ToolsService /
       expect(recalled.some((item) => item.content.includes("南京长江大桥"))).toBe(true);
     },
   );
-});
+  it("无 m 编号的消息不伪造编号，范围端点使用传入 ref", () => {
+    expect(hasClip).toBe(true);
+    const payload = {
+      kind: "clip",
+      ref: "c9",
+      rangeStartSeq: 1,
+      rangeEndSeq: 3,
+      rangeStartRef: "c8",
+      rangeEndRef: "m2",
+      originalTokens: 900,
+      targetTokens: 800,
+      modelId: "deepseek-chat",
+      messages: [
+        { seq: 1, ref: "m1", role: "user", content: "必须核对 src/core.ts。", tokens: 40 },
+        {
+          seq: 2,
+          role: "assistant",
+          content: "思考：需要先读配置再决定\n工具调用 read：{\"file_path\":\"src/core.ts\"}",
+          tokens: 80,
+        },
+        { seq: 3, ref: "m2", role: "user", content: "继续执行。", tokens: 20 },
+      ],
+    };
+    const parsed = JSON.parse(engine.generateClip!(JSON.stringify(payload))) as { text: string };
+    expect(parsed.text).toContain("本页替掉 c8–m2");
+    expect(parsed.text).toContain("思考：需要先读配置");
+    expect(parsed.text).toContain("- （助手）：");
+    expect(parsed.text).not.toContain("- m1（助手）");
+    expect(parsed.text).not.toContain("- m2（助手）");
+  });});

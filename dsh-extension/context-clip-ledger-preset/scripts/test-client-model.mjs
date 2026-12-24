@@ -37,8 +37,8 @@ const events = [
   ev(2, "user/message", { role: "user", id: "u1", source: { kind: "user" }, content: [{ type: "text", text: "read file" }] }, { surfaceOp: "append" }),
   ev(3, "tool/result", { turn: 1, step: 1, message: { role: "tool", source: { kind: "tool", callId: "c1" }, toolCallId: "c1", isError: false, content: [{ type: "text", text: "FILE BODY" }] } }, { surfaceOp: "append" }),
   ev(4, "compaction/start", { compactionId: "cmp1", turn: 1 }),
-  ev(5, "compaction/summary", { compactionId: "cmp1", summary: [{ type: "text", text: "下面这页是接续记录。\n<ctx ref=\"R2\" />\n〔留着的话〕\n- FILE BODY" }], rawOutput: [], shadowedRange: { start: 2, end: 3 }, shadowedSeqs: [2, 3], shadowedTokenCount: 123, provider: "context-clip-ledger", model: "clip-rules-v12-rust" }),
-  ev(6, "user/message", { role: "user", id: "cp1", source: { kind: "compact-checkpoint", compactionId: "cmp1" }, content: [{ type: "text", text: "下面这页是接续记录。\n<ctx ref=\"R2\" />\n〔留着的话〕\n- FILE BODY" }] }, { surfaceOp: { op: "replace", startSeq: 2, endSeq: 3 }, sourceEventSeqs: [2, 3] }),
+  ev(5, "compaction/summary", { compactionId: "cmp1", summary: [{ type: "text", text: "下面这页是接续记录。\n<ctx ref=\"R2\" />\n本页替掉 c17–m33 的旧报纸（共 2 期，约 123 token）。\n〔留着的话〕\n- FILE BODY" }], rawOutput: [], shadowedRange: { start: 2, end: 3 }, shadowedSeqs: [2, 3], shadowedTokenCount: 123, provider: "context-clip-ledger", model: "clip-rules-v12-rust" }),
+  ev(6, "user/message", { role: "user", id: "cp1", source: { kind: "compact-checkpoint", compactionId: "cmp1" }, content: [{ type: "text", text: "下面这页是接续记录。\n<ctx ref=\"R2\" />\n本页替掉 c17–m33 的旧报纸（共 2 期，约 123 token）。\n〔留着的话〕\n- FILE BODY" }] }, { surfaceOp: { op: "replace", startSeq: 2, endSeq: 3 }, sourceEventSeqs: [2, 3] }),
   ev(7, "compaction/end", { compactionId: "cmp1", turn: 1 }),
   ev(8, "request/header", { reason: "initial", header: { config: { provider: "p", model: "m", maxTokens: 1000 }, tools: [{ name: "read", description: "Read file", parameters: { type: "object" } }, { name: "skill", description: "Load skill", parameters: { type: "object" } }] } }),
   ev(9, "user/message", { role: "user", id: "u2", source: { kind: "skill-catalog", form: "catalog", entries: [{ name: "ast-grep", description: "AST search" }] }, content: [{ type: "text", text: "SKILL CATALOG TEXT" }] }, { surfaceOp: "append" }),
@@ -67,6 +67,10 @@ assert.equal(snap.pages[0].ref, "R2");
 assert.equal(snap.pages[0].kind, "rebase");
 assert.equal(snap.pages[0].model, "clip-rules-v12-rust");
 assert.equal(snap.pages[0].shadowedTokenCount, 123);
+assert.equal(snap.pages[0].rangeStartRef, "c17");
+assert.equal(snap.pages[0].rangeEndRef, "m33");
+assert.equal(snap.protectedRounds, 3);
+assert.deepEqual(snap.surfaceBands.map((band) => [band.seq, band.kind]), [[1, "system"], [6, "checkpoint"], [9, "protected"], [10, "protected"]]);
 assert.deepEqual(snap.pages[0].shadowedSeqs, [2, 3]);
 assert.deepEqual(snap.archivedEvents.map((view) => view.seq), [3, 2]);
 assert.deepEqual(snap.system.sections.map((section) => section.name), ["harness:identity", "skill:guidance", "context-clip-ledger"]);
@@ -223,5 +227,44 @@ olderModel.unmount();
   const legacyCheckpoint = legacySnap.surface.find((view) => view.seq === 4);
   assert.equal(legacyCheckpoint.category, "checkpoint", "source kind still displays as a checkpoint message");
   assert.equal(legacyCheckpoint.checkpointRef, undefined, "never fall back to event seq as a clip ref");
+}
+// Surface color bands: every node one block, token estimate width, protected boundary from host projection.
+{
+  const bEvents = [
+    ev(1, "system/message", { message: { role: "system", content: [{ type: "text", text: "sys prompt" }] } }, { surfaceOp: "append" }),
+    ev(2, "user/message", { role: "user", id: "bu1", source: { kind: "user" }, content: [{ type: "text", text: "round one user" }] }, { surfaceOp: "append" }),
+    ev(3, "assistant/message", { turn: 1, step: 1, message: { role: "assistant", source: { kind: "model" }, id: "ba1", content: [{ type: "text", text: "round one answer" }] } }, { surfaceOp: "append" }),
+    ev(4, "user/message", { role: "user", id: "bu2", source: { kind: "user" }, content: [{ type: "text", text: "round two user" }] }, { surfaceOp: "append" }),
+    ev(5, "assistant/message", { turn: 2, step: 1, message: { role: "assistant", source: { kind: "model" }, id: "ba2", content: [{ type: "text", text: "round two answer with much more text ".repeat(4) }] } }, { surfaceOp: "append" }),
+  ];
+  const bWindow = { entries: bEvents.map((event) => ({ type: "event", event })), hasMore: false, revision: 1 };
+  const bBinding = {
+    sessionId: "session-bands",
+    eventSource: { getSnapshot: () => bWindow, subscribe: () => () => {} },
+    session: {
+      getSnapshot: () => ({ hasMore: false, loadingOlder: false, historyLoadStatus: "idle", running: false }),
+      subscribe: () => () => {},
+      loadOlder: async () => {},
+      projections: {
+        faceOf: (key) => key === "clipLedgerSurface"
+          ? { getSnapshot: () => ({ nodes: [1, 2, 3, 4, 5], ctxRefs: {}, protectedRounds: 1 }), subscribe: () => () => {} }
+          : { getSnapshot: () => undefined, subscribe: () => () => {} },
+      },
+    },
+  };
+  const bSnap = new ClipContextModel(bBinding).getSnapshot();
+  assert.equal(bSnap.protectedRounds, 1);
+  assert.deepEqual(bSnap.surfaceBands.map((band) => [band.seq, band.kind]), [
+    [1, "system"],
+    [2, "raw"],
+    [3, "raw"],
+    [4, "protected"],
+    [5, "protected"],
+  ]);
+  assert.ok(bSnap.surfaceBands.every((band) => band.tokens > 0), "every node gets a positive token estimate");
+  assert.ok(
+    bSnap.surfaceBands.at(-1).tokens > bSnap.surfaceBands[3].tokens,
+    "longer node has a larger token estimate for width",
+  );
 }
 console.log(JSON.stringify({ ok: true, foldCases: 12, liveUpdate: true, manualLoadOlder: true, noAutoPaging: true, hostProjection: true, projectGuidedCatchUp: true }, null, 2));

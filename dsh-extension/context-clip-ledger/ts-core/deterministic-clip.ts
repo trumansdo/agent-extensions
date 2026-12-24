@@ -494,6 +494,18 @@ function summarizeToolResult(name: string, argsRaw: string | undefined, content:
   return summary ?? summarizeGenericTool(name, args) ?? summarizeContentHint(name, content);
 }
 
+function messageRefPrefix(ref: string | undefined): string {
+  const clean = ref?.trim();
+  return clean ? `- ${clean}（` : "- （";
+}
+
+function resolvedRangeLabel(startRef: string | undefined, endRef: string | undefined): string {
+  const start = startRef?.trim() || "";
+  const end = endRef?.trim() || "";
+  if (start && end) return start === end ? start : `${start}–${end}`;
+  return start || end || "本段旧报";
+}
+
 function extractCandidates(
   messages: readonly ClipSourceMessage[],
   ref: string,
@@ -502,9 +514,13 @@ function extractCandidates(
 ): Candidate[] {
   const raw: Candidate[] = [];
   let order = 0;
+  const firstRangeRef = messages.find((message) => message.ref?.trim())?.ref?.trim() || "";
+  const lastRangeRef = [...messages].reverse().find((message) => message.ref?.trim())?.ref?.trim() || "";
+  const resolvedStart = rangeStartRef?.trim() || firstRangeRef;
+  const resolvedEnd = rangeEndRef?.trim() || lastRangeRef || resolvedStart;
   messages.forEach((message, index) => {
     const seq = message.seq;
-    const msgRef = message.ref?.trim() || `m${index + 1}`;
+    const refPrefix = messageRefPrefix(message.ref);
     const role = message.role;
     if (role === "system") return;
     const tokens = Math.max(0, Math.floor(message.tokens ?? 0));
@@ -519,7 +535,7 @@ function extractCandidates(
           seq,
           order: order++,
           score: 720 + Math.min(20, index),
-          line: `- ${msgRef}（${label}${suffix}）：${summary}`,
+          line: `${refPrefix}${label}${suffix}）：${summary}`,
         });
       } else {
         raw.push({
@@ -527,7 +543,7 @@ function extractCandidates(
           seq,
           order: order++,
           score: 360 + Math.min(20, index),
-          line: `- ${msgRef}（${label}${suffix}）：原文收进档案馆，需要时调阅。`,
+          line: `${refPrefix}${label}${suffix}）：原文收进档案馆，需要时调阅。`,
         });
       }
       const errorLines = splitFragments(message.content)
@@ -539,7 +555,7 @@ function extractCandidates(
           seq,
           order: order++,
           score: 780,
-          line: `- ${msgRef}（${label}）：${line}`,
+          line: `${refPrefix}${label}）：${line}`,
         });
       }
       return;
@@ -595,7 +611,7 @@ function extractCandidates(
           seq,
           order: order++,
           score: 260,
-          line: `- ${msgRef}（${roleLabel(role)}）：原文收进档案馆，需要时调阅。`,
+          line: `${refPrefix}${roleLabel(role)}）：原文收进档案馆，需要时调阅。`,
         });
       }
       return;
@@ -606,7 +622,7 @@ function extractCandidates(
         seq,
         order: order++,
         score: scoreFragment(fragment, role, index),
-        line: `- ${msgRef}（${roleLabel(role)}）：${fragment}`,
+        line: `${refPrefix}${roleLabel(role)}）：${fragment}`,
       });
     }
   });
@@ -635,7 +651,9 @@ function extractCandidates(
     seq: messages[0]?.seq ?? 0,
     order: order++,
     score: 340,
-    line: `- ${rangeStartRef?.trim() || messages[0]?.ref?.trim() || "m1"}–${rangeEndRef?.trim() || messages[messages.length - 1]?.ref?.trim() || `m${Math.max(1, messages.length)}`}（本页旧报）：整段都收进档案馆，调阅编号 "${ref}"。`,
+    line: resolvedStart || resolvedEnd
+      ? `- ${resolvedRangeLabel(resolvedStart, resolvedEnd)}（本页旧报）：整段都收进档案馆，调阅编号 "${ref}"。`
+      : `- （本页旧报）：整段都收进档案馆，调阅编号 "${ref}"。`,
   });
   return all;
 }
@@ -662,13 +680,19 @@ export function generateDeterministicClip(input: ClipGeneratorInput): GeneratedC
   const messages = input.messages.filter((message) => message.content.trim().length > 0);
   if (messages.length === 0) return null;
 
-  const rangeStartRef = input.rangeStartRef?.trim() || messages[0]?.ref?.trim() || "m1";
-  const rangeEndRef = input.rangeEndRef?.trim() || messages[messages.length - 1]?.ref?.trim() || rangeStartRef;
+  const firstRangeRef = messages.find((message) => message.ref?.trim())?.ref?.trim() || "";
+  const lastRangeRef = [...messages].reverse().find((message) => message.ref?.trim())?.ref?.trim() || "";
+  const rangeStartRef = input.rangeStartRef?.trim() || firstRangeRef;
+  const rangeEndRef = input.rangeEndRef?.trim() || lastRangeRef || rangeStartRef;
+  const rangeLabel = resolvedRangeLabel(rangeStartRef, rangeEndRef);
   const target = Math.max(24, Math.floor(input.targetTokens));
-  const header = `本页替掉 ${rangeStartRef}–${rangeEndRef} 的旧报纸（共 ${messages.length} 期，约 ${input.originalTokens} token）。`;
-  const guideFull =
-    `被折走的内容没有丢：用 ctx_recall 调阅本页（refs 填 "${input.ref}"），` +
-    `或按 m 编号（如 ${rangeStartRef}）取回；也可用 ctx_index 搜关键词。`;
+  const header = rangeStartRef || rangeEndRef
+    ? `本页替掉 ${rangeLabel} 的旧报纸（共 ${messages.length} 期，约 ${input.originalTokens} token）。`
+    : `本页替掉本段旧报（共 ${messages.length} 期，约 ${input.originalTokens} token）。`;
+  const guideFull = rangeStartRef
+    ? `被折走的内容没有丢：用 ctx_recall 调阅本页（refs 填 "${input.ref}"），` +
+      `或按 m 编号（如 ${rangeStartRef}）取回；也可用 ctx_index 搜关键词。`
+    : `被折走的内容没有丢：用 ctx_recall 调阅本页（refs 填 "${input.ref}"）；也可用 ctx_index 搜关键词。`;
   const guideShort = `调阅：ctx_recall refs=["${input.ref}"]。`;
   const chooseGuide = (): string =>
     input.countTokens(header + "\n" + guideFull) <= Math.max(48, Math.floor(target * 0.5))
@@ -676,7 +700,7 @@ export function generateDeterministicClip(input: ClipGeneratorInput): GeneratedC
       : guideShort;
   const guide = chooseGuide();
 
-  const candidates = extractCandidates(messages, input.ref, rangeStartRef, rangeEndRef).sort(byPriority);
+  const candidates = extractCandidates(messages, input.ref, rangeStartRef || undefined, rangeEndRef || undefined).sort(byPriority);
   const selected: Candidate[] = [];
   let hasKeepSection = false;
   let hasPointerSection = false;

@@ -6,8 +6,8 @@
 //   - 编号映射以 DSH 原生 plugin record（ignorable）写入 session log，不另建文件/库；
 //     关闭恢复时 DSH 重放该 projection，同一 message 得到同一编号。
 //   - 编号格式：前缀 + 每前缀独立自增数字，如 m1、m2；每个前缀都从 1 开始。
-//   - 标签统一放在 text block 开头；无 text 时在 reasoning 之后、tool-call 之前补一个编号块，
-//     并同步镜像 assistant 的 replayState.blocks，保证块数与类型逐下标对齐。
+//   - 只给已有 text block 注入编号并分配 m 编号；无 text 的消息不补块、不分配编号、
+//     不改 replayState，剪报/召回通过剪报页 ref + 连续 seq 范围覆盖。
 //   - 剪报源与档案馆渲染全部内容块（text/reasoning/tool-call/图片），不丢消息。
 //   - 恢复时从最新消息倒序扫描每个前缀已编号的最大值，next = max + 1。
 //   - 不回填未编号的旧消息；system prompt 永不编号。
@@ -15,7 +15,7 @@
 import { SessionSeq } from "@deepseek-ai/dsh-session";
 import type { Session, SessionEvent } from "@deepseek-ai/dsh-session";
 import type { SessionMessageProjection } from "@deepseek-ai/dsh-session/types";
-import type { ContentBlock, Message, TextBlock } from "@deepseek-ai/dsh-llm";
+import type { Message, TextBlock } from "@deepseek-ai/dsh-llm";
 import { appendPluginRecord } from "@deepseek-ai/dsh-session-store";
 
 export const TEXT_REF_PREFIX = "m";
@@ -107,7 +107,7 @@ interface ReplayEnvelopeLike {
 /**
  * 只接受与 content 块一一对齐、且来自已知适配器的 replay 信封。
  * DeepSeek Messages 与 pi-ai 都按 content 下标校验 replay block 数量与类型；
- * 结构改动必须同步镜像，否则会触发 replay 降级。
+ * 我们不再对 assistant content 做结构增删，只在文本被改时移除失效的 textSignature。
  */
 function parseBlockAlignedReplayState(value: unknown, contentLength: number): ReplayEnvelopeLike | null {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
@@ -131,7 +131,7 @@ function parseBlockAlignedReplayState(value: unknown, contentLength: number): Re
 function patchReplaySource(
   source: unknown,
   originalContentLength: number,
-  edit: { readonly insertAt: number | null; readonly modifiedTextIndexes: ReadonlySet<number> },
+  modifiedTextIndexes: ReadonlySet<number>,
 ): unknown {
   if (source === null || typeof source !== "object" || Array.isArray(source)) return source;
   const src = source as Record<string, unknown>;
@@ -141,7 +141,7 @@ function patchReplaySource(
 
   let changed = false;
   const blocks: ReplayBlockLike[] = envelope.blocks.map((block, index) => {
-    if (edit.modifiedTextIndexes.has(index) && block.type === "text" && "textSignature" in block) {
+    if (modifiedTextIndexes.has(index) && block.type === "text" && "textSignature" in block) {
       changed = true;
       const rest: Record<string, unknown> = { ...block };
       delete rest.textSignature;
@@ -149,11 +149,6 @@ function patchReplaySource(
     }
     return block;
   });
-  if (edit.insertAt !== null) {
-    const at = Math.max(0, Math.min(edit.insertAt, blocks.length));
-    blocks.splice(at, 0, { type: "text" });
-    changed = true;
-  }
   if (!changed) return source;
   return {
     ...src,
@@ -250,55 +245,26 @@ function rawMessageOfEvent(event: SessionEvent): Message | undefined {
   }
 }
 
-function isReasoningBlock(block: unknown): boolean {
-  return block !== null
-    && typeof block === "object"
-    && (block as { type?: unknown }).type === "reasoning";
-}
-
 function applyRefsToMessage(message: Message, refs: readonly string[]): Message {
-  if (refs.length === 0) return message;
-  const syntheticText = (): ContentBlock => ({ type: "text", text: `<ctx ref="${refs[0]!}" />` });
-  if (!Array.isArray(message.content)) {
-    const content = [syntheticText()];
-    const source = (message as { source?: unknown }).source;
-    const patchedSource = message.role === "assistant"
-      ? patchReplaySource(source, 0, { insertAt: 0, modifiedTextIndexes: new Set<number>() })
-      : source;
-    const next = { ...message, content } as Message;
-    if (message.role === "assistant" && patchedSource !== source) {
-      (next as { source?: unknown }).source = patchedSource;
-    }
-    return next;
-  }
-
+  if (refs.length === 0 || !Array.isArray(message.content)) return message;
   const originalContent = message.content;
-  const textCount = textBlocksOf(message).length;
+  // 只给本来就存在的 text block 注入编号；绝不补合成块、绝不动 reasoning / tool-call。
+  // 没有 text block 的消息不分配 m 编号：它通过剪报页 ref + 连续 seq 范围进入剪报和档案馆。
+  if (textBlocksOf(message).length === 0) return message;
+
   const modifiedTextIndexes = new Set<number>();
-  let insertAt: number | null = null;
-  let tagged: ContentBlock[];
-  if (textCount > 0) {
-    let textIndex = 0;
-    tagged = originalContent.map((block, index) => {
-      if (!isTextBlock(block)) return block;
-      const ref = refs[Math.min(textIndex, refs.length - 1)]!;
-      modifiedTextIndexes.add(index);
-      textIndex += 1;
-      return { ...block, text: prefixCtxTag(block.text, ref) };
-    });
-  } else {
-    // 安全锚点：跳过前导 reasoning，在第一个实际内容块（或 tool-call）之前
-    // 插入编号 text block；这样 reasoning 仍在最前，tool-call 仍在最后，
-    // 也不会破坏 tool_use → tool_result 的紧邻配对。
-    const firstNonReasoning = originalContent.findIndex((block) => !isReasoningBlock(block));
-    insertAt = firstNonReasoning === -1 ? originalContent.length : firstNonReasoning;
-    tagged = [...originalContent];
-    tagged.splice(insertAt, 0, syntheticText());
-  }
+  let textIndex = 0;
+  const tagged = originalContent.map((block, index) => {
+    if (!isTextBlock(block)) return block;
+    const ref = refs[Math.min(textIndex, refs.length - 1)]!;
+    modifiedTextIndexes.add(index);
+    textIndex += 1;
+    return { ...block, text: prefixCtxTag(block.text, ref) };
+  });
 
   const source = (message as { source?: unknown }).source;
   const patchedSource = message.role === "assistant"
-    ? patchReplaySource(source, originalContent.length, { insertAt, modifiedTextIndexes })
+    ? patchReplaySource(source, originalContent.length, modifiedTextIndexes)
     : source;
   const next = { ...message, content: tagged } as Message;
   if (message.role === "assistant" && patchedSource !== source) {
@@ -444,6 +410,12 @@ function applySessionTextRefs(
       output.push(message);
       return;
     }
+    const textCount = textBlocksOf(message).length;
+    if (textCount === 0) {
+      // 无 text block 不分配 m 编号、不改内容；剪报/召回按连续范围覆盖。
+      output.push(message);
+      return;
+    }
     const key = messageKey(message, state);
     const id = (message as { id?: unknown }).id;
     const seq = typeof id === "string" && id !== ""
@@ -480,7 +452,7 @@ function applySessionTextRefs(
       return;
     }
 
-    const count = Math.max(1, textBlocksOf(message).length);
+    const count = textCount;
     const refs = Array.from({ length: count }, () => nextRef(state, TEXT_REF_PREFIX));
     state.assignments.set(key, refs);
     if (seq !== undefined) recordSeqRefs(state, seq, refs);
@@ -596,6 +568,8 @@ export function textRefsForSessionSeq(session: Session, seq: number): readonly s
     // detached/fake session
   }
   if (raw === undefined || raw.role === "system") return [];
+  const textCount = textBlocksOf(raw).length;
+  if (textCount === 0) return [];
 
   const rawRefs = extractMRefs(raw);
   if (rawRefs !== null && new Set(rawRefs).size === rawRefs.length) {
@@ -603,7 +577,7 @@ export function textRefsForSessionSeq(session: Session, seq: number): readonly s
     return rawRefs;
   }
 
-  const count = Math.max(1, textBlocksOf(raw).length);
+  const count = textCount;
   const refs = Array.from({ length: count }, () => nextRef(state, TEXT_REF_PREFIX));
   recordSeqRefs(state, seq, refs);
   const key = messageKey(raw, state);

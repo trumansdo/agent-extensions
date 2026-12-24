@@ -2301,36 +2301,52 @@ pub(crate) fn summarize_tool_work(
     summarize_tool_result(name, &args, content)
 }
 
-fn clip_message_ref(message: &ClipMessage, index: usize) -> String {
-    let value = message
+fn clip_message_ref(message: &ClipMessage) -> Option<String> {
+    message
         .ctx_ref
         .as_deref()
         .map(str::trim)
         .filter(|value| !value.is_empty())
-        .map(str::to_string);
-    value.unwrap_or_else(|| format!("m{}", index + 1))
+        .map(str::to_string)
+}
+
+fn message_ref_prefix(msg_ref: Option<&str>) -> String {
+    match msg_ref {
+        Some(value) if !value.is_empty() => format!("- {}（", value),
+        _ => "- （".to_string(),
+    }
+}
+
+fn resolved_range_label(start: &str, end: &str) -> String {
+    match (start.trim().is_empty(), end.trim().is_empty()) {
+        (false, false) => format!("{}–{}", start.trim(), end.trim()),
+        (false, true) => start.trim().to_string(),
+        (true, false) => end.trim().to_string(),
+        (true, true) => String::new(),
+    }
 }
 
 fn resolved_range_refs(input: &ClipInput, messages: &[ClipMessage]) -> (String, String) {
+    let first_ref = messages.iter().find_map(|message| clip_message_ref(message));
+    let last_ref = messages.iter().rev().find_map(|message| clip_message_ref(message));
     let start = input
         .range_start_ref
         .as_deref()
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_string)
-        .or_else(|| messages.first().map(|message| clip_message_ref(message, 0)))
-        .unwrap_or_else(|| "m1".to_string());
+        .or(first_ref)
+        .unwrap_or_default();
     let end = input
         .range_end_ref
         .as_deref()
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_string)
-        .or_else(|| messages.last().map(|message| clip_message_ref(message, messages.len().saturating_sub(1))))
+        .or(last_ref)
         .unwrap_or_else(|| start.clone());
     (start, end)
 }
-
 fn extract_candidates(
     input: &ClipInput,
     messages: &[ClipMessage],
@@ -2341,7 +2357,8 @@ fn extract_candidates(
 
     for (index, message) in messages.iter().enumerate() {
         let seq = message.seq;
-        let msg_ref = clip_message_ref(message, index);
+        let msg_ref = clip_message_ref(message);
+        let ref_prefix = message_ref_prefix(msg_ref.as_deref());
         let role = message.role.as_str();
         if role == "system" {
             continue;
@@ -2360,7 +2377,7 @@ fn extract_candidates(
             let args = parse_tool_args(message.tool_args.as_deref());
             let tool_name = message.tool_name.as_deref().unwrap_or("");
             if let Some(summary) = summarize_tool_result(tool_name, &args, &message.content) {
-                let rendered = format!("- {}（{}{}）：{}", msg_ref, label, token_note, summary);
+                let rendered = format!("{}{}{}）：{}", ref_prefix, label, token_note, summary);
                 let score = 620 + (index as i32).min(20);
                 push_candidate(
                     &mut raw,
@@ -2374,8 +2391,8 @@ fn extract_candidates(
                 );
             } else {
                 let pointer_line = format!(
-                    "- {}（{}{}）：原文收进档案馆，需要时调阅。",
-                    msg_ref, label, token_note
+                    "{}{}{}）：原文收进档案馆，需要时调阅。",
+                    ref_prefix, label, token_note
                 );
                 push_candidate(
                     &mut raw,
@@ -2389,7 +2406,7 @@ fn extract_candidates(
                 );
             }
             for line in tool_error_lines(&message.content) {
-                let rendered = format!("- {}（{}）：{}", msg_ref, label, line);
+                let rendered = format!("{}{}）：{}", ref_prefix, label, line);
                 let score = score_fragment(&line, "tool", index, false, &[]);
                 push_candidate(
                     &mut raw,
@@ -2496,9 +2513,9 @@ fn extract_candidates(
         let blocks = code_blocks(&message.content, profile);
         for block in &blocks {
             let title = if block.truncated {
-                format!("- {}（代码 · {}，节选）：", msg_ref, block.lang)
+                format!("{}代码 · {}，节选）：", ref_prefix, block.lang)
             } else {
-                format!("- {}（代码 · {}）：", msg_ref, block.lang)
+                format!("{}代码 · {}）：", ref_prefix, block.lang)
             };
             let rendered = format!("{}\n{}", title, block.text);
             let score = score_fragment(&block.text, role, index, true, &keywords);
@@ -2523,7 +2540,7 @@ fn extract_candidates(
             if is_repetitive_filler(fragment) {
                 continue;
             }
-            let rendered = format!("- {}（{}）：{}", msg_ref, role_label(role), fragment);
+            let rendered = format!("{}{}）：{}", ref_prefix, role_label(role), fragment);
             let score = score_fragment(fragment, role, index, false, &keywords);
             push_candidate(
                 &mut raw,
@@ -2539,8 +2556,8 @@ fn extract_candidates(
 
         if fragments.is_empty() && blocks.is_empty() && !message.content.trim().is_empty() {
             let pointer_line = format!(
-                "- {}（{}）：原文收进档案馆，需要时调阅。",
-                msg_ref,
+                "{}{}）：原文收进档案馆，需要时调阅。",
+                ref_prefix,
                 role_label(role)
             );
             push_candidate(
@@ -2569,14 +2586,18 @@ fn extract_candidates(
         );
     }
     let (first_ref, last_ref) = resolved_range_refs(input, messages);
+    let range_label = resolved_range_label(&first_ref, &last_ref);
     let display_ref = cap_chars(input.page_ref.trim(), 96);
-    let page_pointer = if input.target_tokens < 256 {
-        format!("- {}–{}（旧报 \"{}\"）", first_ref, last_ref, display_ref)
+    let page_pointer = if range_label.is_empty() {
+        if input.target_tokens < 256 {
+            format!("- （旧报 \"{}\"）", display_ref)
+        } else {
+            format!("- （本页旧报，调阅 \"{}\"）。", display_ref)
+        }
+    } else if input.target_tokens < 256 {
+        format!("- {}（旧报 \"{}\"）", range_label, display_ref)
     } else {
-        format!(
-            "- {}–{}（本页旧报，调阅 \"{}\"）。",
-            first_ref, last_ref, display_ref
-        )
+        format!("- {}（本页旧报，调阅 \"{}\"）。", range_label, display_ref)
     };
     push_candidate(
         &mut raw,
@@ -3082,23 +3103,36 @@ pub fn generate_clip(tokenizer: &Tokenizer, input_json: &str) -> Result<String, 
     candidates.sort_by(priority);
 
     let (range_start_ref, range_end_ref) = resolved_range_refs(&input, &messages);
+    let range_label = resolved_range_label(&range_start_ref, &range_end_ref);
     let target = input.target_tokens as usize;
     let display_ref = cap_chars(input.page_ref.trim(), 96);
-    let header = if target < 256 {
-        format!("{}–{} 旧报", range_start_ref, range_end_ref)
+    let header = if range_label.is_empty() {
+        format!(
+            "本页替掉本段旧报（共 {} 期，约 {} token）。",
+            messages.len(),
+            input.original_tokens
+        )
+    } else if target < 256 {
+        format!("{} 旧报", range_label)
     } else {
         format!(
-            "本页替掉 {}–{} 的旧报纸（共 {} 期，约 {} token）。",
-            range_start_ref,
-            range_end_ref,
+            "本页替掉 {} 的旧报纸（共 {} 期，约 {} token）。",
+            range_label,
             messages.len(),
             input.original_tokens
         )
     };
-    let guide_full = format!(
-        "被折走的内容没有丢：用 ctx_recall 调阅本页（refs 填 \"{}\"），或按 m 编号（如 {}）取回；也可用 ctx_index 搜关键词。",
-        display_ref, range_start_ref
-    );
+    let guide_full = if range_start_ref.trim().is_empty() {
+        format!(
+            "被折走的内容没有丢：用 ctx_recall 调阅本页（refs 填 \"{}\"）；也可用 ctx_index 搜关键词。",
+            display_ref
+        )
+    } else {
+        format!(
+            "被折走的内容没有丢：用 ctx_recall 调阅本页（refs 填 \"{}\"），或按 m 编号（如 {}）取回；也可用 ctx_index 搜关键词。",
+            display_ref, range_start_ref
+        )
+    };
     let guide_short = format!("调阅：ctx_recall refs=[\"{}\"]。", display_ref);
     let guide_ultra = format!("ctx_recall refs=[\"{}\"]", display_ref);
     let header_tokens = count_tokens(tokenizer, &input.model_id, &header)? as usize;
@@ -3523,7 +3557,7 @@ mod tests {
             text
         );
         let mut user_fragments = 0usize;
-        for line in text.lines().filter(|line| line.starts_with("- m1（用户）")) {
+        for line in text.lines().filter(|line| line.starts_with("- （用户）")) {
             let (_, fragment) = line.split_once('：').expect("fragment separator");
             assert!(
                 content.contains(fragment),
@@ -4205,12 +4239,36 @@ mod tests {
             text
         );
         assert!(
-            text.contains("m1（用户）"),
+            text.contains("- （用户）：必须保持零模型与字节一致"),
             "first occurrence should remain: {}",
             text
         );
+        assert!(!text.contains("- m1（用户）"), "untagged message must not get a fabricated m ref: {}", text);
     }
 
+    #[test]
+    fn untagged_messages_do_not_get_fabricated_m_refs() {
+        let tokenizer = Tokenizer::new(&EngineConfig::default());
+        let payload = serde_json::json!({
+            "kind": "clip", "ref": "c9", "rangeStartSeq": 1, "rangeEndSeq": 3,
+            "rangeStartRef": "c8", "rangeEndRef": "m2",
+            "originalTokens": 900, "targetTokens": 800, "modelId": "deepseek-chat",
+            "messages": [
+                { "seq": 1, "ref": "m1", "role": "user", "content": "必须核对 src/core.ts。", "tokens": 40 },
+                { "seq": 2, "role": "assistant", "content": "思考：需要先读配置再决定\n工具调用 read：{\"file_path\":\"src/core.ts\"}", "tokens": 80 },
+                { "seq": 3, "ref": "m2", "role": "user", "content": "继续执行。", "tokens": 20 }
+            ]
+        });
+        let parsed: Value =
+            serde_json::from_str(&generate_clip(&tokenizer, &payload.to_string()).expect("clip"))
+                .expect("json");
+        let text = parsed["text"].as_str().expect("text");
+        assert!(text.contains("本页替掉 c8–m2"), "{}", text);
+        assert!(text.contains("思考：需要先读配置"), "{}", text);
+        assert!(text.contains("- （助手）："), "{}", text);
+        assert!(!text.contains("- m1（助手）"), "{}", text);
+        assert!(!text.contains("- m2（助手）"), "{}", text);
+    }
     #[test]
     fn long_single_line_function_bodies_are_elided_in_five_languages() {
         let tokenizer = Tokenizer::new(&EngineConfig::default());

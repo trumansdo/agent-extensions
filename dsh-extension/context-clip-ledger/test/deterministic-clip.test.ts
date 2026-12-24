@@ -177,4 +177,20 @@ describe("确定性剪报生成器", () => {
     const generated = generateDeterministicClip(input(messages, 400))!;
     expect(generated.text).not.toContain("SYSTEM-PROMPT-MUST-NOT-LEAK");
     expect(generated.text).toContain("不要改测试");
+  });  it("无 m 编号的消息不伪造编号：仍按连续范围进入剪报，范围端点使用范围 ref", () => {
+    const messages: ClipSourceMessage[] = [
+      { seq: 10, ref: "m1", role: "user", content: "必须核对 src/core.ts。", tokens: 40 },
+      { seq: 11, role: "assistant", content: "思考：需要先读配置再决定\n工具调用 read：{\"file_path\":\"src/core.ts\"}", tokens: 80 },
+      { seq: 12, ref: "m2", role: "user", content: "继续执行。", tokens: 20 },
+    ];
+    const generated = generateDeterministicClip({
+      ...input(messages, 800),
+      rangeStartRef: "c8",
+      rangeEndRef: "m2",
+    })!;
+    expect(generated.text).toContain("本页替掉 c8–m2");
+    expect(generated.text).toContain("思考：需要先读配置");
+    expect(generated.text).toContain("- （助手）：");
+    expect(generated.text).not.toContain("- m1（助手）");
+    expect(generated.text).not.toContain("- m2（助手）");
   });});

@@ -1,7 +1,7 @@
 /** Main conversation view: real API message order plus recursively expandable clipping columns. */
 import * as React from 'react';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import type { BlockView, CheckpointView, ClipContextSnapshot, ClipContextModel, EventView, PageKind } from './model.ts';
+import type { BlockView, CheckpointView, ClipContextSnapshot, ClipContextModel, EventView, PageKind, SurfaceBandKind, SurfaceBandView } from './model.ts';
 
 const CLIP_REF_RE = /^(?:R\d+(?:-\d+)?|seg\d+(?:-\d+)?|c\d+|fc\d+)$/i;
 
@@ -24,6 +24,24 @@ const CSS = `
 .clp-toolbar-btn:disabled{opacity:.55;cursor:default}
 .clp-toolbar-btn:focus-visible,.clp-close-btn:focus-visible,.clp-nested-btn:focus-visible,.clp-clip-cta:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#2563eb);outline-offset:1px}
 .clp-subline{flex:0 0 100%;font-size:11px;color:var(--dsw-alias-label-tertiary,#777);display:flex;flex-wrap:wrap;gap:2px 10px;align-items:center}
+.clp-band-panel{flex:none;margin:8px 12px 0;padding:8px 10px;border:1px solid var(--dsw-alias-border-secondary,rgba(127,127,127,.28));border-radius:8px;background:var(--dsw-alias-bg-layer-2,rgba(127,127,127,.04))}
+.clp-band-head{display:flex;align-items:center;gap:4px 10px;flex-wrap:wrap;margin-bottom:6px}
+.clp-band-title{font-size:11px;font-weight:700;color:var(--dsw-alias-label-primary,#222)}
+.clp-band-legend{display:inline-flex;align-items:center;gap:4px;font-size:10px;color:var(--dsw-alias-label-secondary,#555);font-variant-numeric:tabular-nums}
+.clp-band-legend i{display:inline-block;width:9px;height:9px;border-radius:2px}
+.clp-band-legend-system i{background:#64748b}
+.clp-band-legend-raw i{background:#22c55e}
+.clp-band-legend-checkpoint i{background:#f59e0b}
+.clp-band-legend-protected i{background:#3b82f6}
+.clp-band-total{margin-left:auto;font-size:10px;color:var(--dsw-alias-label-tertiary,#777);font-variant-numeric:tabular-nums}
+.clp-band-track{display:flex;width:100%;height:20px;border-radius:5px;overflow:hidden;background:rgba(127,127,127,.12);border:1px solid var(--dsw-alias-border-secondary,rgba(127,127,127,.28))}
+.clp-band-seg{flex-basis:0;min-width:1px;height:100%;box-shadow:inset -1px 0 0 rgba(255,255,255,.35);transition:filter .1s}
+.clp-band-seg:hover{filter:brightness(1.14)}
+.clp-band-seg-system{background:#64748b}
+.clp-band-seg-raw{background:#22c55e}
+.clp-band-seg-checkpoint{background:#f59e0b}
+.clp-band-seg-protected{background:#3b82f6}
+.clp-band-readout{margin-top:4px;min-height:15px;font-size:10.5px;color:var(--dsw-alias-label-secondary,#555);font-family:"Cascadia Code",Consolas,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .clp-error{padding:3px 7px;border:1px solid var(--dsw-alias-state-error-primary,#c62828);border-radius:5px;color:var(--dsw-alias-state-error-primary,#c62828);font-size:11px;display:inline-flex;gap:7px;align-items:center}
 .clp-warning{color:var(--dsw-alias-state-warning-primary,#a15c00);font-size:11px}
 .clp-btn-sm{border:1px solid currentColor;background:transparent;color:inherit;border-radius:4px;padding:0 6px;font:inherit;font-size:10.5px;cursor:pointer}
@@ -64,6 +82,7 @@ const CSS = `
 .clp-role-badge-assistant{background:rgba(21,128,61,.14);color:#15803d;border-color:rgba(21,128,61,.32)}
 .clp-role-badge-tool{background:rgba(180,83,9,.15);color:#b45309;border-color:rgba(180,83,9,.34)}
 .clp-subtag{font-family:"Cascadia Code",Consolas,monospace;font-size:10px;color:var(--dsw-alias-label-secondary,#555);border:1px solid var(--dsw-alias-border-secondary,rgba(127,127,127,.35));border-radius:3px;padding:0 4px;line-height:1.55}
+.clp-range{font-family:"Cascadia Code",Consolas,monospace;font-size:10px;color:var(--dsw-alias-state-business-primary,#2563eb);border:1px solid var(--dsw-alias-border-secondary,rgba(127,127,127,.35));border-radius:3px;padding:0 5px;line-height:1.55;background:var(--dsw-alias-bg-layer-2,rgba(127,127,127,.06));white-space:nowrap}
 .clp-seq{font-family:"Courier New",ui-monospace,monospace;font-size:10.5px;color:var(--dsw-alias-label-tertiary,#777)}
 .clp-ctx-tag{font-family:"Courier New",ui-monospace,monospace;font-size:11px;color:var(--dsw-alias-label-tertiary,#777);margin-top:3px;white-space:pre-wrap}
 .clp-time{margin-left:auto;font-size:10px;color:var(--dsw-alias-label-tertiary,#777);font-variant-numeric:tabular-nums}
@@ -286,6 +305,15 @@ function ToolCard({ tool }: { tool: { name: string; description: string; paramet
   );
 }
 
+function pageRangeLabel(page: CheckpointView): string {
+  const start = page.rangeStartRef?.trim() ?? '';
+  const end = page.rangeEndRef?.trim() ?? '';
+  const refs = start && end ? (start === end ? start : `${start} → ${end}`) : (start || end);
+  const seqs = page.shadowedRange ? `seq ${page.shadowedRange.start}–${page.shadowedRange.end}` : '';
+  if (refs && seqs) return `${refs} · ${seqs}`;
+  return refs || seqs;
+}
+
 function PageCard({ page, snap, onOpenNestedPage }: {
   page: CheckpointView;
   snap: ClipContextSnapshot;
@@ -293,6 +321,7 @@ function PageCard({ page, snap, onOpenNestedPage }: {
 }) {
   const nested = nestedPagesOfPage(page, snap);
   const originals = originalsOfPage(page, snap);
+  const range = pageRangeLabel(page);
   return (
     <article className="clp-page-card" data-clip-page-ref={page.ref}>
       <div className="clp-page-head">
@@ -301,6 +330,7 @@ function PageCard({ page, snap, onOpenNestedPage }: {
         <span className={`clp-status${page.onSurface ? '' : ' clp-status-old'}`}>{page.onSurface ? '当前桌面' : '旧报存档'}</span>
       </div>
       <div className="clp-page-meta">
+        {range ? <span className="clp-range" data-clp-clip-range={range}>范围 {range}</span> : null}
         {page.provider ? <span>provider {page.provider}</span> : null}
         {page.model ? <span>model {page.model}</span> : null}
         {typeof page.shadowedTokenCount === 'number' ? <span>剪下 {fmtNum(page.shadowedTokenCount)} tokens</span> : null}
@@ -371,6 +401,31 @@ function PageCard({ page, snap, onOpenNestedPage }: {
   );
 }
 
+const BAND_LABELS: Record<SurfaceBandKind, string> = {
+  system: 'system',
+  raw: 'raw',
+  checkpoint: '检查点',
+  protected: '保护区',
+};
+const BAND_KINDS: readonly SurfaceBandKind[] = ['system', 'raw', 'checkpoint', 'protected'];
+
+function bandRefText(band: SurfaceBandView): string {
+  if (band.kind === 'checkpoint') {
+    const page = band.pageRef ? `页 ${band.pageRef}` : band.refs.join(' · ');
+    const range = band.rangeStartRef && band.rangeEndRef
+      ? `${band.rangeStartRef} → ${band.rangeEndRef}`
+      : (band.rangeStartRef ?? band.rangeEndRef ?? '');
+    const seqs = band.shadowedRange ? `seq ${band.shadowedRange.start}–${band.shadowedRange.end}` : '';
+    return [page, range ? `范围 ${range}` : '', seqs].filter((part) => part !== '').join(' · ') || `seq ${band.seq}`;
+  }
+  if (band.kind === 'system') return `system · seq ${band.seq}`;
+  if (band.refs.length > 0) return band.refs.join(' · ');
+  return `seq ${band.seq}（无 m 编号）`;
+}
+
+function bandTitle(band: SurfaceBandView): string {
+  return `${BAND_LABELS[band.kind]} · ${bandRefText(band)} · ${band.roleLabel || band.role} · seq ${band.seq} · ${fmtNum(band.tokens)} tokens`;
+}
 function MessageCard({ view, snap, onOpenClips }: {
   view: EventView;
   snap: ClipContextSnapshot;
@@ -379,6 +434,8 @@ function MessageCard({ view, snap, onOpenClips }: {
   const refs = clipRefsForView(view, snap);
   const clickable = refs.length > 0;
   const subtype = subtypeLabel(view);
+  const page = snap.pagesByNodeSeq.get(view.seq);
+  const range = page ? pageRangeLabel(page) : '';
   const ctxRefs = uniqueCtxRefs(view.ctxRefs);
   const [expanded, setExpanded] = useState(false);
   const [overflowing, setOverflowing] = useState(false);
@@ -413,6 +470,7 @@ function MessageCard({ view, snap, onOpenClips }: {
       <div className="clp-msg-head">
         <span className={`clp-role-badge clp-role-badge-${view.role}`}>{view.role}</span>
         {subtype ? <span className="clp-subtag">{subtype}</span> : null}
+        {range ? <span className="clp-range" data-clp-clip-range={range}>范围 {range}</span> : null}
         {view.isError ? <span className="clp-subtag" style={{ color: 'var(--dsw-alias-state-error-primary,#c62828)', borderColor: 'currentColor' }}>error</span> : null}
         {ctxRefs.length > 0 ? <span className="clp-seq" data-clp-ctx-refs={ctxRefs.join(',')}>{ctxRefs.join(' · ')}</span> : null}
         <span className="clp-time">{fmtTime(view.time)}</span>
@@ -496,6 +554,7 @@ export function ClipLedgerView({ model }: { model: ClipContextModel }) {
   const [toolsOpen, setToolsOpen] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
+  const [bandHover, setBandHover] = useState<SurfaceBandView | null>(null);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const mainBodyRef = useRef<HTMLDivElement | null>(null);
   const previousWindowStart = useRef<number | null>(null);
@@ -630,6 +689,9 @@ export function ClipLedgerView({ model }: { model: ClipContextModel }) {
   const closeColumn = (index: number) => setColumns((previous) => previous.slice(0, index));
   const closeAllColumns = () => setColumns([]);
   const pagesByClipOrder = [...snap.pages].sort((left, right) => compareClipRefs(left.ref, right.ref));
+  const bandTotals: Record<SurfaceBandKind, number> = { system: 0, raw: 0, checkpoint: 0, protected: 0 };
+  for (const band of snap.surfaceBands) bandTotals[band.kind] += band.tokens;
+  const bandTotalTokens = snap.surfaceBands.reduce((sum, band) => sum + Math.max(0, band.tokens), 0);
 
   return (
     <div
@@ -681,6 +743,40 @@ export function ClipLedgerView({ model }: { model: ClipContextModel }) {
         </div>
       </header>
 
+      {snap.surfaceBands.length > 0 ? (
+        <section className="clp-band-panel" data-clp-surface-band>
+          <div className="clp-band-head">
+            <span className="clp-band-title">会话表面构成</span>
+            {BAND_KINDS.map((kind) => (
+              <span key={kind} className={`clp-band-legend clp-band-legend-${kind}`}>
+                <i />{BAND_LABELS[kind]} {fmtNum(bandTotals[kind])} tok
+              </span>
+            ))}
+            <span className="clp-band-total">
+              共 {fmtNum(bandTotalTokens)} tok · {snap.surfaceBands.length} 节点
+            </span>
+          </div>
+          <div className="clp-band-track" data-clp-band-track role="img" aria-label="会话表面构成色条">
+            {snap.surfaceBands.map((band) => (
+              <div
+                key={band.seq}
+                className={`clp-band-seg clp-band-seg-${band.kind}`}
+                style={{ flexGrow: Math.max(1, band.tokens) }}
+                data-clp-band-kind={band.kind}
+                data-clp-band-seq={band.seq}
+                data-clp-band-ref={band.pageRef ?? band.refs.join(',')}
+                data-clp-band-range={band.rangeStartRef && band.rangeEndRef ? `${band.rangeStartRef}→${band.rangeEndRef}` : ''}
+                title={bandTitle(band)}
+                onMouseEnter={() => setBandHover(band)}
+                onMouseLeave={() => setBandHover((current) => (current?.seq === band.seq ? null : current))}
+              />
+            ))}
+          </div>
+          <div className="clp-band-readout" data-clp-band-readout>
+            {bandHover ? bandTitle(bandHover) : '悬浮色块查看 ref / seq / token；宽度按 heuristic token 占比。'}
+          </div>
+        </section>
+      ) : null}
       {columns.length > 0 ? (
         <div className="clp-col-rail" data-clp-col-rail>
           <span className="clp-mini-label">剪报列</span>

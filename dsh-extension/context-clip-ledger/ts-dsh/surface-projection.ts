@@ -4,10 +4,14 @@ import type { ProjectionDefinition, SessionProjectionSummaryExcluded } from "@de
 import type { SessionEvent } from "@deepseek-ai/dsh-session";
 import { TEXT_REF_EVENT_TYPE } from "./text-refs.ts";
 
+export const DEFAULT_PROTECTED_ROUNDS = 3;
+
 export interface ClipLedgerSurfaceState {
   nodes: number[];
   /** event seq 字符串键 -> 该消息最终请求里的 <ctx ref> 值（按 text block 顺序）。 */
   ctxRefs: Record<string, string[]>;
+  /** 尾部保护区轮数，来自 clip-ledger 运行时配置，用于可视化色条。 */
+  protectedRounds: number;
 }
 
 declare module "@deepseek-ai/dsh-session-projection/types" {
@@ -20,6 +24,7 @@ export const CLIP_LEDGER_SURFACE_PROJECTION_KEY = "clipLedgerSurface";
 const surfaceStateSchema = z.object({
   nodes: z.array(z.number().int().nonnegative()),
   ctxRefs: z.record(z.string(), z.array(z.string())),
+  protectedRounds: z.number().int().nonnegative(),
 });
 const MESSAGE_TYPES = new Set([
   "system/message", "developer/message", "user/message", "assistant/message", "tool/result",
@@ -120,10 +125,14 @@ function normalizeCtxRefsForSeq(
   return result;
 }
 
-export const clipLedgerSurfaceProjectionDefinition = {
+export function createClipLedgerSurfaceProjectionDefinition(
+  protectedRounds: number = DEFAULT_PROTECTED_ROUNDS,
+) {
+  const rounds = Math.max(0, Math.floor(protectedRounds));
+  return {
   key: CLIP_LEDGER_SURFACE_PROJECTION_KEY,
   stateSchema: surfaceStateSchema,
-  init: (): ClipLedgerSurfaceState => ({ nodes: [], ctxRefs: {} }),
+  init: (): ClipLedgerSurfaceState => ({ nodes: [], ctxRefs: {}, protectedRounds: rounds }),
   apply: (state: ClipLedgerSurfaceState, event: SessionEvent): ClipLedgerSurfaceState => {
     if (event.type === TEXT_REF_EVENT_TYPE) {
       const targets = parseTargets((event as { data?: unknown }).data);
@@ -133,7 +142,7 @@ export const clipLedgerSurfaceProjectionDefinition = {
         const seqKey = String(target.seq);
         ctxRefs[seqKey] = normalizeCtxRefsForSeq(ctxRefs, seqKey, target.refs);
       }
-      return { nodes: state.nodes, ctxRefs };
+      return { ...state, ctxRefs };
     }
     if (!MESSAGE_TYPES.has(event.type)) return state;
 
@@ -144,7 +153,7 @@ export const clipLedgerSurfaceProjectionDefinition = {
     else delete ctxRefs[seqKey];
 
     const op = (event as { surfaceOp?: unknown }).surfaceOp;
-    if (op === "append") return { nodes: [...state.nodes, event.seq], ctxRefs };
+    if (op === "append") return { ...state, nodes: [...state.nodes, event.seq], ctxRefs };
     if (op && typeof op === "object" && (op as { op?: unknown }).op === "replace") {
       const { startSeq, endSeq } = op as { startSeq?: unknown; endSeq?: unknown };
       if (typeof startSeq === "number" && typeof endSeq === "number") {
@@ -153,16 +162,19 @@ export const clipLedgerSurfaceProjectionDefinition = {
         if (start >= 0 && end >= start) {
           const nodes = [...state.nodes];
           nodes.splice(start, end - start + 1, event.seq);
-          return { nodes, ctxRefs };
+          return { ...state, nodes, ctxRefs };
         }
       }
     }
-    return { nodes: state.nodes, ctxRefs };
+    return { ...state, ctxRefs };
   },
   wire: {
     viewSchema: surfaceStateSchema,
     view: (state: ClipLedgerSurfaceState): ClipLedgerSurfaceState => state,
     summary: false,
   },
-  stateVersion: 3,
-} satisfies ProjectionDefinition<typeof CLIP_LEDGER_SURFACE_PROJECTION_KEY, ClipLedgerSurfaceState>;
+  stateVersion: 4,
+  } satisfies ProjectionDefinition<typeof CLIP_LEDGER_SURFACE_PROJECTION_KEY, ClipLedgerSurfaceState>;
+}
+
+export const clipLedgerSurfaceProjectionDefinition = createClipLedgerSurfaceProjectionDefinition();

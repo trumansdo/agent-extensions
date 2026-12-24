@@ -96,7 +96,7 @@
 - `planClipLayout`：按 granularity 切格；每格至少 `minSegmentTokens`，过薄尾格并入前格，整段过薄返回 null；单次最多 `maxClipRounds` 轮。
 - `generateDeterministicClip`：切分句子/长行、按角色与约束/路径/数字线索打分、去重、每消息限 3 个保留片段、工具结果抽取工作描述与文件感知摘要（read/grep/glob/edit/write/apply_patch/通用工具参数；完整或大段输出不进入剪报），极紧预算下工具摘要优先于普通正文、旧剪报保留指针与高价值片段、按 token 预算裁剪、固定顺序渲染；同输入字节一致。
 - 同一页至少带整页指针与恢复指引；`ctx_recall` 可按页 ref 或请求层规范 `m{N}` 调回原始事件。剪报页正文、边界提示、`ctx_status` 与 `ctx_recall` 统一使用请求层规范 m 编号，内部事件 seq 只用于日志定位。
-- 请求层标签统一放在 text block 开头；没有 text block 的非 system 消息在 reasoning 之后、tool-call 之前补一个编号 text block，并同步镜像 assistant 的 `replayState.blocks`（保持块数、类型、下标与签名对齐）。剪报源与档案馆使用统一块渲染覆盖 text / reasoning / tool-call / 图片占位，不因无 text 跳过消息。
+- 请求层只给已有 text block 的消息分配规范 m 编号并在块开头注入标签；没有 text block 的消息不补合成块、不分配 m 编号、不改 `replayState.blocks`。压缩范围是连续 seq 区间：首段从最后一个检查点开始，后续分段首尾相接不中断；区间内无标签消息照常进入剪报。剪报源与档案馆使用统一块渲染覆盖 text / reasoning / tool-call / 图片占位；可视化在剪报 user 消息旁展示范围端点 ref 与 seq 区间；顶部色条按 surface 顺序、每节点一块，按 heuristic token 占比绘制 system / raw / 检查点 / 保护区四色，悬浮显示对应 ref / seq / token。
 
 ### 5.3 工具与错误
 
