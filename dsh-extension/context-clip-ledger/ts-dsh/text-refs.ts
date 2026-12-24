@@ -6,8 +6,9 @@
 //   - 编号映射以 DSH 原生 plugin record（ignorable）写入 session log，不另建文件/库；
 //     关闭恢复时 DSH 重放该 projection，同一 message 得到同一编号。
 //   - 编号格式：前缀 + 每前缀独立自增数字，如 m1、m2；每个前缀都从 1 开始。
-//   - 只给已有 text block 注入编号并分配 m 编号；无 text 的消息不补块、不分配编号、
-//     不改 replayState，剪报/召回通过剪报页 ref + 连续 seq 范围覆盖。
+//   - 只给非 assistant 消息的已有 text block 注入编号；assistant 文本块仅登记内部 m 编号、
+//     不注入请求正文，并清洗历史里模型误输出的 ctx 标签，避免被模仿进思考/回复。
+//   - 无 text 的消息不补块、不分配编号；剪报/召回通过剪报页 ref + 连续 seq 范围覆盖。
 //   - 剪报源与档案馆渲染全部内容块（text/reasoning/tool-call/图片），不丢消息。
 //   - 恢复时从最新消息倒序扫描每个前缀已编号的最大值，next = max + 1。
 //   - 不回填未编号的旧消息；system prompt 永不编号。
@@ -15,7 +16,7 @@
 import { SessionSeq } from "@deepseek-ai/dsh-session";
 import type { Session, SessionEvent } from "@deepseek-ai/dsh-session";
 import type { SessionMessageProjection } from "@deepseek-ai/dsh-session/types";
-import type { Message, TextBlock } from "@deepseek-ai/dsh-llm";
+import type { ContentBlock, Message, TextBlock } from "@deepseek-ai/dsh-llm";
 import { appendPluginRecord } from "@deepseek-ai/dsh-session-store";
 
 export const TEXT_REF_PREFIX = "m";
@@ -107,7 +108,7 @@ interface ReplayEnvelopeLike {
 /**
  * 只接受与 content 块一一对齐、且来自已知适配器的 replay 信封。
  * DeepSeek Messages 与 pi-ai 都按 content 下标校验 replay block 数量与类型；
- * 我们不再对 assistant content 做结构增删，只在文本被改时移除失效的 textSignature。
+ * 清理 assistant 文本块里的 ctx 标签时，必须同步过滤 replay blocks 并移除失效的 textSignature。
  */
 function parseBlockAlignedReplayState(value: unknown, contentLength: number): ReplayEnvelopeLike | null {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
@@ -131,6 +132,7 @@ function parseBlockAlignedReplayState(value: unknown, contentLength: number): Re
 function patchReplaySource(
   source: unknown,
   originalContentLength: number,
+  keptIndexes: readonly number[],
   modifiedTextIndexes: ReadonlySet<number>,
 ): unknown {
   if (source === null || typeof source !== "object" || Array.isArray(source)) return source;
@@ -139,21 +141,64 @@ function patchReplaySource(
   const envelope = parseBlockAlignedReplayState(src.replayState, originalContentLength);
   if (envelope === null) return source;
 
-  let changed = false;
-  const blocks: ReplayBlockLike[] = envelope.blocks.map((block, index) => {
+  let changed = keptIndexes.length !== envelope.blocks.length;
+  const blocks: ReplayBlockLike[] = [];
+  for (const index of keptIndexes) {
+    const block = envelope.blocks[index];
+    if (block === undefined) continue;
     if (modifiedTextIndexes.has(index) && block.type === "text" && "textSignature" in block) {
       changed = true;
       const rest: Record<string, unknown> = { ...block };
       delete rest.textSignature;
-      return rest as ReplayBlockLike;
+      blocks.push(rest as ReplayBlockLike);
+    } else {
+      blocks.push(block);
     }
-    return block;
-  });
+  }
   if (!changed) return source;
   return {
     ...src,
     replayState: { ...envelope, blocks },
   };
+}
+
+const CTX_TAG_TEST = /<ctx\s+ref\s*=/u;
+
+/**
+ * assistant 历史里若出现模型自己输出的 ctx 标签，在模型请求与投影里清洗掉：
+ * 不能给它注入新的 ctx 标签（否则模型会把自己历史里的前缀当成输出范例模仿）；
+ * 若某个 text block 清洗后为空（例如只剩一个标签块），整块移除并同步过滤 replay blocks。
+ */
+function sanitizeAssistantMessage(message: Message): Message {
+  if (!Array.isArray(message.content)) return message;
+  const original = message.content;
+  const keptIndexes: number[] = [];
+  const content: ContentBlock[] = [];
+  const modifiedTextIndexes = new Set<number>();
+  let changed = false;
+  original.forEach((block, index) => {
+    keptIndexes.push(index);
+    if (!isTextBlock(block) || !CTX_TAG_TEST.test(block.text)) {
+      content.push(block);
+      return;
+    }
+    const cleaned = stripCtxTags(block.text);
+    changed = true;
+    if (cleaned === "") {
+      keptIndexes.pop();
+      return;
+    }
+    modifiedTextIndexes.add(index);
+    content.push({ ...block, text: cleaned });
+  });
+  if (!changed) return message;
+  const source = (message as { source?: unknown }).source;
+  const patchedSource = patchReplaySource(source, original.length, keptIndexes, modifiedTextIndexes);
+  const next = { ...message, content } as Message;
+  if (patchedSource !== source) {
+    (next as { source?: unknown }).source = patchedSource;
+  }
+  return next;
 }
 function messageKey(message: Message, state: SessionRefState): string {
   const id = (message as { id?: unknown }).id;
@@ -246,31 +291,20 @@ function rawMessageOfEvent(event: SessionEvent): Message | undefined {
 }
 
 function applyRefsToMessage(message: Message, refs: readonly string[]): Message {
+  // assistant 绝不注入 ctx 标签：模型会把自己历史里的标签模仿到思考/回复正文。
+  // 已有 assistant 消息里的标签在这里清洗；规范编号仍由外层登记，供剪报页与召回使用。
+  if (message.role === "assistant") return sanitizeAssistantMessage(message);
   if (refs.length === 0 || !Array.isArray(message.content)) return message;
-  const originalContent = message.content;
-  // 只给本来就存在的 text block 注入编号；绝不补合成块、绝不动 reasoning / tool-call。
-  // 没有 text block 的消息不分配 m 编号：它通过剪报页 ref + 连续 seq 范围进入剪报和档案馆。
   if (textBlocksOf(message).length === 0) return message;
 
-  const modifiedTextIndexes = new Set<number>();
   let textIndex = 0;
-  const tagged = originalContent.map((block, index) => {
+  const tagged = message.content.map((block) => {
     if (!isTextBlock(block)) return block;
     const ref = refs[Math.min(textIndex, refs.length - 1)]!;
-    modifiedTextIndexes.add(index);
     textIndex += 1;
     return { ...block, text: prefixCtxTag(block.text, ref) };
   });
-
-  const source = (message as { source?: unknown }).source;
-  const patchedSource = message.role === "assistant"
-    ? patchReplaySource(source, originalContent.length, modifiedTextIndexes)
-    : source;
-  const next = { ...message, content: tagged } as Message;
-  if (message.role === "assistant" && patchedSource !== source) {
-    (next as { source?: unknown }).source = patchedSource;
-  }
-  return next;
+  return { ...message, content: tagged } as Message;
 }
 /** DSH 原生 message projection：只改模型可见派生 message，原始事件与 UI 渲染不变。 */
 export const textRefProjection: SessionMessageProjection<typeof TEXT_REF_EVENT_TYPE> = {
@@ -441,14 +475,18 @@ function applySessionTextRefs(
         if (assigned !== undefined && seq !== undefined && !state.persisted.has(key)) {
           toPersist.push({ key, target: { seq, refs: candidate } });
         }
-        output.push(assigned !== undefined ? applyRefsToMessage(message, candidate) : message);
+        output.push(assigned !== undefined
+          ? applyRefsToMessage(message, candidate)
+          : message.role === "assistant"
+            ? sanitizeAssistantMessage(message)
+            : message);
         return;
       }
       // 已编号但与前面消息重号（例如模型自己输出了重复 m 标签，或旧记录冲突）：重新分配并落新记录覆盖。
     }
 
     if (candidate === null && (state.baseline.has(key) || (seq !== undefined && state.baselineSeqs.has(seq)))) {
-      output.push(message);
+      output.push(message.role === "assistant" ? sanitizeAssistantMessage(message) : message);
       return;
     }
 

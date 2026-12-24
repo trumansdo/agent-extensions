@@ -48,7 +48,7 @@ function richFakeSession(initial: Message[]): { session: Session; state: { messa
 }
 
 describe("API 请求层文本编号（前缀 m + 会话内自增）", () => {
-  it("只有 text block 才编号；无 text 的助手不补块、不占号；system 永不编号", () => {
+  it("只有非 assistant 文本块注入请求标签；assistant 文本块只登记内部编号；system 永不编号", () => {
     const system = msg("sys", "system", [text("system prompt must stay clean")]);
     const user = msg("u1", "user", [text("用户问题")]);
     const { session, state } = fakeSession([system]);
@@ -63,8 +63,9 @@ describe("API 请求层文本编号（前缀 m + 会话内自增）", () => {
     expect(first[0]?.content).toEqual(system.content);
     expect(stripTextRefTags((first[1]!.content[0] as { text: string }).text)).toBe("用户问题");
     expect((first[1]!.content[0] as { text: string }).text).toContain("<ctx ref=\"m1\" />");
-    expect((first[2]!.content[0] as { text: string }).text).toContain("<ctx ref=\"m2\" />");
-    expect((first[2]!.content[1] as { text: string }).text).toContain("<ctx ref=\"m3\" />");
+    expect((first[2]!.content[0] as { text: string }).text).toBe("第一段");
+    expect((first[2]!.content[1] as { text: string }).text).toBe("第二段");
+    expect(JSON.stringify(first[2])).not.toContain("<ctx ref=");
     expect(first[3]!.content).toHaveLength(1);
     expect(first[3]!.content[0]).toMatchObject({ type: "tool-call", id: "c1" });
     expect(JSON.stringify(first[3])).not.toContain("<ctx ref=");
@@ -133,7 +134,7 @@ describe("API 请求层文本编号（前缀 m + 会话内自增）", () => {
     state.messages = [system, oldUser, oldAssistant, oldClip, msg("u-new-r", "user", [text("恢复后的新消息")])];
     const derived = session.deriveMessages();
     expect((derived[1]!.content[0] as { text: string }).text).toBe("恢复用户\n<ctx ref=\"m4\" />");
-    expect((derived[2]!.content[0] as { text: string }).text).toBe("恢复助手\n<ctx ref=\"m5\" />");
+    expect((derived[2]!.content[0] as { text: string }).text).toBe("恢复助手");
     expect((derived[3]!.content[0] as { text: string }).text).toBe("旧剪报页\n<ctx ref=\"c17\" />");
     expect((derived[4]!.content[0] as { text: string }).text).toBe("<ctx ref=\"m6\" />\n恢复后的新消息");
   });
@@ -145,7 +146,7 @@ describe("API 请求层文本编号（前缀 m + 会话内自增）", () => {
     const user = msg("u-after", "user", [text("紧接的用户消息")]);
     state.messages = [system, assistant, user];
     const derived = session.deriveMessages();
-    expect((derived[1]!.content[0] as { text: string }).text).toBe("模型输出\n\n<ctx ref=\"m13\" />");
+    expect((derived[1]!.content[0] as { text: string }).text).toBe("模型输出");
     expect((derived[2]!.content[0] as { text: string }).text).toBe("<ctx ref=\"m14\" />\n紧接的用户消息");
   });
   it("恢复出已有重复编号（assistant m13 / user m13）时，后一条自动修到 m14 并继续递增", () => {
@@ -155,7 +156,7 @@ describe("API 请求层文本编号（前缀 m + 会话内自增）", () => {
     const { session, state } = fakeSession([system, assistant, user]);
     ensureSessionTextRefs(session);
     const derived = session.deriveMessages();
-    expect((derived[1]!.content[0] as { text: string }).text).toBe("助手\n<ctx ref=\"m13\" />");
+    expect((derived[1]!.content[0] as { text: string }).text).toBe("助手");
     expect((derived[2]!.content[0] as { text: string }).text).toBe("<ctx ref=\"m14\" />\n用户");
 
     state.messages = [system, assistant, user, msg("u-next", "user", [text("下一条")])];
@@ -246,7 +247,7 @@ describe("API 请求层文本编号（前缀 m + 会话内自增）", () => {
     expect(assistant.content).toHaveLength(3);
   });
 
-  it("pi-ai replayState：改 text 清 textSignature；无 text 时原样保留 replay blocks 与 signature", () => {
+  it("pi-ai replayState：assistant 文本不注入、不清签名；无 text 时原样保留 replay blocks 与 signature", () => {
     const system = msg("sys-replay-pi", "system", [text("sys")]);
     const { session, state } = fakeSession([system]);
     ensureSessionTextRefs(session);
@@ -305,13 +306,13 @@ describe("API 请求层文本编号（前缀 m + 会话内自增）", () => {
 
     const textBlocks = derived[1]!.content as Array<{ type: string; text?: string }>;
     expect(textBlocks.map((block) => block.type)).toEqual(["reasoning", "text", "tool-call"]);
-    expect(textBlocks[1]!.text).toBe('<ctx ref="m1" />\n正文');
+    expect(textBlocks[1]!.text).toBe('正文');
     const textReplay = (derived[1] as unknown as {
       source: { replayState: { blocks: Array<Record<string, unknown>> } };
     }).source.replayState.blocks;
     expect(textReplay.map((block) => block.type)).toEqual(["reasoning", "text", "tool-call"]);
     expect(textReplay[0]!.thinkingSignature).toBe("think-1");
-    expect(textReplay[1]).toEqual({ type: "text" });
+    expect(textReplay[1]).toEqual({ type: "text", textSignature: "text-sig-1" });
     expect(textReplay[2]!.thoughtSignature).toBe("thought-1");
 
     const toolBlocks = derived[2]!.content as Array<{ type: string; text?: string }>;
@@ -406,4 +407,173 @@ describe("API 请求层文本编号（前缀 m + 会话内自增）", () => {
     }).replayState;
     expect(replayed.blocks.map((block) => block.type)).toEqual(["reasoning", "tool-call"]);
     expect(replayed.blocks[0]!.signature).toBe("proj-sig");
+  });  it("assistant 文本块不注入标签；历史里误输出的 ctx 标签会在派生请求中清洗并保持 replay 对齐", () => {
+    const system = msg("sys-sanitize", "system", [text("sys")]);
+    const { session, state } = fakeSession([system]);
+    ensureSessionTextRefs(session);
+    const replay = {
+      response: { kind: "deepseek-messages", version: 1, model: "deepseek-flash" },
+      blocks: [
+        { type: "reasoning", signature: "sig-a" },
+        { type: "text" },
+        { type: "tool-call" },
+      ],
+    };
+    const assistant = {
+      id: "a-sanitize",
+      role: "assistant",
+      content: [
+        { type: "reasoning", text: "先思考" },
+        { type: "text", text: '<ctx ref="m7" /> 测试继续，一切正常。😄' },
+        { type: "tool-call", id: "c1", name: "pwsh", arguments: "{}" },
+      ],
+      source: { kind: "model", provider: "deepseek-official", model: "deepseek-flash", replayState: replay },
+    } as unknown as Message;
+    state.messages = [system, assistant];
+    const derived = session.deriveMessages();
+    const blocks = derived[1]!.content as Array<{ type: string; text?: string }>;
+    expect(blocks.map((block) => block.type)).toEqual(["reasoning", "text", "tool-call"]);
+    expect(blocks[1]!.text).toBe("测试继续，一切正常。😄");
+    expect(JSON.stringify(derived[1])).not.toContain("<ctx ref=");
+    const replayBlocks = (derived[1] as unknown as {
+      source: { replayState: { blocks: Array<{ type: string; signature?: string }> } };
+    }).source.replayState.blocks;
+    expect(replayBlocks.map((block) => block.type)).toEqual(["reasoning", "text", "tool-call"]);
+    expect(replayBlocks[0]!.signature).toBe("sig-a");
+    expect((assistant.content[1] as { text: string }).text).toContain("<ctx ref=");
+  });
+
+  it("assistant 只剩 ctx 标签的 text block 会从派生 content/replayState 同步移除；pi-ai 改文本清 textSignature", () => {
+    const system = msg("sys-sanitize2", "system", [text("sys")]);
+    const { session, state } = fakeSession([system]);
+    ensureSessionTextRefs(session);
+    const response = {
+      kind: "pi-ai",
+      version: 2,
+      api: "google-generative-ai",
+      provider: "google",
+      model: "gemini",
+      stopReason: "toolUse",
+    };
+    const tagged = {
+      id: "a-pi-sanitize",
+      role: "assistant",
+      content: [
+        { type: "reasoning", text: "想" },
+        { type: "text", text: '<ctx ref="m8" />\n正文' },
+        { type: "tool-call", id: "call-1", name: "pwsh", arguments: "{}" },
+      ],
+      source: {
+        kind: "model",
+        provider: "google",
+        model: "gemini",
+        replayState: {
+          response,
+          blocks: [
+            { type: "reasoning", thinkingSignature: "think-1" },
+            { type: "text", textSignature: "text-sig-1" },
+            { type: "tool-call", thoughtSignature: "thought-1" },
+          ],
+        },
+      },
+    } as unknown as Message;
+    const tagOnly = {
+      id: "a-pi-tagonly",
+      role: "assistant",
+      content: [
+        { type: "reasoning", text: "想2" },
+        { type: "text", text: '<ctx ref="m9" />' },
+        { type: "tool-call", id: "call-2", name: "pwsh", arguments: "{}" },
+      ],
+      source: {
+        kind: "model",
+        provider: "google",
+        model: "gemini",
+        replayState: {
+          response,
+          blocks: [
+            { type: "reasoning", thinkingSignature: "think-2" },
+            { type: "text", textSignature: "text-sig-2" },
+            { type: "tool-call", thoughtSignature: "thought-2" },
+          ],
+        },
+      },
+    } as unknown as Message;
+    state.messages = [system, tagged, tagOnly];
+    const derived = session.deriveMessages();
+
+    const firstBlocks = derived[1]!.content as Array<{ type: string; text?: string }>;
+    expect(firstBlocks.map((block) => block.type)).toEqual(["reasoning", "text", "tool-call"]);
+    expect(firstBlocks[1]!.text).toBe("正文");
+    const firstReplay = (derived[1] as unknown as {
+      source: { replayState: { blocks: Array<Record<string, unknown>> } };
+    }).source.replayState.blocks;
+    expect(firstReplay.map((block) => block.type)).toEqual(["reasoning", "text", "tool-call"]);
+    expect(firstReplay[1]).toEqual({ type: "text" });
+    expect(firstReplay[0]!.thinkingSignature).toBe("think-1");
+    expect(firstReplay[2]!.thoughtSignature).toBe("thought-1");
+
+    const secondBlocks = derived[2]!.content as Array<{ type: string; text?: string }>;
+    expect(secondBlocks.map((block) => block.type)).toEqual(["reasoning", "tool-call"]);
+    expect(JSON.stringify(derived[2])).not.toContain("<ctx ref=");
+    const secondReplay = (derived[2] as unknown as {
+      source: { replayState: { blocks: Array<Record<string, unknown>> } };
+    }).source.replayState.blocks;
+    expect(secondReplay.map((block) => block.type)).toEqual(["reasoning", "tool-call"]);
+    expect(secondReplay[0]!.thinkingSignature).toBe("think-2");
+    expect(secondReplay[1]!.thoughtSignature).toBe("thought-2");
+  });  it("DSH 原生 textRefProjection.project 会清洗 assistant 历史误输出的 ctx 标签", () => {
+    const replayState = {
+      response: { kind: "deepseek-messages", version: 1, model: "deepseek-flash" },
+      blocks: [
+        { type: "reasoning", signature: "sig-proj" },
+        { type: "text" },
+        { type: "tool-call" },
+      ],
+    };
+    const raw = {
+      seq: 0,
+      time: 0,
+      type: "assistant/message",
+      data: {
+        message: {
+          id: "a-proj-tag",
+          role: "assistant",
+          content: [
+            { type: "reasoning", text: "想" },
+            { type: "text", text: '<ctx ref="m7" />\n回复正文' },
+            { type: "tool-call", id: "call-t", name: "pwsh", arguments: "{}" },
+          ],
+          source: {
+            kind: "model",
+            provider: "deepseek-official",
+            model: "deepseek-flash",
+            replayState,
+          },
+        },
+      },
+    } as unknown as SessionEvent;
+    const record = {
+      seq: 1,
+      time: 1,
+      type: TEXT_REF_EVENT_TYPE,
+      data: { targets: [{ seq: 0, refs: ["m7"] }] },
+      ignorable: true,
+    } as unknown as SessionEvent;
+    const projected = textRefProjection.project(record as never, {
+      nodes: [0 as never],
+      events: [raw, record],
+      baseSeq: 0 as never,
+      messages: new Map(),
+    });
+    const message = projected.get(0 as never)!;
+    const content = message.content as Array<{ type: string; text?: string }>;
+    expect(content.map((block) => block.type)).toEqual(["reasoning", "text", "tool-call"]);
+    expect(content[1]!.text).toBe("回复正文");
+    expect(JSON.stringify(message)).not.toContain("<ctx ref=");
+    const replayed = (message.source as unknown as {
+      replayState: { blocks: Array<{ type: string; signature?: string }> };
+    }).replayState.blocks;
+    expect(replayed.map((block) => block.type)).toEqual(["reasoning", "text", "tool-call"]);
+    expect(replayed[0]!.signature).toBe("sig-proj");
   });});
