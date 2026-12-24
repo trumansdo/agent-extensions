@@ -35,7 +35,9 @@ const CSS = `
 .clp-band-legend-protected i{background:#3b82f6}
 .clp-band-total{margin-left:auto;font-size:10px;color:var(--dsw-alias-label-tertiary,#777);font-variant-numeric:tabular-nums}
 .clp-band-track{display:flex;width:100%;height:20px;border-radius:5px;overflow:hidden;background:rgba(127,127,127,.12);border:1px solid var(--dsw-alias-border-secondary,rgba(127,127,127,.28))}
-.clp-band-seg{flex-basis:0;min-width:1px;height:100%;box-shadow:inset -1px 0 0 rgba(255,255,255,.35);transition:filter .1s}
+.clp-band-seg{flex-basis:0;min-width:1px;height:100%;box-shadow:inset -1px 0 0 rgba(255,255,255,.35);transition:filter .1s;cursor:pointer}
+.clp-band-seg:focus-visible{outline:2px solid #2563eb;outline-offset:1px;position:relative;z-index:3}
+.clp-band-seg-active{filter:brightness(1.28);box-shadow:inset 0 0 0 2px rgba(0,0,0,.45),inset -1px 0 0 rgba(255,255,255,.35);position:relative;z-index:2}
 .clp-band-seg:hover{filter:brightness(1.14)}
 .clp-band-seg-system{background:#64748b}
 .clp-band-seg-raw{background:#22c55e}
@@ -74,6 +76,7 @@ const CSS = `
 .clp-msg.clp-msg-tool{border-left-color:#b45309}
 .clp-msg-clickable{cursor:pointer;transition:background .12s ease}
 .clp-msg-clickable:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.08))}
+.clp-msg.clp-msg-linked{background:rgba(37,99,235,.10);border-color:rgba(37,99,235,.55);box-shadow:0 0 0 1px rgba(37,99,235,.22)}
 .clp-msg-head{display:flex;align-items:center;gap:5px;flex-wrap:wrap;padding-bottom:3px}
 .clp-role-badge{font-family:"Cascadia Code",Consolas,"Courier New",monospace;font-size:11px;font-weight:700;line-height:1.55;letter-spacing:.02em;padding:0 6px;border-radius:4px;border:1px solid transparent;white-space:nowrap}
 .clp-role-badge-system{background:rgba(100,116,139,.18);color:var(--dsw-alias-label-primary,#334155);border-color:rgba(100,116,139,.4)}
@@ -426,10 +429,13 @@ function bandRefText(band: SurfaceBandView): string {
 function bandTitle(band: SurfaceBandView): string {
   return `${BAND_LABELS[band.kind]} · ${bandRefText(band)} · ${band.roleLabel || band.role} · seq ${band.seq} · ${fmtNum(band.tokens)} tokens`;
 }
-function MessageCard({ view, snap, onOpenClips }: {
+function MessageCard({ view, snap, onOpenClips, linked, onHover, onSelect }: {
   view: EventView;
   snap: ClipContextSnapshot;
   onOpenClips: (view: EventView) => void;
+  linked: boolean;
+  onHover: (seq: number | null) => void;
+  onSelect: (seq: number) => void;
 }) {
   const refs = clipRefsForView(view, snap);
   const clickable = refs.length > 0;
@@ -460,11 +466,14 @@ function MessageCard({ view, snap, onOpenClips }: {
   };
   return (
     <article
-      className={`clp-msg clp-msg-${view.role}${clickable ? ' clp-msg-clickable' : ''}`}
+      className={`clp-msg clp-msg-${view.role}${clickable ? ' clp-msg-clickable' : ''}${linked ? ' clp-msg-linked' : ''}`}
       data-clp-message-seq={view.seq}
+      data-clp-message-linked={linked ? 'true' : undefined}
       data-clp-role={view.role}
       data-clp-clip-refs={refs.join(',')}
-      onClick={handleCardClick}
+      onClick={(event) => { onSelect(view.seq); handleCardClick(event); }}
+      onMouseEnter={() => onHover(view.seq)}
+      onMouseLeave={() => onHover(null)}
       title={clickable ? '点击旁开剪报列' : undefined}
     >
       <div className="clp-msg-head">
@@ -555,6 +564,8 @@ export function ClipLedgerView({ model }: { model: ClipContextModel }) {
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const [bandHover, setBandHover] = useState<SurfaceBandView | null>(null);
+  const [messageHoverSeq, setMessageHoverSeq] = useState<number | null>(null);
+  const [linkedSeq, setLinkedSeq] = useState<number | null>(null);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const mainBodyRef = useRef<HTMLDivElement | null>(null);
   const previousWindowStart = useRef<number | null>(null);
@@ -564,6 +575,9 @@ export function ClipLedgerView({ model }: { model: ClipContextModel }) {
     setToolsOpen(false);
     setArchiveOpen(false);
     setDiagnosticsOpen(false);
+    setBandHover(null);
+    setMessageHoverSeq(null);
+    setLinkedSeq(null);
     previousWindowStart.current = null;
   }, [model.sessionId]);
   const lastColumnId = columns[columns.length - 1]?.id;
@@ -606,9 +620,7 @@ export function ClipLedgerView({ model }: { model: ClipContextModel }) {
     if (catchUpRunning || snap.loadingHistory) {
       historyLabel = `正在补齐接口上下文… 已载入 ${snap.surfaceLoaded}/${snap.surfaceTotal} 条`;
     } else if (surfaceMissing === 0) {
-      historyLabel = snap.historyComplete
-        ? `接口上下文完整 · ${snap.surfaceTotal} 条`
-        : `接口上下文已完整 · ${snap.surfaceTotal} 条（更早存档未载入）`;
+      historyLabel = `接口上下文完整 · ${snap.surfaceTotal} 条`;
     } else if (snap.observability.catchUpStatus === 'capped') {
       historyLabel = `接口消息 ${snap.surfaceLoaded}/${snap.surfaceTotal} · 自动补齐已达 ${snap.observability.catchUpLimit} 页上限`;
     } else {
@@ -621,9 +633,11 @@ export function ClipLedgerView({ model }: { model: ClipContextModel }) {
         ? `正在加载更早历史… 已载入 ${snap.loadedEventCount} 条`
         : `当前窗口 · ${snap.loadedEventCount} 条（本地折叠）`;
   }
+  // 只为补齐当前接口消息/本地折叠缺口提供手动加载；不提供仅浏览更早旧报存档的入口。
+  const showLoadOlder = surfaceMissing > 0 || (!isHostOrder && !snap.historyComplete);
   const loadOlderLabel = snap.loadingHistory || catchUpRunning
     ? '加载中…'
-    : (surfaceMissing > 0 ? '加载更早接口消息' : '加载更早存档');
+    : (surfaceMissing > 0 ? '加载更早接口消息' : '加载更早历史');
   const obs = snap.observability;
   const diagRows: [string, string][] = [
     ['sessionId', snap.sessionId],
@@ -648,6 +662,22 @@ export function ClipLedgerView({ model }: { model: ClipContextModel }) {
     const body = mainBodyRef.current;
     if (body !== null) body.scrollTop = body.scrollHeight;
   };
+  const selectMessageSeq = (seq: number | null) => {
+    setLinkedSeq(seq);
+    if (seq === null) return;
+    const body = mainBodyRef.current;
+    if (body === null) return;
+    const target = body.querySelector<HTMLElement>(`[data-clp-message-seq="${seq}"]`);
+    if (target === null) return;
+    const bodyRect = body.getBoundingClientRect();
+    const targetRect = target.getBoundingClientRect();
+    const top = body.scrollTop + (targetRect.top - bodyRect.top) - Math.max(0, (body.clientHeight - targetRect.height) / 2);
+    body.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+  };
+  const focusedSeq = messageHoverSeq ?? bandHover?.seq ?? linkedSeq;
+  const focusedBand = focusedSeq === null
+    ? null
+    : (snap.surfaceBands.find((band) => band.seq === focusedSeq) ?? null);
   const handleLoadOlder = () => { void model.loadOlderOnce(); };
   const openClipsForView = (view: EventView) => {
     const refs = clipRefsForView(view, snap);
@@ -719,7 +749,7 @@ export function ClipLedgerView({ model }: { model: ClipContextModel }) {
           <span>{historyLabel}</span>
         </div>
         <div className="clp-topbar-actions">
-          {!snap.historyComplete ? (
+          {showLoadOlder ? (
             <button type="button" className="clp-toolbar-btn" disabled={snap.loadingHistory || catchUpRunning} onClick={handleLoadOlder}>
               {loadOlderLabel}
             </button>
@@ -756,24 +786,40 @@ export function ClipLedgerView({ model }: { model: ClipContextModel }) {
               共 {fmtNum(bandTotalTokens)} tok · {snap.surfaceBands.length} 节点
             </span>
           </div>
-          <div className="clp-band-track" data-clp-band-track role="img" aria-label="会话表面构成色条">
-            {snap.surfaceBands.map((band) => (
-              <div
-                key={band.seq}
-                className={`clp-band-seg clp-band-seg-${band.kind}`}
-                style={{ flexGrow: Math.max(1, band.tokens) }}
-                data-clp-band-kind={band.kind}
-                data-clp-band-seq={band.seq}
-                data-clp-band-ref={band.pageRef ?? band.refs.join(',')}
-                data-clp-band-range={band.rangeStartRef && band.rangeEndRef ? `${band.rangeStartRef}→${band.rangeEndRef}` : ''}
-                title={bandTitle(band)}
-                onMouseEnter={() => setBandHover(band)}
-                onMouseLeave={() => setBandHover((current) => (current?.seq === band.seq ? null : current))}
-              />
-            ))}
+          <div className="clp-band-track" data-clp-band-track role="group" aria-label="会话表面构成色条">
+            {snap.surfaceBands.map((band) => {
+              const active = band.seq === focusedSeq;
+              return (
+                <div
+                  key={band.seq}
+                  role="button"
+                  tabIndex={0}
+                  className={`clp-band-seg clp-band-seg-${band.kind}${active ? ' clp-band-seg-active' : ''}`}
+                  style={{ flexGrow: Math.max(1, band.tokens) }}
+                  data-clp-band-kind={band.kind}
+                  data-clp-band-seq={band.seq}
+                  data-clp-band-active={active ? 'true' : undefined}
+                  data-clp-band-ref={band.pageRef ?? band.refs.join(',')}
+                  data-clp-band-range={band.rangeStartRef && band.rangeEndRef ? `${band.rangeStartRef}→${band.rangeEndRef}` : ''}
+                  aria-label={bandTitle(band)}
+                  title={bandTitle(band)}
+                  onMouseEnter={() => setBandHover(band)}
+                  onMouseLeave={() => setBandHover((current) => (current?.seq === band.seq ? null : current))}
+                  onFocus={() => setBandHover(band)}
+                  onBlur={() => setBandHover((current) => (current?.seq === band.seq ? null : current))}
+                  onClick={() => selectMessageSeq(band.seq)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault();
+                      selectMessageSeq(band.seq);
+                    }
+                  }}
+                />
+              );
+            })}
           </div>
           <div className="clp-band-readout" data-clp-band-readout>
-            {bandHover ? bandTitle(bandHover) : '悬浮色块查看 ref / seq / token；宽度按 heuristic token 占比。'}
+            {focusedBand ? bandTitle(focusedBand) : '悬浮或点击色块定位对应消息；悬浮消息也会高亮对应色块。宽度按 heuristic token 占比。'}
           </div>
         </section>
       ) : null}
@@ -818,7 +864,15 @@ export function ClipLedgerView({ model }: { model: ClipContextModel }) {
             ) : null}
             {snap.surface.length === 0 ? <div className="clp-empty">等待当前会话的首个接口消息…</div> : null}
             {snap.surface.map((view) => (
-              <MessageCard key={view.seq} view={view} snap={snap} onOpenClips={openClipsForView} />
+              <MessageCard
+                key={view.seq}
+                view={view}
+                snap={snap}
+                linked={focusedSeq === view.seq}
+                onOpenClips={openClipsForView}
+                onHover={setMessageHoverSeq}
+                onSelect={setLinkedSeq}
+              />
             ))}
           </div>
         </section>

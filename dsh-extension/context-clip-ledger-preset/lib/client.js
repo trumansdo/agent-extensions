@@ -72,7 +72,9 @@ var CSS = `
 .clp-band-legend-protected i{background:#3b82f6}
 .clp-band-total{margin-left:auto;font-size:10px;color:var(--dsw-alias-label-tertiary,#777);font-variant-numeric:tabular-nums}
 .clp-band-track{display:flex;width:100%;height:20px;border-radius:5px;overflow:hidden;background:rgba(127,127,127,.12);border:1px solid var(--dsw-alias-border-secondary,rgba(127,127,127,.28))}
-.clp-band-seg{flex-basis:0;min-width:1px;height:100%;box-shadow:inset -1px 0 0 rgba(255,255,255,.35);transition:filter .1s}
+.clp-band-seg{flex-basis:0;min-width:1px;height:100%;box-shadow:inset -1px 0 0 rgba(255,255,255,.35);transition:filter .1s;cursor:pointer}
+.clp-band-seg:focus-visible{outline:2px solid #2563eb;outline-offset:1px;position:relative;z-index:3}
+.clp-band-seg-active{filter:brightness(1.28);box-shadow:inset 0 0 0 2px rgba(0,0,0,.45),inset -1px 0 0 rgba(255,255,255,.35);position:relative;z-index:2}
 .clp-band-seg:hover{filter:brightness(1.14)}
 .clp-band-seg-system{background:#64748b}
 .clp-band-seg-raw{background:#22c55e}
@@ -111,6 +113,7 @@ var CSS = `
 .clp-msg.clp-msg-tool{border-left-color:#b45309}
 .clp-msg-clickable{cursor:pointer;transition:background .12s ease}
 .clp-msg-clickable:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.08))}
+.clp-msg.clp-msg-linked{background:rgba(37,99,235,.10);border-color:rgba(37,99,235,.55);box-shadow:0 0 0 1px rgba(37,99,235,.22)}
 .clp-msg-head{display:flex;align-items:center;gap:5px;flex-wrap:wrap;padding-bottom:3px}
 .clp-role-badge{font-family:"Cascadia Code",Consolas,"Courier New",monospace;font-size:11px;font-weight:700;line-height:1.55;letter-spacing:.02em;padding:0 6px;border-radius:4px;border:1px solid transparent;white-space:nowrap}
 .clp-role-badge-system{background:rgba(100,116,139,.18);color:var(--dsw-alias-label-primary,#334155);border-color:rgba(100,116,139,.4)}
@@ -454,7 +457,7 @@ function bandRefText(band) {
 function bandTitle(band) {
   return `${BAND_LABELS[band.kind]} \xB7 ${bandRefText(band)} \xB7 ${band.roleLabel || band.role} \xB7 seq ${band.seq} \xB7 ${fmtNum(band.tokens)} tokens`;
 }
-function MessageCard({ view, snap, onOpenClips }) {
+function MessageCard({ view, snap, onOpenClips, linked, onHover, onSelect }) {
   const refs = clipRefsForView(view, snap);
   const clickable = refs.length > 0;
   const subtype = subtypeLabel(view);
@@ -485,11 +488,17 @@ function MessageCard({ view, snap, onOpenClips }) {
   return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
     "article",
     {
-      className: `clp-msg clp-msg-${view.role}${clickable ? " clp-msg-clickable" : ""}`,
+      className: `clp-msg clp-msg-${view.role}${clickable ? " clp-msg-clickable" : ""}${linked ? " clp-msg-linked" : ""}`,
       "data-clp-message-seq": view.seq,
+      "data-clp-message-linked": linked ? "true" : void 0,
       "data-clp-role": view.role,
       "data-clp-clip-refs": refs.join(","),
-      onClick: handleCardClick,
+      onClick: (event) => {
+        onSelect(view.seq);
+        handleCardClick(event);
+      },
+      onMouseEnter: () => onHover(view.seq),
+      onMouseLeave: () => onHover(null),
       title: clickable ? "\u70B9\u51FB\u65C1\u5F00\u526A\u62A5\u5217" : void 0,
       children: [
         /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "clp-msg-head", children: [
@@ -583,6 +592,8 @@ function ClipLedgerView({ model }) {
   const [archiveOpen, setArchiveOpen] = (0, import_react.useState)(false);
   const [diagnosticsOpen, setDiagnosticsOpen] = (0, import_react.useState)(false);
   const [bandHover, setBandHover] = (0, import_react.useState)(null);
+  const [messageHoverSeq, setMessageHoverSeq] = (0, import_react.useState)(null);
+  const [linkedSeq, setLinkedSeq] = (0, import_react.useState)(null);
   const scrollerRef = (0, import_react.useRef)(null);
   const mainBodyRef = (0, import_react.useRef)(null);
   const previousWindowStart = (0, import_react.useRef)(null);
@@ -595,6 +606,9 @@ function ClipLedgerView({ model }) {
     setToolsOpen(false);
     setArchiveOpen(false);
     setDiagnosticsOpen(false);
+    setBandHover(null);
+    setMessageHoverSeq(null);
+    setLinkedSeq(null);
     previousWindowStart.current = null;
   }, [model.sessionId]);
   const lastColumnId = columns[columns.length - 1]?.id;
@@ -631,7 +645,7 @@ function ClipLedgerView({ model }) {
     if (catchUpRunning || snap.loadingHistory) {
       historyLabel = `\u6B63\u5728\u8865\u9F50\u63A5\u53E3\u4E0A\u4E0B\u6587\u2026 \u5DF2\u8F7D\u5165 ${snap.surfaceLoaded}/${snap.surfaceTotal} \u6761`;
     } else if (surfaceMissing === 0) {
-      historyLabel = snap.historyComplete ? `\u63A5\u53E3\u4E0A\u4E0B\u6587\u5B8C\u6574 \xB7 ${snap.surfaceTotal} \u6761` : `\u63A5\u53E3\u4E0A\u4E0B\u6587\u5DF2\u5B8C\u6574 \xB7 ${snap.surfaceTotal} \u6761\uFF08\u66F4\u65E9\u5B58\u6863\u672A\u8F7D\u5165\uFF09`;
+      historyLabel = `\u63A5\u53E3\u4E0A\u4E0B\u6587\u5B8C\u6574 \xB7 ${snap.surfaceTotal} \u6761`;
     } else if (snap.observability.catchUpStatus === "capped") {
       historyLabel = `\u63A5\u53E3\u6D88\u606F ${snap.surfaceLoaded}/${snap.surfaceTotal} \xB7 \u81EA\u52A8\u8865\u9F50\u5DF2\u8FBE ${snap.observability.catchUpLimit} \u9875\u4E0A\u9650`;
     } else {
@@ -640,7 +654,8 @@ function ClipLedgerView({ model }) {
   } else {
     historyLabel = snap.historyComplete ? `\u5B8C\u6574\u5386\u53F2 \xB7 ${snap.loadedEventCount} \u6761\u4E8B\u4EF6` : snap.loadingHistory ? `\u6B63\u5728\u52A0\u8F7D\u66F4\u65E9\u5386\u53F2\u2026 \u5DF2\u8F7D\u5165 ${snap.loadedEventCount} \u6761` : `\u5F53\u524D\u7A97\u53E3 \xB7 ${snap.loadedEventCount} \u6761\uFF08\u672C\u5730\u6298\u53E0\uFF09`;
   }
-  const loadOlderLabel = snap.loadingHistory || catchUpRunning ? "\u52A0\u8F7D\u4E2D\u2026" : surfaceMissing > 0 ? "\u52A0\u8F7D\u66F4\u65E9\u63A5\u53E3\u6D88\u606F" : "\u52A0\u8F7D\u66F4\u65E9\u5B58\u6863";
+  const showLoadOlder = surfaceMissing > 0 || !isHostOrder && !snap.historyComplete;
+  const loadOlderLabel = snap.loadingHistory || catchUpRunning ? "\u52A0\u8F7D\u4E2D\u2026" : surfaceMissing > 0 ? "\u52A0\u8F7D\u66F4\u65E9\u63A5\u53E3\u6D88\u606F" : "\u52A0\u8F7D\u66F4\u65E9\u5386\u53F2";
   const obs = snap.observability;
   const diagRows = [
     ["sessionId", snap.sessionId],
@@ -664,6 +679,20 @@ function ClipLedgerView({ model }) {
     const body = mainBodyRef.current;
     if (body !== null) body.scrollTop = body.scrollHeight;
   };
+  const selectMessageSeq = (seq) => {
+    setLinkedSeq(seq);
+    if (seq === null) return;
+    const body = mainBodyRef.current;
+    if (body === null) return;
+    const target = body.querySelector(`[data-clp-message-seq="${seq}"]`);
+    if (target === null) return;
+    const bodyRect = body.getBoundingClientRect();
+    const targetRect = target.getBoundingClientRect();
+    const top = body.scrollTop + (targetRect.top - bodyRect.top) - Math.max(0, (body.clientHeight - targetRect.height) / 2);
+    body.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+  };
+  const focusedSeq = messageHoverSeq ?? bandHover?.seq ?? linkedSeq;
+  const focusedBand = focusedSeq === null ? null : snap.surfaceBands.find((band) => band.seq === focusedSeq) ?? null;
   const handleLoadOlder = () => {
     void model.loadOlderOnce();
   };
@@ -753,7 +782,7 @@ function ClipLedgerView({ model }) {
             /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: historyLabel })
           ] }),
           /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "clp-topbar-actions", children: [
-            !snap.historyComplete ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "button", className: "clp-toolbar-btn", disabled: snap.loadingHistory || catchUpRunning, onClick: handleLoadOlder, children: loadOlderLabel }) : null,
+            showLoadOlder ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "button", className: "clp-toolbar-btn", disabled: snap.loadingHistory || catchUpRunning, onClick: handleLoadOlder, children: loadOlderLabel }) : null,
             /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", { type: "button", className: "clp-toolbar-btn", onClick: () => {
               setToolsOpen((open) => !open);
               setArchiveOpen(false);
@@ -805,22 +834,38 @@ function ClipLedgerView({ model }) {
               " \u8282\u70B9"
             ] })
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "clp-band-track", "data-clp-band-track": true, role: "img", "aria-label": "\u4F1A\u8BDD\u8868\u9762\u6784\u6210\u8272\u6761", children: snap.surfaceBands.map((band) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-            "div",
-            {
-              className: `clp-band-seg clp-band-seg-${band.kind}`,
-              style: { flexGrow: Math.max(1, band.tokens) },
-              "data-clp-band-kind": band.kind,
-              "data-clp-band-seq": band.seq,
-              "data-clp-band-ref": band.pageRef ?? band.refs.join(","),
-              "data-clp-band-range": band.rangeStartRef && band.rangeEndRef ? `${band.rangeStartRef}\u2192${band.rangeEndRef}` : "",
-              title: bandTitle(band),
-              onMouseEnter: () => setBandHover(band),
-              onMouseLeave: () => setBandHover((current) => current?.seq === band.seq ? null : current)
-            },
-            band.seq
-          )) }),
-          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "clp-band-readout", "data-clp-band-readout": true, children: bandHover ? bandTitle(bandHover) : "\u60AC\u6D6E\u8272\u5757\u67E5\u770B ref / seq / token\uFF1B\u5BBD\u5EA6\u6309 heuristic token \u5360\u6BD4\u3002" })
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "clp-band-track", "data-clp-band-track": true, role: "group", "aria-label": "\u4F1A\u8BDD\u8868\u9762\u6784\u6210\u8272\u6761", children: snap.surfaceBands.map((band) => {
+            const active = band.seq === focusedSeq;
+            return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+              "div",
+              {
+                role: "button",
+                tabIndex: 0,
+                className: `clp-band-seg clp-band-seg-${band.kind}${active ? " clp-band-seg-active" : ""}`,
+                style: { flexGrow: Math.max(1, band.tokens) },
+                "data-clp-band-kind": band.kind,
+                "data-clp-band-seq": band.seq,
+                "data-clp-band-active": active ? "true" : void 0,
+                "data-clp-band-ref": band.pageRef ?? band.refs.join(","),
+                "data-clp-band-range": band.rangeStartRef && band.rangeEndRef ? `${band.rangeStartRef}\u2192${band.rangeEndRef}` : "",
+                "aria-label": bandTitle(band),
+                title: bandTitle(band),
+                onMouseEnter: () => setBandHover(band),
+                onMouseLeave: () => setBandHover((current) => current?.seq === band.seq ? null : current),
+                onFocus: () => setBandHover(band),
+                onBlur: () => setBandHover((current) => current?.seq === band.seq ? null : current),
+                onClick: () => selectMessageSeq(band.seq),
+                onKeyDown: (event) => {
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    selectMessageSeq(band.seq);
+                  }
+                }
+              },
+              band.seq
+            );
+          }) }),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "clp-band-readout", "data-clp-band-readout": true, children: focusedBand ? bandTitle(focusedBand) : "\u60AC\u6D6E\u6216\u70B9\u51FB\u8272\u5757\u5B9A\u4F4D\u5BF9\u5E94\u6D88\u606F\uFF1B\u60AC\u6D6E\u6D88\u606F\u4E5F\u4F1A\u9AD8\u4EAE\u5BF9\u5E94\u8272\u5757\u3002\u5BBD\u5EA6\u6309 heuristic token \u5360\u6BD4\u3002" })
         ] }) : null,
         columns.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "clp-col-rail", "data-clp-col-rail": true, children: [
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "clp-mini-label", children: "\u526A\u62A5\u5217" }),
@@ -870,7 +915,18 @@ function ClipLedgerView({ model }) {
                 /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "button", className: "clp-btn-sm", disabled: snap.loadingHistory || catchUpRunning, onClick: handleLoadOlder, children: "\u52A0\u8F7D\u66F4\u65E9\u5386\u53F2" })
               ] }) : null,
               snap.surface.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "clp-empty", children: "\u7B49\u5F85\u5F53\u524D\u4F1A\u8BDD\u7684\u9996\u4E2A\u63A5\u53E3\u6D88\u606F\u2026" }) : null,
-              snap.surface.map((view) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(MessageCard, { view, snap, onOpenClips: openClipsForView }, view.seq))
+              snap.surface.map((view) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+                MessageCard,
+                {
+                  view,
+                  snap,
+                  linked: focusedSeq === view.seq,
+                  onOpenClips: openClipsForView,
+                  onHover: setMessageHoverSeq,
+                  onSelect: setLinkedSeq
+                },
+                view.seq
+              ))
             ] })
           ] }),
           columns.map((column, index) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
