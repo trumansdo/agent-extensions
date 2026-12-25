@@ -77,13 +77,13 @@ describe("clip-ledger sessionData 纯 fold", () => {
 
     state = applyClipLedgerEvent(
       state,
-      replacementPage(4, "c1", "seg10", 10, 11, [2, 3, 10, 11]),
+      replacementPage(4, "c1", "c10", 10, 11, [2, 3, 10, 11]),
     );
     expect(state.pendingSummary).toBeNull();
     expect(state.checkpoints).toHaveLength(1);
     expect(state.checkpoints[0]).toMatchObject({
-      ref: "seg10",
-      kind: "compact",
+      ref: "c10",
+      kind: "clip",
       nodeSeq: 4,
       summarySeq: 3,
       startSeq: 10,
@@ -101,7 +101,7 @@ describe("clip-ledger sessionData 纯 fold", () => {
     expect(state.busyCompactionId).toBeNull();
     expect(clipLedgerStateSchema.parse(state)).toEqual(state);
 
-    // 第二次事务整本重编：R2 替换掉旧的 seg10
+    // 第二次事务整本重编：R2 替换掉旧的 c10
     state = applyClipLedgerEvent(
       state,
       ev(6, "compaction/start", { compactionId: "c2", turn: 3 }),

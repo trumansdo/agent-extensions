@@ -53,7 +53,7 @@ const messages = [
 ];
 for (const m of messages) m.tokens = engine.countTokens(modelId, m.content);
 const originalTokens = messages.reduce((sum, m) => sum + m.tokens, 0);
-const payload = { kind: "compact", ref: "seg1", rangeStartSeq: 1, rangeEndSeq: 2, originalTokens, targetTokens: 700, modelId, workspaceRoot: fixture, changedFiles, messages };
+const payload = { kind: "compact", ref: "c1", rangeStartSeq: 1, rangeEndSeq: 2, originalTokens, targetTokens: 700, modelId, workspaceRoot: fixture, changedFiles, messages };
 const before = snapshotTree(snapshotRoot);
 const gitBefore = gitStatus();
 const raw1 = engine.generateClip(JSON.stringify(payload));

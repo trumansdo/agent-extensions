@@ -10,8 +10,8 @@ const INTERNAL = /账本|ledger|checkpoint|compaction|epoch|frontier|Floor\s*=|T
 
 function input(messages: ClipSourceMessage[], targetTokens = 400) {
   return {
-    kind: "compact" as const,
-    ref: "seg10",
+    kind: "clip" as const,
+    ref: "c10",
     rangeStartSeq: 10,
     rangeEndSeq: 24,
     rangeStartRef: messages[0]?.ref,
@@ -55,7 +55,7 @@ describe("确定性剪报生成器", () => {
     expect(first!.text).toContain("m1–m4");
     expect(first!.text).toContain("原文收进档案馆");
     expect(first!.text).toContain("ctx_recall");
-    expect(first!.text).toContain("seg10");
+    expect(first!.text).toContain("c10");
     expect(first!.text).not.toContain("SECRET-TOOL-BODY");
     expect(first!.text).not.toMatch(INTERNAL);
   });
@@ -71,7 +71,7 @@ describe("确定性剪报生成器", () => {
     expect(small.tokens).toBeLessThanOrEqual(large.tokens);
     expect(small.tokens).toBeLessThanOrEqual(80);
     expect(small.text).toContain("ctx_recall");
-    expect(small.text).toContain("seg10");
+    expect(small.text).toContain("c10");
     expect(small.text).not.toMatch(INTERNAL);
   });
 

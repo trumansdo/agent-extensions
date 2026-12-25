@@ -3,7 +3,7 @@ import * as React from 'react';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { BlockView, CheckpointView, ClipContextSnapshot, ClipContextModel, EventView, PageKind, SurfaceBandKind, SurfaceBandView } from './model.ts';
 
-const CLIP_REF_RE = /^(?:R\d+(?:-\d+)?|seg\d+(?:-\d+)?|c\d+|fc\d+)$/i;
+const CLIP_REF_RE = /^(?:R\d+(?:-\d+)?|c\d+|fc\d+)$/i;
 
 const CSS = `
 [data-conversation-scroll]:has([data-clip-ledger-view]) > [data-composer-seat]{display:none !important}
@@ -158,7 +158,6 @@ function fmtNum(n: number | undefined): string {
 function kindLabel(kind: PageKind): string {
   switch (kind) {
     case 'rebase': return '整本重编';
-    case 'compact': return '成批装订';
     case 'clip': return '日常补页';
     case 'force': return '强制收桌';
     default: return '剪报页';
@@ -478,7 +477,9 @@ function MessageCard({ view, snap, onOpenClips, linked, onHover, onSelect }: {
   const subtype = subtypeLabel(view);
   const page = snap.pagesByNodeSeq.get(view.seq);
   const range = page ? pageRangeLabel(page) : '';
-  const ctxRefs = uniqueCtxRefs(view.ctxRefs);
+  // 剪报页替换节点自身的三个文本块（页首/正文/页尾）不当作普通消息编号展示；
+  // 页面内旧报原文保留各自剪下时的 m 编号。
+  const ctxRefs = view.category === 'checkpoint' ? [] : uniqueCtxRefs(view.ctxRefs);
   const [expanded, setExpanded] = useState(false);
   const [overflowing, setOverflowing] = useState(false);
   const bodyRef = useRef<HTMLDivElement | null>(null);
@@ -530,7 +531,7 @@ function MessageCard({ view, snap, onOpenClips, linked, onHover, onSelect }: {
         </button>
       ) : null}
       <div ref={bodyRef} className={`clp-msg-body${expanded ? '' : ' clp-msg-body-collapsed'}`}>
-        <BlockList blocks={view.blocks} ctxRefs={view.ctxRefs} />
+        <BlockList blocks={view.blocks} ctxRefs={ctxRefs} />
       </div>
       {(overflowing || expanded) ? (
         <button
@@ -574,17 +575,28 @@ function ClipColumnView({ column, displayIndex, snap, onClose, onOpenNestedPage 
       </div>
       <div className="clp-col-body">
         {sourceView ? (
-          <div className="clp-empty" style={{ marginBottom: 8 }}>
-            <div>
-              来源：<span className={`clp-role-badge clp-role-badge-${sourceView.role}`}>{sourceView.role}</span> 消息
-              {sourceView.ctxRefs && sourceView.ctxRefs.length > 0
-                ? <>（文本块 <span className="clp-seq">{formatRefRangeList(sourceView.ctxRefs)}</span>）</>
-                : null}
+          sourceView.category === 'checkpoint' ? (
+            <div className="clp-empty" style={{ marginBottom: 8 }}>
+              <div>
+                当前显示：剪报页 {sourceView.checkpointRef
+                  ? <span className="clp-ref">{sourceView.checkpointRef}</span>
+                  : (refs.length > 0 ? formatRefRangeList(refs) : '—')}（页面替换节点）
+              </div>
+              <div>页面内旧报原文保留剪下时的规范 m 编号；与当前页面节点自身的文本块编号无关。</div>
             </div>
-            <div>
-              引用剪报页：{refs.length > 0 ? formatRefRangeList(refs) : '—'}（按剪报序号排列）
+          ) : (
+            <div className="clp-empty" style={{ marginBottom: 8 }}>
+              <div>
+                来源：<span className={`clp-role-badge clp-role-badge-${sourceView.role}`}>{sourceView.role}</span> 消息
+                {sourceView.ctxRefs && sourceView.ctxRefs.length > 0
+                  ? <>（文本块 <span className="clp-seq">{formatRefRangeList(sourceView.ctxRefs)}</span>）</>
+                  : null}
+              </div>
+              <div>
+                引用剪报页：{refs.length > 0 ? formatRefRangeList(refs) : '—'}（按剪报序号排列）
+              </div>
             </div>
-          </div>
+          )
         ) : null}
         {refs.length === 0 ? <div className="clp-empty">这条消息没有可展开的剪报页。</div> : null}
         {refs.map((ref) => {

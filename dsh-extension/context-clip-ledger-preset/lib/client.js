@@ -41,7 +41,7 @@ module.exports = __toCommonJS(index_exports);
 var React = __toESM(require("react"), 1);
 var import_react = require("react");
 var import_jsx_runtime = require("react/jsx-runtime");
-var CLIP_REF_RE = /^(?:R\d+(?:-\d+)?|seg\d+(?:-\d+)?|c\d+|fc\d+)$/i;
+var CLIP_REF_RE = /^(?:R\d+(?:-\d+)?|c\d+|fc\d+)$/i;
 var CSS = `
 [data-conversation-scroll]:has([data-clip-ledger-view]) > [data-composer-seat]{display:none !important}
 .clp-root{position:relative;isolation:isolate;display:flex;flex-direction:column;height:100%;min-height:0;width:100%;overflow:hidden;box-sizing:border-box;background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-primary,#1f1f1f);font-family:var(--dsh-font-sans,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif);font-size:12.5px;line-height:1.55}
@@ -203,8 +203,6 @@ function kindLabel(kind) {
   switch (kind) {
     case "rebase":
       return "\u6574\u672C\u91CD\u7F16";
-    case "compact":
-      return "\u6210\u6279\u88C5\u8BA2";
     case "clip":
       return "\u65E5\u5E38\u8865\u9875";
     case "force":
@@ -493,7 +491,7 @@ function MessageCard({ view, snap, onOpenClips, linked, onHover, onSelect }) {
   const subtype = subtypeLabel(view);
   const page = snap.pagesByNodeSeq.get(view.seq);
   const range = page ? pageRangeLabel(page) : "";
-  const ctxRefs = uniqueCtxRefs(view.ctxRefs);
+  const ctxRefs = view.category === "checkpoint" ? [] : uniqueCtxRefs(view.ctxRefs);
   const [expanded, setExpanded] = (0, import_react.useState)(false);
   const [overflowing, setOverflowing] = (0, import_react.useState)(false);
   const bodyRef = (0, import_react.useRef)(null);
@@ -558,7 +556,7 @@ function MessageCard({ view, snap, onOpenClips, linked, onHover, onSelect }) {
             ]
           }
         ) : null,
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { ref: bodyRef, className: `clp-msg-body${expanded ? "" : " clp-msg-body-collapsed"}`, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(BlockList, { blocks: view.blocks, ctxRefs: view.ctxRefs }) }),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { ref: bodyRef, className: `clp-msg-body${expanded ? "" : " clp-msg-body-collapsed"}`, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(BlockList, { blocks: view.blocks, ctxRefs }) }),
         overflowing || expanded ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
           "button",
           {
@@ -592,7 +590,14 @@ function ClipColumnView({ column, displayIndex, snap, onClose, onOpenNestedPage 
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "button", className: "clp-close-btn", onClick: onClose, title: "\u5173\u95ED\u6B64\u5217\u53CA\u53F3\u4FA7\u5217", "aria-label": "\u5173\u95ED\u6B64\u5217", children: "\u2715" })
     ] }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "clp-col-body", children: [
-      sourceView ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "clp-empty", style: { marginBottom: 8 }, children: [
+      sourceView ? sourceView.category === "checkpoint" ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "clp-empty", style: { marginBottom: 8 }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
+          "\u5F53\u524D\u663E\u793A\uFF1A\u526A\u62A5\u9875 ",
+          sourceView.checkpointRef ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "clp-ref", children: sourceView.checkpointRef }) : refs.length > 0 ? formatRefRangeList(refs) : "\u2014",
+          "\uFF08\u9875\u9762\u66FF\u6362\u8282\u70B9\uFF09"
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { children: "\u9875\u9762\u5185\u65E7\u62A5\u539F\u6587\u4FDD\u7559\u526A\u4E0B\u65F6\u7684\u89C4\u8303 m \u7F16\u53F7\uFF1B\u4E0E\u5F53\u524D\u9875\u9762\u8282\u70B9\u81EA\u8EAB\u7684\u6587\u672C\u5757\u7F16\u53F7\u65E0\u5173\u3002" })
+      ] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "clp-empty", style: { marginBottom: 8 }, children: [
         /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
           "\u6765\u6E90\uFF1A",
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: `clp-role-badge clp-role-badge-${sourceView.role}`, children: sourceView.role }),
@@ -1157,7 +1162,6 @@ function roleLabelOf(role, category) {
 }
 function classifyRef(ref) {
   if (/^R\d+(?:-\d+)?$/u.test(ref)) return "rebase";
-  if (ref.startsWith("seg")) return "compact";
   if (ref.startsWith("fc")) return "force";
   if (ref !== "") return "clip";
   return "unknown";

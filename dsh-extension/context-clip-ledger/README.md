@@ -6,8 +6,9 @@ DSH 0.3.0-rc.1 / rc.2 的剪报式上下文压缩 backend：常规 compact / cli
 
 - 作为 ctx.compaction 注册（ClipLedgerCompactionEngine extends CompactionEngine），根层 composition 禁用 dsh-compaction-basic 与 tool-result-pruner，无 monkey-patch。
 - pre-step 门控自动执行：
-  - 成批装订（compact）：旧桌面一次剪成 seg{N} 页；
-  - 日常补页（clip）：新增够了自动剪成一批 c{N} 页；
+  - 成批剪报（compact）：旧桌面按输入大小切成 1..N 张 c{N} 页（首次批量不受 maxClipRounds 限制）；
+  - 日常补页（clip）：本 epoch 首批完成后，新增够了自动补 c{N} 页（单批受 maxClipRounds 限制）；
+  - compact / clip 共用统一剪报流水线，按输入区间大小输出 1..N 张 c{N} 页；
   - 整本重编（rebase）：底座顶到 ceiling 时自动重编成 R{N}；
   - 以上全部由 Rust `src/clip.rs` 确定性生成（旧 `.node` 缺失 `generateClip` 时才回退到 `ts-core/deterministic-clip.ts` 的 v1 简化 fallback；fallback 不具备五语言结构骨架、自适应档位与工作区语义切片，属能力降级），不调用模型、不发 nudge。
   - Rust 生成器锁定栈：text-splitter / chunk / jieba-rs / opencc-jieba-rs / tree-sitter（Rust/Java/Python/TS/JS/JSON）/ regex / strsim / txtfp / petgraph / tiktoken 5.9.2。

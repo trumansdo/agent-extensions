@@ -6,7 +6,7 @@
 // 本模块只描述"怎么排桌面、怎么验格子"，不直接改会话，也不做 token 估算。
 // token 值由宿主 tokenMeter 提供（route 价与 heuristic 价分开）。
 
-export type ClipKind = "clip" | "compact" | "rebase" | "force";
+export type ClipKind = "clip" | "rebase" | "force";
 
 export interface SeqRange {
   readonly start: number;
@@ -182,9 +182,22 @@ export interface RawRangeOptions {
   readonly ignoreBaseMark?: boolean;
 }
 
+/** baseMark 头部保护区的右边界：第一条让累计 token 达到/越过 baseMark 的节点。
+ * 无 baseMark 时退回第一条可编辑节点。
+ */
+export function baseMarkStartPosition(
+  nodes: readonly SurfaceNodeInfo[],
+  baseMarkTokens: number,
+): number {
+  const head = firstEditablePosition(nodes);
+  if (baseMarkTokens <= 0 || head >= nodes.length) return head;
+  return Math.max(head, baseMarkEndPosition(nodes, baseMarkTokens));
+}
+
 /**
- * 选择可做 clip/compact 的原始区间：有活跃剪报页链时紧跟链尾，
- * 无链时从 baseMark 之后开始，终点在保护区之前，并吸附到工具配对平衡边界。
+ * 选择可做 clip 的原始区间：有活跃剪报页链时紧跟链尾；
+ * 无链时 c1 从 baseMark 边界开始（头部 raw 保留），终点在保护区之前，
+ * 并吸附到工具配对平衡边界。
  * 链尾优先于 baseMark：否则 rebase/force 压缩前缀后 baseMark 可能越过链尾，
  * 新剪报会跳过链尾到 baseMark 之间的 raw，在检查点链中间留下永久断点。
  */
@@ -198,32 +211,32 @@ export function selectRawRange(
   const protectedStart = protectedStartPosition(nodes, options.protectedRounds);
   if (protectedStart <= head) return null;
 
-  const baseEnd = options.ignoreBaseMark
-    ? head - 1
-    : baseMarkEndPosition(nodes, options.baseMarkTokens);
   const chainEnd = checkpointChainEndPosition(nodes);
-  // 有活跃检查点链时，链尾就是唯一的压缩前沿；baseMark 只能在无链时保护起始区域。
-  // 否则 rebase/force 把前缀压小后 baseMark 会游走到链尾之后，下一次 clip/compact
-  // 从 baseMark 后开始，链尾与新区块之间就会留下未剪 raw（检查点断点）。
-  const frontier = chainEnd >= 0 ? chainEnd : Math.max(head - 1, baseEnd);
-  const startIdx = Math.max(head, frontier + 1);
+  const startIdx = chainEnd >= 0
+    ? chainEnd + 1
+    : options.ignoreBaseMark
+      ? head
+      : baseMarkStartPosition(nodes, options.baseMarkTokens);
   const endIdx = protectedStart - 1;
   return adjustBalancedRange(nodes, startIdx, endIdx);
 }
 
 /**
- * 选择 rebase 区间：第一条可编辑节点到保护区前，包含旧剪报页。
+ * 选择 rebase 区间：默认从第一条可编辑节点（system 之后）到保护区前，包含旧剪报页。
+ * 传入 baseMarkTokens > 0 时保留 baseMark 头部原文，从 baseMark 边界开始。
  */
 export function selectRebaseRange(
   snapshot: SurfaceSnapshot,
   protectedRounds: number,
+  baseMarkTokens = 0,
 ): IndexedRange | null {
   const nodes = snapshot.nodes;
   if (nodes.length === 0) return null;
   const head = firstEditablePosition(nodes);
+  const start = baseMarkTokens > 0 ? baseMarkStartPosition(nodes, baseMarkTokens) : head;
   const protectedStart = protectedStartPosition(nodes, protectedRounds);
-  if (protectedStart <= head) return null;
-  return adjustBalancedRange(nodes, head, protectedStart - 1);
+  if (protectedStart <= start) return null;
+  return adjustBalancedRange(nodes, start, protectedStart - 1);
 }
 
 /**
@@ -320,7 +333,7 @@ export function planClipLayout(
  * 校验边界兜底 ctx_rebase 提交的分段区间（正常路径不调用模型）：
  *   - 必须精确覆盖 range，不能有空洞、重叠或越界
  *   - 每个边界必须工具配对平衡，不能切开头或尾
- *   - compact/clip 不能把已有剪报页再当原始页覆盖（rebase 才允许）
+ *   - clip 不能把已有剪报页再当原始页覆盖（rebase 才允许）
  */
 export function validateSegmentCoverage(
   snapshot: SurfaceSnapshot,
@@ -411,7 +424,6 @@ export function classifyCheckpointRef(ref: string): { kind: ClipKind; epoch: num
   if (rebase) {
     return { kind: "rebase", epoch: Number(rebase[1]) };
   }
-  if (ref.startsWith("seg")) return { kind: "compact", epoch: null };
   if (ref.startsWith("fc")) return { kind: "force", epoch: null };
   return { kind: "clip", epoch: null };
 }

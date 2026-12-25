@@ -240,7 +240,7 @@ function runScenario(label, kind, ref, rangeStartSeq, rangeEndSeq, msgs, ratio) 
 const compactMessages = messages;
 const clipMessages = messages.filter((m) => m.seq >= 10);
 const scenarios = [
-  runScenario("场景 1 · compact（全区间 m3–m18，ratio 3）", "compact", "seg3", 3, 18, compactMessages, 3),
+  runScenario("场景 1 · compact（全区间 m3–m18，ratio 3）", "compact", "c3", 3, 18, compactMessages, 3),
   runScenario("场景 2 · clip（m10–m18，含旧剪报页 c2，ratio 6）", "clip", "c10", 10, 18, clipMessages, 6),
   runScenario("场景 3 · rebase（全区间 m3–m18，ratio 16）", "rebase", "R2", 3, 18, compactMessages, 16),
 ];

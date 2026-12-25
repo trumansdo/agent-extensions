@@ -39,6 +39,8 @@ export interface RuntimeCompaction {
   granularity: number;
   maxClipRounds: number;
   minSegmentTokens: number;
+  /** rebase 时是否保留 baseMark 之前的头部原文（默认 false，rebase 可覆盖基础区） */
+  preserveBaseMarkOnRebase: boolean;
 }
 
 export interface RuntimeRatios {
@@ -92,7 +94,7 @@ export const CONFIG: RuntimeConfig = {
   },
 
   compaction: {
-    /** 基础区边界（窗口比例）：baseMark 之前不 clip/compact */
+    /** 基础区边界（窗口比例）：头部原文保护区右边界，c1 从这里开始 */
     baseMark: 0.2,
     /** clip 增长门限（绝对 token） */
     minGrowth: 30_000,
@@ -102,6 +104,8 @@ export const CONFIG: RuntimeConfig = {
     maxClipRounds: 13,
     /** 单格最小 token 数：低于它的大概率摘要框定开销 >= 原文，禁止成格 */
     minSegmentTokens: 256,
+    /** rebase 是否保留 baseMark 头部原文；默认 false */
+    preserveBaseMarkOnRebase: false,
   },
 
   /** 压缩力度（原文 token / 摘要 token），断言 compact < clip < rebase */

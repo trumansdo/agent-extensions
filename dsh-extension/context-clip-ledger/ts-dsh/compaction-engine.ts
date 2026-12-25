@@ -131,6 +131,7 @@ interface EngineOptions {
   readonly maxClipRounds: number;
   readonly reasoningReserve: number;
   readonly modelFallback: boolean;
+  readonly preserveBaseMarkOnRebase: boolean;
 }
 
 interface ResolvedRoute extends SessionRouteInfo {
@@ -221,6 +222,7 @@ function resolveEngineOptions(runtime: RuntimeConfig): EngineOptions {
     maxClipRounds: Math.max(1, Math.floor(runtime.compaction.maxClipRounds)),
     reasoningReserve: Math.max(0, Math.floor(runtime.protection.reasoningReserve)),
     modelFallback: runtime.boundary.modelFallback,
+    preserveBaseMarkOnRebase: runtime.compaction.preserveBaseMarkOnRebase,
   };
 }
 
@@ -547,7 +549,11 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
       protectedRounds: options.protectedRounds,
       baseMarkTokens: policy.baseMark,
     });
-    const rebaseRange = selectRebaseRange(read.snapshot, options.protectedRounds);
+    const rebaseRange = selectRebaseRange(
+      read.snapshot,
+      options.protectedRounds,
+      options.preserveBaseMarkOnRebase ? policy.baseMark : 0,
+    );
     const clipPlan = rawRange !== null
       ? planClipLayout(read.snapshot, rawRange, options.granularity, options.minSegmentTokens, options.maxClipRounds)
       : null;
@@ -579,7 +585,11 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
       protectedRounds: view.options.protectedRounds,
       baseMarkTokens: view.policy.baseMark,
     });
-    const rebaseRange = selectRebaseRange(planningSnapshot, view.options.protectedRounds);
+    const rebaseRange = selectRebaseRange(
+      planningSnapshot,
+      view.options.protectedRounds,
+      view.options.preserveBaseMarkOnRebase ? view.policy.baseMark : 0,
+    );
     const clipPlan = rawRange !== null
       ? planClipLayout(planningSnapshot, rawRange, view.options.granularity, view.options.minSegmentTokens, view.options.maxClipRounds)
       : null;
@@ -712,72 +722,40 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
     const turnMode = actual.state.openTurn !== null ? "current" : "standalone";
     const action = evaluated.gate.action;
 
-    if (action === "nudge_compact") {
-      if (actual.state.compactedAtEpoch >= actual.state.rebaseEpoch) return "skipped";
-      if (actual.rawRange === null) return "skipped";
-      const tokens = sumRangeTokens(actual.read.snapshot, actual.rawRange);
-      if (tokens < actual.options.minSegmentTokens) return "skipped";
-      const first = actual.read.snapshot.nodes[actual.rawRange.startIdx];
-      const last = actual.read.snapshot.nodes[actual.rawRange.endIdx];
-      if (!first || !last) return "skipped";
-      const ref = allocateSessionRef(session, "seg");
-      const result = await this.autoCompactRange({
+    if (action === "nudge_compact" || action === "nudge_clip") {
+      if (action === "nudge_compact" && actual.state.compactedAtEpoch >= actual.state.rebaseEpoch) {
+        return "skipped";
+      }
+      const plan = action === "nudge_compact"
+        ? (actual.rawRange === null
+          ? null
+          : planClipLayout(actual.read.snapshot, actual.rawRange, actual.options.granularity, actual.options.minSegmentTokens, 0))
+        : actual.clipPlan;
+      if (plan === null || plan.segments.length === 0) return "skipped";
+      const ratio = action === "nudge_compact"
+        ? actual.route.runtime.ratios.compact
+        : actual.route.runtime.ratios.clip;
+      const runs = await this.runClipPlan({
         session,
         agent,
         read: actual.read,
         route: actual.route,
-        startSeq: SessionSeq(first.seq),
-        endSeq: SessionSeq(last.seq),
-        originalTokens: tokens,
-        kind: "compact",
-        ref,
-        targetTokens: Math.max(24, Math.floor(tokens / Math.max(2, actual.route.runtime.ratios.compact))),
+        plan,
+        ratio,
+        kind: "clip",
         turnMode,
         signal: payload.signal,
       });
+      if (runs.length === 0) return "skipped";
       this.rememberBaseline(session);
-      this.log.info("CompactionEngine", "自动成批装订完成", {
+      this.log.info("CompactionEngine", action === "nudge_compact" ? "自动成批剪报完成" : "自动日常补页完成", {
         sessionId: session.id,
-        ref,
-        compactionId: result.compactionId,
-        shadowed: result.shadowedSeqs.length,
-        shadowedTokenCount: result.shadowedTokenCount,
+        pages: runs.length,
+        refs: runs.map((run) => run.ref),
+        shadowed: runs.reduce((sum, run) => sum + run.result.shadowedSeqs.length, 0),
+        shadowedTokenCount: runs.reduce((sum, run) => sum + run.result.shadowedTokenCount, 0),
       });
       return "performed";
-    }
-
-    if (action === "nudge_clip") {
-      const plan = actual.clipPlan;
-      if (plan === null || plan.segments.length === 0) return "skipped";
-      let performed = false;
-      for (const segment of plan.segments) {
-        payload.signal.throwIfAborted();
-        const ref = allocateSessionRef(session, "c");
-        const result = await this.autoCompactRange({
-          session,
-          agent,
-          read: actual.read,
-          route: actual.route,
-          startSeq: SessionSeq(segment.startSeq),
-          endSeq: SessionSeq(segment.endSeq),
-          originalTokens: segment.tokens,
-          kind: "clip",
-          ref,
-          targetTokens: Math.max(24, Math.floor(segment.tokens / Math.max(2, actual.route.runtime.ratios.clip))),
-          turnMode,
-          signal: payload.signal,
-        });
-        performed = true;
-        this.log.info("CompactionEngine", "自动日常补页落页", {
-          sessionId: session.id,
-          ref,
-          compactionId: result.compactionId,
-          shadowed: result.shadowedSeqs.length,
-          rangeTokens: segment.tokens,
-        });
-      }
-      if (performed) this.rememberBaseline(session);
-      return performed ? "performed" : "skipped";
     }
 
     if (action === "nudge_rebase") {
@@ -1266,6 +1244,52 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
     });
   }
 
+  /** 统一剪报执行器：一段输入区间按版面规划拆成 1..N 张 c{N} 页。 */
+  private async runClipPlan(args: {
+    readonly session: Session;
+    readonly agent: CompactionAgentContext;
+    readonly read: SnapshotRead;
+    readonly route: SessionRouteInfo;
+    readonly plan: ClipPlan;
+    readonly ratio: number;
+    readonly kind: ClipKind;
+    readonly turnMode: "current" | "standalone";
+    readonly sourceCommandId?: Parameters<CompactionEngine["compactNow"]>[2];
+    readonly signal?: AbortSignal;
+    readonly flush?: () => Promise<void>;
+  }): Promise<Array<{ ref: string; result: CompactionResult }>> {
+    const runs: Array<{ ref: string; result: CompactionResult }> = [];
+    for (const segment of args.plan.segments) {
+      args.signal?.throwIfAborted();
+      const ref = allocateSessionRef(args.session, "c");
+      const result = await this.autoCompactRange({
+        session: args.session,
+        agent: args.agent,
+        read: args.read,
+        route: args.route,
+        startSeq: SessionSeq(segment.startSeq),
+        endSeq: SessionSeq(segment.endSeq),
+        originalTokens: segment.tokens,
+        kind: args.kind,
+        ref,
+        targetTokens: Math.max(24, Math.floor(segment.tokens / Math.max(2, args.ratio))),
+        turnMode: args.turnMode,
+        ...(args.sourceCommandId === undefined ? {} : { sourceCommandId: args.sourceCommandId }),
+        ...(args.signal === undefined ? {} : { signal: args.signal }),
+        ...(args.flush === undefined ? {} : { flush: args.flush }),
+      });
+      runs.push({ ref, result });
+      this.log.info("CompactionEngine", "自动剪报落页", {
+        sessionId: args.session.id,
+        ref,
+        compactionId: result.compactionId,
+        shadowed: result.shadowedSeqs.length,
+        rangeTokens: segment.tokens,
+      });
+    }
+    return runs;
+  }
+
   private async autoCompactRange(args: AutoCompactArgs): Promise<CompactionResult> {
     const nodes = args.read.snapshot.nodes;
     const startIdx = nodes.findIndex((node) => node.seq === args.startSeq);
@@ -1452,25 +1476,22 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
             throw new ManualCompactionError("busy", "compaction already in progress");
           }
           if (view.rawRange === null) return null;
-          const first = view.read.snapshot.nodes[view.rawRange.startIdx];
-          const last = view.read.snapshot.nodes[view.rawRange.endIdx];
-          if (!first || !last) return null;
-          const rangeTokens = sumRangeTokens(view.read.snapshot, view.rawRange);
-          const ref = allocateSessionRef(session, "seg");
-          const result = await this.autoCompactRange({
+          const plan = planClipLayout(
+            view.read.snapshot,
+            view.rawRange,
+            view.options.granularity,
+            view.options.minSegmentTokens,
+            0,
+          );
+          if (plan === null) return null;
+          const runs = await this.runClipPlan({
             session,
             agent,
             read: view.read,
             route: view.route,
-            startSeq: SessionSeq(first.seq),
-            endSeq: SessionSeq(last.seq),
-            originalTokens: rangeTokens,
-            kind: "compact",
-            ref,
-            targetTokens: Math.max(
-              24,
-              Math.floor(rangeTokens / Math.max(2, view.route.runtime.ratios.compact)),
-            ),
+            plan,
+            ratio: view.route.runtime.ratios.compact,
+            kind: "clip",
             turnMode: "standalone",
             sourceCommandId,
             signal: operationSignal,
@@ -1478,8 +1499,9 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
               await this.ctx.sessions.flush(session);
             },
           });
+          if (runs.length === 0) return null;
           this.rememberBaseline(session);
-          return result;
+          return runs[runs.length - 1]!.result;
         } catch (error) {
           if (agentSignal.aborted && operationSignal.reason === agentSignal.reason) {
             throw new ManualCompactionError("cancelled", "manual compaction was cancelled", {
@@ -1747,9 +1769,12 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
           const endpoints = startIdx >= 0 && endIdx >= 0
             ? rangeEndpointRefs(session, snapshot.nodes, startIdx, endIdx)
             : {};
+          const range = endpoints.rangeStartRef !== undefined && endpoints.rangeEndRef !== undefined
+            ? rangeLabel(endpoints.rangeStartRef, endpoints.rangeEndRef)
+            : `seq ${segment.startSeq}–${segment.endSeq}`;
           return {
             ref: peekSessionRef(session, "c", index),
-            range: rangeLabel(endpoints.rangeStartRef ?? "?", endpoints.rangeEndRef ?? "?"),
+            range,
             tokens: segment.tokens,
           };
         })

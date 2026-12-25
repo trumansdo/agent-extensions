@@ -160,8 +160,8 @@ olderModel.unmount();
     ev(1, "user/message", { role: "user", id: "p1", source: { kind: "user" }, content: [{ type: "text", text: "old one" }] }, { surfaceOp: "append" }),
     ev(2, "user/message", { role: "user", id: "p2", source: { kind: "user" }, content: [{ type: "text", text: "old two" }] }, { surfaceOp: "append" }),
     ev(3, "compaction/start", { compactionId: "c-part", turn: 1 }),
-    ev(4, "compaction/summary", { compactionId: "c-part", summary: [{ type: "text", text: "下面这页是接续记录。\n<ctx ref=\"seg1\" />" }], shadowedSeqs: [1, 2], shadowedRange: { start: 1, end: 2 }, shadowedTokenCount: 10 }),
-    ev(5, "user/message", { role: "user", id: "cp", source: { kind: "compact-checkpoint", compactionId: "c-part" }, content: [{ type: "text", text: "下面这页是接续记录。 repaired\n<ctx ref=\"seg1\" />" }] }, { surfaceOp: { op: "replace", startSeq: 1, endSeq: 2 }, sourceEventSeqs: [1, 2] }),
+    ev(4, "compaction/summary", { compactionId: "c-part", summary: [{ type: "text", text: "下面这页是接续记录。\n<ctx ref=\"c1\" />" }], shadowedSeqs: [1, 2], shadowedRange: { start: 1, end: 2 }, shadowedTokenCount: 10 }),
+    ev(5, "user/message", { role: "user", id: "cp", source: { kind: "compact-checkpoint", compactionId: "c-part" }, content: [{ type: "text", text: "下面这页是接续记录。 repaired\n<ctx ref=\"c1\" />" }] }, { surfaceOp: { op: "replace", startSeq: 1, endSeq: 2 }, sourceEventSeqs: [1, 2] }),
     ev(6, "user/message", { role: "user", id: "p3", source: { kind: "user" }, content: [{ type: "text", text: "new tail" }] }, { surfaceOp: "append" }),
   ];
   const partialWindow = { entries: partialEvents.filter((event) => event.seq >= 2).map((event) => ({ type: "event", event })), hasMore: false, revision: 1 };

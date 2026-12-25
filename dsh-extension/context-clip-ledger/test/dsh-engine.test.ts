@@ -203,7 +203,7 @@ describe("ClipLedgerCompactionEngine 六契约（真实 DSH Session/TokenMeter/s
     expect(state.busyCompactionId).toBeNull();
   });
 
-  it("自动成批装订（零模型）：pre-step 直接落 seg 页，不再发 nudge；ctx_rebase 无边界提示时拒绝", async () => {
+  it("自动成批剪报（零模型）：pre-step 直接落多段 c 页，不再发 nudge；ctx_rebase 无边界提示时拒绝", async () => {
     const harness = await newHarness();
     const session = await buildHistory(harness, "engine-auto-compact", 8, 120);
     const agent = agentOf(harness, session);
@@ -239,9 +239,8 @@ describe("ClipLedgerCompactionEngine 六契约（真实 DSH Session/TokenMeter/s
       checkpoints: Array<{ ref: string; kind: string; shadowedSeqs: number[] }>;
     };
     expect(state.compactedAtEpoch).toBe(state.rebaseEpoch);
-    expect(state.checkpoints).toHaveLength(1);
-    expect(state.checkpoints[0]!.kind).toBe("compact");
-    expect(state.checkpoints[0]!.ref.startsWith("seg")).toBe(true);
+    expect(state.checkpoints.length).toBeGreaterThan(1);
+    expect(state.checkpoints.every((cp) => cp.kind === "clip" && cp.ref.startsWith("c"))).toBe(true);
 
     const rebase = await harness.engine.executeTool(
       "ctx_rebase",
@@ -272,7 +271,8 @@ describe("ClipLedgerCompactionEngine 六契约（真实 DSH Session/TokenMeter/s
     );
     expect(second.messages).toHaveLength(1);
     state = session.readonlyView().getState("clip-ledger")?.value as typeof state;
-    expect(state.checkpoints).toHaveLength(1);
+    expect(state.checkpoints.length).toBeGreaterThan(0);
+    expect(state.checkpoints.every((cp) => cp.kind === "clip" && cp.ref.startsWith("c"))).toBe(true);
   });
   it("自动日常补页（零模型）：compact 后增长触发自动 clip 页，且档案馆可检索/召回原文", async () => {
     const harness = await createDshHarness({
@@ -399,8 +399,8 @@ describe("ClipLedgerCompactionEngine 六契约（真实 DSH Session/TokenMeter/s
       checkpoints: Array<{ ref: string; kind: string }>;
     };
     expect(state.compactedAtEpoch).toBe(1);
-    expect(state.checkpoints[0]).toMatchObject({ kind: "compact" });
-    expect(state.checkpoints[0]!.ref.startsWith("seg")).toBe(true);
+    expect(state.checkpoints.length).toBeGreaterThan(0);
+    expect(state.checkpoints.every((cp) => cp.kind === "clip" && cp.ref.startsWith("c"))).toBe(true);
   });
 
   it("compactIfNeeded：pressure 低于 force 阈值返回 null；超阈值强制收桌", async () => {
@@ -451,9 +451,10 @@ describe("ClipLedgerCompactionEngine 六契约（真实 DSH Session/TokenMeter/s
     const state = session.readonlyView().getState("clip-ledger")?.value as {
       checkpoints: Array<{ ref: string; shadowedSeqs: number[]; summarySeq: number; kind: string }>;
     };
-    expect(state.checkpoints).toHaveLength(1);
-    const page = state.checkpoints[0]!;
-    expect(page.kind).toBe("compact");
+    expect(state.checkpoints.length).toBeGreaterThan(0);
+    const page = state.checkpoints[state.checkpoints.length - 1]!;
+    expect(page.kind).toBe("clip");
+    expect(page.ref.startsWith("c")).toBe(true);
 
     // claimed 消息尚未入 surface：此时 append 后绝不能落入刚才剪报的影子区间
     session.append("user/message", incoming, { surfaceOp: "append" });
@@ -522,6 +523,7 @@ describe("ClipLedgerCompactionEngine 六契约（真实 DSH Session/TokenMeter/s
       harness.closeTurn(session, turn);
     }
     startStep(session, 13);
+    const beforeClipBatch = await session.readEvents();
     const incoming2 = createUserMessage({
       content: [{ type: "text", text: "继续。" }],
       source: { kind: "user" },
@@ -547,7 +549,7 @@ describe("ClipLedgerCompactionEngine 六契约（真实 DSH Session/TokenMeter/s
     expect(clipRefs.every((ref) => ref.startsWith("c"))).toBe(true);
 
     const events = await session.readEvents();
-    const clipSummaries = events.filter(
+    const clipSummaries = events.slice(beforeClipBatch.length).filter(
       (event) => event.type === "compaction/summary" && event.data.shadowedSeqs.length <= 4,
     );
     expect(clipSummaries.length).toBeGreaterThan(0);
@@ -610,7 +612,7 @@ describe("ClipLedgerCompactionEngine 六契约（真实 DSH Session/TokenMeter/s
     expect(value.pending_layout.length).toBeGreaterThanOrEqual(2);
     for (const item of value.pending_layout) {
       expect(item.ref).toMatch(/^c\d+$/u);
-      expect(item.range).toMatch(/^m\d+–m\d+$/u);
+      expect(item.range).toMatch(/^(?:m\d+–m\d+|seq \d+–\d+)$/u);
       expect(textOf(outcome.content)).toContain(item.ref + "：" + item.range);
     }
   });

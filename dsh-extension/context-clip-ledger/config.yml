@@ -39,6 +39,8 @@ compaction:
   granularity: 50000
   maxClipRounds: 13
   minSegmentTokens: 256
+  # rebase 是否保留 baseMark 头部原文；false = rebase 可覆盖 baseMark 基础区（默认）
+  preserveBaseMarkOnRebase: false
 
 ratios:
   compact: 3

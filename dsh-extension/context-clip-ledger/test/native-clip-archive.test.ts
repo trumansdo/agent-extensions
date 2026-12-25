@@ -13,8 +13,8 @@ describe("Rust 确定性剪报生成器（text-splitter/chunk/jieba/opencc/tree-
   it("生成稳定剪报页：保留约束/路径/代码签名，工具体折叠为指针", () => {
     expect(hasClip).toBe(true);
     const payload = {
-      kind: "compact",
-      ref: "seg7",
+      kind: "clip",
+      ref: "c7",
       rangeStartSeq: 7,
       rangeEndSeq: 9,
       rangeStartRef: "m1",
@@ -66,7 +66,7 @@ describe("Rust 确定性剪报生成器（text-splitter/chunk/jieba/opencc/tree-
     expect(parsed.text).toContain("struct ClipPage");
     expect(parsed.text).toContain("中文约束");
     expect(parsed.text).toContain("ctx_recall");
-    expect(parsed.text).toContain("\"seg7\"");
+    expect(parsed.text).toContain("\"c7\"");
     expect(parsed.text).toContain("m3");
     expect(parsed.text).toContain("m1–m3");
     expect(parsed.text).not.toContain("TOOL-BODY-SHOULD-NOT-APPEAR");
@@ -79,7 +79,7 @@ describe("Rust 确定性剪报生成器（text-splitter/chunk/jieba/opencc/tree-
   it("文件工具结果抽取工作描述与文件感知，不保留大段文件正文", () => {
     expect(hasClip).toBe(true);
     const payload = {
-      kind: "compact", ref: "seg8", rangeStartSeq: 1, rangeEndSeq: 6,
+      kind: "clip", ref: "c8", rangeStartSeq: 1, rangeEndSeq: 6,
       originalTokens: 3000, targetTokens: 1800, modelId: "deepseek-chat",
       messages: [
         { seq: 1, role: "user", content: "必须核对 grep 结果和 read 范围。", tokens: 30 },

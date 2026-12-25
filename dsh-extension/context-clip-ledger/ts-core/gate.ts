@@ -123,6 +123,7 @@ export function decideGate(input: GateInput): GateDecision {
   }
 
   if (
+    input.compactedAtEpoch >= input.rebaseEpoch &&
     input.floorTokens < input.policy.ceiling &&
     input.totalTokens - input.lastClipTotal >= input.policy.minGrowth
   ) {

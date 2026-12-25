@@ -28,7 +28,7 @@ const rangeSchema = z.object({
 
 const checkpointSchema = z.object({
   ref: z.string().min(1),
-  kind: z.enum(["clip", "compact", "rebase", "force"]),
+  kind: z.enum(["clip", "rebase", "force"]),
   nodeSeq: z.number().int().nonnegative(),
   summarySeq: z.number().int().nonnegative(),
   startSeq: z.number().int().nonnegative(),
@@ -123,7 +123,8 @@ function applyReplacementCheckpoint(
   if (kind === "rebase") {
     rebaseEpoch = Math.max(rebaseEpoch, epoch ?? rebaseEpoch + 1);
     compactedAtEpoch = 0;
-  } else if (kind === "compact") {
+  } else if (kind === "clip") {
+    // 统一剪报流水线：本 epoch 第一次产出 cN（首次批量）即视作已完成 compact 门。
     compactedAtEpoch = rebaseEpoch;
   }
 

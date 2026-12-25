@@ -47,6 +47,7 @@ const compactionSchema = z
     granularity: z.number().int().positive(),
     maxClipRounds: z.number().int().positive(),
     minSegmentTokens: z.number().int().positive(),
+    preserveBaseMarkOnRebase: z.boolean().default(false),
   })
   .strict();
 
@@ -99,6 +100,7 @@ const compactionPatchSchema = z
     granularity: z.number().int().positive().optional(),
     maxClipRounds: z.number().int().positive().optional(),
     minSegmentTokens: z.number().int().positive().optional(),
+    preserveBaseMarkOnRebase: z.boolean().optional(),
   })
   .strict();
 
@@ -258,7 +260,7 @@ function runtimeFromFile(raw: FileConfig): RuntimeConfig {
       reject: { ...raw.thresholds.reject },
     },
     protection: { ...raw.protection },
-    compaction: { ...raw.compaction },
+    compaction: { ...CONFIG.compaction, ...raw.compaction },
     ratios: { ...raw.ratios },
     tokenizer: { ...raw.tokenizer },
     boundary: raw.boundary ? { ...raw.boundary } : { ...CONFIG.boundary },

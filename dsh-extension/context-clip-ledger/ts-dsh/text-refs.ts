@@ -568,7 +568,7 @@ export function ensureSessionTextRefs(session: Session): void {
   }
 }
 
-/** 从该会话的独立前缀计数器分配一个编号；c/seg/fc 等页前缀与 m 文本前缀互不影响。 */
+/** 从该会话的独立前缀计数器分配一个编号；c/R/fc 等页前缀与 m 文本前缀互不影响。 */
 export function allocateSessionRef(session: Session, prefix: string): string {
   ensureSessionTextRefs(session);
   const state = states.get(session);
@@ -647,7 +647,7 @@ export function peekSessionRef(session: Session, prefix: string, offset = 0): st
 export function stripTextRefTags(text: string): string {
   return stripCtxTags(text);
 }
-/** 倒序扫描原始事件文本中的 <ctx ref>，恢复 c/R/seg/fc 等已落盘页前缀最大值。 */
+/** 倒序扫描原始事件文本中的 <ctx ref>，恢复 c/R/fc 等已落盘页前缀最大值。 */
 function scanRawLogPrefixes(session: Session, lastByPrefix: Map<string, number>): void {
   try {
     const total = Number((session as unknown as { seq?: unknown }).seq ?? 0);

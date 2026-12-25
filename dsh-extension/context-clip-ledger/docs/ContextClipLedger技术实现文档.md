@@ -7,7 +7,7 @@
 - 插件入口：`index.ts` → `ts-dsh/plugin.ts` → `ClipLedgerCompactionEngine`。
 - `ClipLedgerCompactionEngine extends CompactionEngine`，构造时 `super(ctx)` 注册为 `ctx.compaction`。
 - `cordis.yml` / `cordis.patch.yml` 禁用根层 `dsh-compaction-basic` 与 `dsh-compaction-tool-result-pruner`；无 monkey-patch、无 adapter、无降级引擎。
-- **常规 compact / clip / rebase 由 pre-step 门控直接触发插件自动执行**：`ts-core/deterministic-clip.ts` 生成固定排序的原文片段 + 指针 + 调阅指引，经 `autoCompactRange` → `replaceRegion` 落四事件事务，不调用模型、不注入 nudge。
+- **常规 compact / clip / rebase 由 pre-step 门控直接触发插件自动执行**：compact 首批与 clip 补页共用统一剪报流水线 `runClipPlan`（`planClipLayout` 按输入大小切 1..N 段，全部落 `c{N}` 页；首批覆盖全部 raw、不受 `maxClipRounds` 限制，补页受 `maxClipRounds` 限制），经 `autoCompactRange` → `replaceRegion` 落四事件事务，不调用模型、不注入 nudge。
 - **边界模型兜底**：仅当确定性 rebase 无法缩小且 `boundary.modelFallback=true`、`floor - rebaseTokens < ceiling` 时，记录 `boundaryFallbackEpoch`，在同 epoch 的 enter 决策附一次边界提示；模型按插件给定范围调用 `ctx_rebase`（范围末尾若是无编号的 assistant，提示省略 `range.end`，由插件按提示范围末尾补齐），插件仍决定 ref 与覆盖边界。
 - 权威状态：DSH append-only session log + `sessionData` 状态 `clip-ledger`（stateVersion 1）。
 - 档案馆：按需扫描 session log 重建历史页；索引与召回递归展开 surface replace 链（剪报页/pruner/image-offload）回到原始事件。
@@ -75,7 +75,7 @@
 成功落页必须紧邻：
 
 1. `compaction/start`：自动/范围事务 `turn` 为 open turn（无 open turn 预步为 `null`）；独立 `/compact` 为 `null`。
-2. `compaction/summary`：unmarked（`rawOutput`，无 `llmStreamCall`），含阴影区间/节点/token、provider、model；确定性页 `provider=context-clip-ledger`、`model=clip-rules-v1`。
+2. `compaction/summary`：unmarked（`rawOutput`，无 `llmStreamCall`），含阴影区间/节点/token、provider、model；确定性页 `provider=context-clip-ledger`、`model=clip-rules-v13-rust`（以原生生成器版本为准）。
 3. `user/message`：`surfaceOp.replace(startSeq,endSeq)`，`source=compactCheckpointSource(compactionId, sourceCommandId)`，`sourceEventSeqs=[startSeq, summarySeq, ...shadowed]`。
 4. `compaction/end`。
 
@@ -86,14 +86,15 @@
 ### 5.1 计量与预算
 
 - total/surface/node token 来自宿主 `ctx.tokenMeter.measure(session)`；确定性生成器预算与召回预算用 native `countTokens`。
-- `reservedOutput = header.config.maxTokens ?? resolvedModelInfo.defaultMaxTokens + reasoningReserve`。DSH `llm-deepseek` 默认 `maxTokens=256000`，真机 reservedOutput 为 260096。
+- `reservedOutput = (header.config.maxTokens ?? resolvedModelInfo.defaultMaxTokens) + reasoningReserve`。DSH `llm-deepseek` 默认 `maxTokens=256000`，真机 reservedOutput 为 260096。
 - I4：`totalTokens + reservedOutput <= contextWindow` 必须成立。
 
 ### 5.2 规划器与生成器
 
 - `protectedStartPosition` 按最近 N 轮真实用户消息计算，排除剪报页、nudge、runtime-context。
-- `selectRawRange` 跳过 system 头与保护区；有活跃剪报页链时从链尾之后开始（链尾优先于 baseMark，避免检查点之间出现 raw 断点），无链时才从 baseMark 之后开始，并把边界吸附到工具配对安全位置。
-- `planClipLayout`：按 granularity 切格；每格至少 `minSegmentTokens`，过薄尾格并入前格，整段过薄返回 null；单次最多 `maxClipRounds` 轮。
+- `selectRawRange` 跳过 system 头与保护区；有活跃剪报页链时从链尾之后开始（链尾优先于 baseMark，避免检查点之间出现 raw 断点）；无链时 `c1` 从 baseMark 边界节点开始（包含达到/越过 baseMark 的节点），此前头部 raw 保留；边界吸附到工具配对安全位置。
+- `planClipLayout`：compact 首批与 clip 补页共用，按 granularity / minSegmentTokens /（clip 的）maxClipRounds 切成 1..N 段，全部落 `c{N}`；compact 首批传入 `maxClipRounds=0` 覆盖全部可压 raw，clip 补页受 `maxClipRounds` 限制；过薄尾格并入前格，整段过薄返回 null。
+- `selectRebaseRange(snapshot, protectedRounds, baseMarkTokens)`：默认 `baseMarkTokens=0`（从 system 之后覆盖 baseMark）；当 `compaction.preserveBaseMarkOnRebase=true` 时从 baseMark 边界开始保留头部 raw。force 始终使用完整收桌范围，不受该开关影响。
 - `generateDeterministicClip`：切分句子/长行、按角色与约束/路径/数字线索打分、去重、每消息限 3 个保留片段、工具结果抽取工作描述与文件感知摘要（read/grep/glob/edit/write/apply_patch/通用工具参数；完整或大段输出不进入剪报），极紧预算下工具摘要优先于普通正文、旧剪报保留指针与高价值片段、按 token 预算裁剪、固定顺序渲染；同输入字节一致。
 - 同一页至少带整页指针与恢复指引；`ctx_recall` 可按页 ref 或请求层规范 `m{N}` 调回原始事件。剪报页正文、边界提示、`ctx_status` 与 `ctx_recall` 统一使用请求层规范 m 编号，内部事件 seq 只用于日志定位。
 - 请求层只给已有 text block 的非 assistant 消息（用户/工具/开发者）分配规范 m 编号并在块开头注入标签；assistant 不分配、不登记、不占用 m 编号，也不注入请求正文，只在派生请求中清洗历史误输出的 ctx 标签（空标签块移除并同步过滤 `replayState.blocks`，改文本时清 pi-ai `textSignature`）。没有 text block 的消息不补合成块、不分配 m 编号、不改 `replayState.blocks`。压缩范围是连续 seq 区间：首段从最后一个检查点开始，后续分段首尾相接不中断；区间内无标签消息照常进入剪报。剪报源与档案馆使用统一块渲染覆盖 text / reasoning / tool-call / 图片占位；可视化在剪报 user 消息旁展示范围端点 ref 与 seq 区间；顶部色条按 surface 顺序、每节点一块，按 heuristic token 占比绘制 system / raw / 检查点 / 保护区四色，悬浮显示对应 ref / seq / token。
@@ -112,6 +113,7 @@ DSH 热路径使用：
 - 配置加载（高 → 低）：环境变量 `CLIP_LEDGER_*` → Cordis `models[modelId]` → Cordis 全局 profile config（按 `id: context-clip-ledger`，可用 `configFile` 指定外部 YAML）→ `config.yml` 的 `models[modelId]` → `config.yml` 共用配置；加载与按模型解析在 `ts-dsh/config-file.ts`，`provider/modelId` 优先于裸 `modelId`。
 - 校验：先过 zod schema，再过 `assertConfigInvariants()`；缺文件、未知字段、格式错误、关系冲突直接拒绝启动。
 - `boundary.modelFallback`（默认 `true`）：控制确定性 rebase 到上限后是否允许一次边界模型重编；可用环境变量 `CLIP_LEDGER_BOUNDARY_MODEL_FALLBACK=0/1` 覆盖。
+- `compaction.preserveBaseMarkOnRebase`（默认 `false`）：rebase 时是否保留 baseMark 头部 raw；默认 false（rebase 覆盖基础区），设为 true 时 rebase 从 baseMark 边界开始。
 - 构建：`node scripts/build-native.mjs`（cargo release + 复制 `.node`）。
 - 包入口：`index.ts`；bundle patch：`cordis.patch.yml`；peerDependencies 由 DSH 宿主提供。
 
@@ -124,7 +126,7 @@ cargo test --lib
 node scripts/build-native.mjs
 ```
 
-- 当前自动化：**21 files / 105 tests**（2026-12-17）；Rust `cargo test --lib` 37 passed。
+- 当前自动化：**30 files / 146 tests**；Rust `cargo test --lib` 72 passed。
 - `test/helpers/dsh-harness.ts` 使用真实 DSH `SessionStore` / `ArraySessionData` / `TokenMeter` / `SystemPrompt` / `ToolsService` / `NativeToolRegistry` / `sessionData` 状态机；仅 `llm.resolveModelInfo` 与最小 Agent 字段是边界替身。没有 mock 压缩引擎、token 计量、surface 校验或 sessionData fold。
 - 自动化覆盖：确定性生成器字节一致/片段/指针/调阅指引/预算裁剪；pre-step 自动 compact/clip/rebase（无 nudge、不调用模型）；claimed 消息不被误剪；四事件事务、锁、失败 close、真实 token 下降、sessionData fold、`validateSessionLog` 回放；I4 reject、request-error 重试；真实 ToolsService 调度 `ctx_status` 与 render；真实 systemPrompt 装配；边界模型兜底（`ctx_rebase` 无提示拒绝、提示一次、模型重编成功、关闭兜底保持零模型）；按模型配置在 engine 生效；legacy `compaction-basic` 页迁移与递归召回。
 - `test/dsh-pruner-archive.test.ts` 是按真实 DSH pruner 事件形状复刻的 replace 链测试，不是直接运行 `ToolResultPruner` 类。

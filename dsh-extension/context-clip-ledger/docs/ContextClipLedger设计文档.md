@@ -35,8 +35,8 @@ m1  m2  m3  ...  m140  m141  m142  | m143  m144  m145 |
 
 | 操作 | 剪报语言 | 触发 | 执行者 |
 |---|---|---|---|
-| `compact` | 成批装订：积压旧报纸一次剪完 | 桌面太厚且本册未装订过 | 插件自动、确定性生成 `seg{N}` |
-| `clip` | 日常补页：新增一段就剪一小段贴上去 | 底座有余量且新增够了 | 插件自动、确定性生成 `c{N}` |
+| `compact` | 成批剪报：整段积压旧报按版面切成 1..N 张 `c{N}` | 桌面太厚且本册未装订过 | 插件自动、统一确定性剪报流水线 |
+| `clip` | 日常补页：新增一段就补一段 `c{N}` | 底座有余量、本 epoch 已完成首批且新增够了 | 插件自动、统一确定性剪报流水线 |
 | `rebase` | 整本重编：册子太厚，整本重编、旧页作废 | 底座顶到 ceiling | 插件先自动确定性生成 `R{N}` |
 | 边界模型重编 | 最后重编：只有确定性重编也压不动时 | 确定性 rebase 无法满足缩减/预算 | 插件发一次稀有提示，模型按插件范围填 `R{N}` |
 | force / reject | 管理员强行收桌 / 拒绝发送 | 输出预算硬不变量不成立 | 插件确定性兜底，不依赖模型 |
@@ -62,7 +62,7 @@ m1  m2  m3  ...  m140  m141  m142  | m143  m144  m145 |
 | R：可剪原文 | 桌上还没剪的报纸 |
 | T：最近 N 轮原文 | 保护区 |
 | m{N} | 规范消息编号：只给非 assistant 的已有 text block 注入并分配；assistant 不分配、不登记、不占号，只清洗历史误标签；无 text 不补块不占号；压缩区间首段从最后检查点开始且连续不中断；全内容块渲染；不是事件 seq |
-| seg{N} / c{N} / R{N} / fc{N} | 剪报页编号 |
+| c{N} / R{N} / fc{N} | 剪报页编号（compact / clip 统一产出 `c{N}`） |
 | archive / ctx_index / ctx_recall | 档案馆检索 / 调阅 |
 | compact / clip / rebase | 成批装订 / 日常补页 / 整本重编 |
 | boundary rebase nudge | 最后重编提示（仅边界一次） |
@@ -73,6 +73,8 @@ m1  m2  m3  ...  m140  m141  m142  | m143  m144  m145 |
 - **宿主已知限制**：DSH 0.3.0-rc.2 的 agent preset 在自己的隔离域里挂载 `compaction-basic` / `tool-result-pruner`；根层 profile patch 盖不到 preset 内部。因此在预设会话里实现真正唯一 backend，需要 DSH 提供 host-level compaction 覆盖点（或把 provider 移回 host plane）；本插件不绑定自定义 preset。
 - **唯一权威**：DSH append-only session log + `sessionData` 状态 `clip-ledger`。没有 SQLite 权威、没有独立消息表、没有 adapter 中间层。
 - **确定性剪报生成器**：`ts-core/deterministic-clip.ts`，输入原文、保护区、token 预算与真实分词计数，输出固定排序的片段/指针/调阅指引；不依赖时间、随机数或模型。
+- **统一剪报流水线**：compact 首批与 clip 补页共用 `planClipLayout` + 统一执行器，全部产出 `c{N}`；按输入区间大小与 `granularity` 自动决定输出 1 段或多段。首批 compact 覆盖全部可压 raw（不受 `maxClipRounds` 限制），日常 clip 受 `maxClipRounds` 限制。
+- **头部保护与连续链**：`baseMark`（默认窗口 20%）之前的头部 raw 保留；首段 `c1` 从 `baseMark` 边界节点开始，后续 c 页紧跟链尾追加，`c1 → c2 → … → cN` 连续不夹 raw。rebase 默认覆盖 baseMark；配置 `compaction.preserveBaseMarkOnRebase=true` 时 rebase 从 baseMark 边界开始，保留头部 raw。
 - **唯一引擎**：Rust NAPI 负责 tiktoken 计价与宿主无关容量/抽取端口；DSH 热路径使用 `native.countTokens` 和真实 `ctx.tokenMeter`。
 - **独立配置**：生产参数从包内 `config.yml` 读取；支持 `models[modelId]` / `models[provider/modelId]` 按模型覆盖；`boundary.modelFallback` 控制边界模型兜底；启动时 schema 与不变量校验。
 - **模型边界**：系统提示、工具描述、剪报页框定、工具回执一律剪报语言；模型只有 `ctx_rebase` 一个边界写入口，且必须先收到插件提示。

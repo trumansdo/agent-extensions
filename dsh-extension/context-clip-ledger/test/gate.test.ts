@@ -76,6 +76,11 @@ describe("剪报闸门 decideGate", () => {
     expect(locked.action).toBe("nudge_clip");
   });
 
+  it("未完成本 epoch 首批剪报前不会提前 clip", () => {
+    const early = decideGate(input({ totalTokens: 350, compactedAtEpoch: 0, lastClipTotal: 0 }));
+    expect(early.action).toBe("pass");
+  });
+
   it("增长门决定 clip；未达增量不发 nudge", () => {
     const clip = decideGate(input({ totalTokens: 500, compactedAtEpoch: 1, lastClipTotal: 350 }));
     expect(clip).toMatchObject({ action: "nudge_clip", reason: "growth_threshold" });

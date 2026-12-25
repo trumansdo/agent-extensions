@@ -32,7 +32,7 @@ describe("剪报页框定（模型可见）", () => {
   });
 
   it("不同 ref 的框定都稳定可解析", () => {
-    for (const ref of ["c25", "seg30", "R2", "R2-2", "fc42"]) {
+    for (const ref of ["c25", "c30", "R2", "R2-2", "fc42"]) {
       const blocks = frameCheckpointContent(ref, [{ type: "text", text: "页内容" }]);
       for (const block of blocks) {
         expect(block.text).toContain(`<ctx ref="${ref}" />`);

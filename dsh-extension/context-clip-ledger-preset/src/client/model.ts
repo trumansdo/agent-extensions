@@ -27,7 +27,7 @@ export interface ProjectionFaceLike {
   subscribe(listener: () => void): () => void;
 }
 
-export type PageKind = 'clip' | 'compact' | 'rebase' | 'force' | 'unknown';
+export type PageKind = 'clip' | 'rebase' | 'force' | 'unknown';
 export type SurfaceBandKind = 'system' | 'raw' | 'checkpoint' | 'protected';
 export interface SurfaceBandView {
   seq: number;
@@ -298,7 +298,6 @@ function roleLabelOf(role: string, category: string): string {
 
 function classifyRef(ref: string): PageKind {
   if (/^R\d+(?:-\d+)?$/u.test(ref)) return 'rebase';
-  if (ref.startsWith('seg')) return 'compact';
   if (ref.startsWith('fc')) return 'force';
   if (ref !== '') return 'clip';
   return 'unknown';

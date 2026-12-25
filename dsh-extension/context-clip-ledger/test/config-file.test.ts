@@ -20,6 +20,7 @@ describe("独立 config.yml 加载与覆盖优先级", () => {
     expect(loaded.runtime.thresholds.reject).toEqual(CONFIG.thresholds.reject);
     expect(loaded.runtime.protection).toEqual(CONFIG.protection);
     expect(loaded.runtime.compaction).toEqual(CONFIG.compaction);
+    expect(loaded.runtime.compaction.preserveBaseMarkOnRebase).toBe(false);
     expect(loaded.runtime.ratios).toEqual(CONFIG.ratios);
     expect(loaded.runtime.tokenizer).toEqual(CONFIG.tokenizer);
     expect(loaded.runtime.boundary).toEqual(CONFIG.boundary);
@@ -40,13 +41,14 @@ describe("独立 config.yml 加载与覆盖优先级", () => {
       protectedRounds: 2,
       minGrowthTokens: 12_345,
       thresholds: { compact: { percent: 30, absolute: 0 } },
-      compaction: { maxClipRounds: 5 },
+      compaction: { maxClipRounds: 5, preserveBaseMarkOnRebase: true },
     });
     expect(loaded.modelId).toBe("deepseek-flash");
     expect(loaded.contextWindow).toBe(200_000);
     expect(loaded.runtime.protection.recentRounds).toBe(2);
     expect(loaded.runtime.compaction.minGrowth).toBe(12_345);
     expect(loaded.runtime.compaction.maxClipRounds).toBe(5);
+    expect(loaded.runtime.compaction.preserveBaseMarkOnRebase).toBe(true);
     expect(resolveGatePolicy(1_000_000, loaded.runtime).compactAt).toBe(300_000);
   });
 

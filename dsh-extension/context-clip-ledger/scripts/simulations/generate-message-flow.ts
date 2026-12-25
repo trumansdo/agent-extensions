@@ -90,7 +90,7 @@ function doCompact(ctx: Slot[], C: SimConfig): string {
   const n = calcCpCount(rawTokens, C);
   const each = Math.floor(summary / n);
   const cps: Slot[] = [];
-  for (let j = 0; j < n; j++) cps.push({ type: 'cp', ref: `seg${j+1}`, tokens: each, covered: Math.floor(rawTokens / n) });
+  for (let j = 0; j < n; j++) cps.push({ type: 'cp', ref: `c${j+1}`, tokens: each, covered: Math.floor(rawTokens / n) });
   ctx.splice(indices[0], indices[indices.length-1] - indices[0] + 1, ...cps);
   return `${(rawTokens/1000).toFixed(0)}K→${n}段 ${(summary/1000).toFixed(1)}K (×${eff.toFixed(1)})`;
 }

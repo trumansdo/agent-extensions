@@ -3395,8 +3395,8 @@ mod tests {
 
     fn test_input(target_tokens: u64) -> String {
         let payload = serde_json::json!({
-            "kind": "compact",
-            "ref": "seg10",
+            "kind": "clip",
+            "ref": "c10",
             "rangeStartSeq": 10,
             "rangeEndSeq": 24,
             "rangeStartRef": "m1",
@@ -3469,7 +3469,7 @@ mod tests {
         assert!(text.contains("m1–m4"));
         assert!(text.contains("原文收进档案馆"));
         assert!(text.contains("ctx_recall"));
-        assert!(text.contains("seg10"));
+        assert!(text.contains("c10"));
         assert!(!text.contains("SECRET-TOOL-BODY"));
         assert!(!text.contains("账本"));
         assert!(!text.contains("checkpoint"));
@@ -3487,7 +3487,7 @@ mod tests {
         let parsed: Value = serde_json::from_str(&tight).expect("json");
         let text = parsed["text"].as_str().expect("text");
         assert!(text.contains("ctx_recall"));
-        assert!(text.contains("seg10"));
+        assert!(text.contains("c10"));
         assert!(parsed["tokens"].as_u64().unwrap_or(9999) <= 80);
     }
 
@@ -3690,7 +3690,7 @@ mod tests {
         let assistant2 = "实现决定：采用 cang-jie 0.22 的 ForSearch，不引入 tantivy-jieba。\n档案馆必须继续支持带空格的中文查询。\n下一步：补回归测试验证 targetTokens=340。".to_string();
         let user2 = "好的，顺便确认不要动 src/core.ts，也不要改版本 1.2.3。".to_string();
         let payload = serde_json::json!({
-            "kind": "compact", "ref": "seg3", "rangeStartSeq": 3, "rangeEndSeq": 7,
+            "kind": "clip", "ref": "c3", "rangeStartSeq": 3, "rangeEndSeq": 7,
             "originalTokens": 1600, "targetTokens": 520, "modelId": "deepseek-chat",
             "messages": [
                 { "seq": 3, "role": "user", "content": user1, "tokens": 120 },
@@ -3786,7 +3786,7 @@ mod tests {
         lines.push(fence);
         let content = lines.join("\n");
         let payload = serde_json::json!({
-            "kind": "compact", "ref": "seg4", "rangeStartSeq": 4, "rangeEndSeq": 4,
+            "kind": "clip", "ref": "c4", "rangeStartSeq": 4, "rangeEndSeq": 4,
             "originalTokens": 2000, "targetTokens": 700, "modelId": "deepseek-chat",
             "messages": [{ "seq": 4, "role": "assistant", "content": content, "tokens": 300 }]
         });
@@ -3902,7 +3902,7 @@ mod tests {
         );
         let make = |target: u64, quality: Option<&str>| {
             let mut payload = serde_json::json!({
-                "kind": "compact", "ref": "seg1", "rangeStartSeq": 1, "rangeEndSeq": 1,
+                "kind": "clip", "ref": "c1", "rangeStartSeq": 1, "rangeEndSeq": 1,
                 "originalTokens": 3200, "targetTokens": target, "modelId": "deepseek-chat",
                 "messages": [{ "seq": 1, "role": "assistant", "content": content, "tokens": 300 }]
             });
@@ -3930,7 +3930,7 @@ mod tests {
             fence, fence
         );
         let payload = serde_json::json!({
-            "kind": "compact", "ref": "seg6", "rangeStartSeq": 6, "rangeEndSeq": 6,
+            "kind": "clip", "ref": "c6", "rangeStartSeq": 6, "rangeEndSeq": 6,
             "originalTokens": 1000, "targetTokens": 500, "modelId": "deepseek-chat",
             "messages": [{ "seq": 6, "role": "assistant", "content": content, "tokens": 200 }]
         });
@@ -3964,7 +3964,7 @@ mod tests {
             "noise alpha beta gamma\n".repeat(90)
         );
         let payload = serde_json::json!({
-            "kind": "compact", "ref": "seg7", "rangeStartSeq": 7, "rangeEndSeq": 8,
+            "kind": "clip", "ref": "c7", "rangeStartSeq": 7, "rangeEndSeq": 8,
             "originalTokens": 2000, "targetTokens": 500, "modelId": "deepseek-chat",
             "messages": [
                 { "seq": 7, "role": "assistant", "content": "```rust\npub fn big(input: &str) -> usize {\n    let a = 1;\n    let b = 2;\n    a + b\n}\n```", "tokens": 150 },
@@ -4000,7 +4000,7 @@ mod tests {
             fence, fence
         );
         let payload = serde_json::json!({
-            "kind": "compact", "ref": "seg9", "rangeStartSeq": 9, "rangeEndSeq": 9,
+            "kind": "clip", "ref": "c9", "rangeStartSeq": 9, "rangeEndSeq": 9,
             "originalTokens": 2000, "targetTokens": 500, "modelId": "deepseek-chat",
             "messages": [{ "seq": 9, "role": "assistant", "content": content, "tokens": 200 }]
         });
@@ -4049,7 +4049,7 @@ mod tests {
             serde_json::json!({ "seq": 5, "role": "assistant", "content": make("javascript", "function jsEntry(input) {\n  const a = input.trim();\n  const b = a.slice(0, 3);\n  return b;\n}"), "tokens": 100 }),
         ];
         let payload = serde_json::json!({
-            "kind": "compact", "ref": "seg1", "rangeStartSeq": 1, "rangeEndSeq": 5,
+            "kind": "clip", "ref": "c1", "rangeStartSeq": 1, "rangeEndSeq": 5,
             "originalTokens": 4000, "targetTokens": 1200, "modelId": "deepseek-chat",
             "messages": messages
         });
@@ -4147,7 +4147,7 @@ mod tests {
         .unwrap();
         let before = list_tree(&base);
         let payload = serde_json::json!({
-            "kind": "compact", "ref": "seg1", "rangeStartSeq": 1, "rangeEndSeq": 2,
+            "kind": "clip", "ref": "c1", "rangeStartSeq": 1, "rangeEndSeq": 2,
             "originalTokens": 1200, "targetTokens": 700, "modelId": "deepseek-chat",
             "workspaceRoot": root.to_string_lossy(),
             "changedFiles": ["src/core.ts"],
@@ -4196,7 +4196,7 @@ mod tests {
         )
         .unwrap();
         let payload = serde_json::json!({
-            "kind": "compact", "ref": "seg1", "rangeStartSeq": 1, "rangeEndSeq": 1,
+            "kind": "clip", "ref": "c1", "rangeStartSeq": 1, "rangeEndSeq": 1,
             "originalTokens": 500, "targetTokens": 500, "modelId": "deepseek-chat",
             "workspaceRoot": root.to_string_lossy(),
             "messages": [
@@ -4217,7 +4217,7 @@ mod tests {
         let tokenizer = Tokenizer::new(&EngineConfig::default());
         let core = "必须保持零模型与字节一致；不要删除 src/core.ts；目标版本 1.2.3。";
         let payload = serde_json::json!({
-            "kind": "compact", "ref": "seg1", "rangeStartSeq": 1, "rangeEndSeq": 5,
+            "kind": "clip", "ref": "c1", "rangeStartSeq": 1, "rangeEndSeq": 5,
             "originalTokens": 800, "targetTokens": 800, "modelId": "deepseek-chat",
             "messages": [
                 { "seq": 1, "role": "user", "content": core, "tokens": 40 },
@@ -4295,7 +4295,7 @@ mod tests {
             })
             .collect();
         let payload = serde_json::json!({
-            "kind": "compact", "ref": "seg2", "rangeStartSeq": 1, "rangeEndSeq": 5,
+            "kind": "clip", "ref": "c2", "rangeStartSeq": 1, "rangeEndSeq": 5,
             "originalTokens": 3000, "targetTokens": 2500, "modelId": "deepseek-chat",
             "messages": messages
         });
@@ -4322,7 +4322,7 @@ mod tests {
         let unfenced = "use std::collections::HashMap;\npub struct Demo { pub n: usize }\npub fn unfenced_fn() -> usize {\n    let secret_unfenced = 42;\n    secret_unfenced\n}";
         let unclosed = "说明。\n```rust\npub fn unclosed_fn() {\n    let secret_unclosed = 1;\n    secret_unclosed\n}\n";
         let payload = serde_json::json!({
-            "kind": "compact", "ref": "seg3", "rangeStartSeq": 1, "rangeEndSeq": 3,
+            "kind": "clip", "ref": "c3", "rangeStartSeq": 1, "rangeEndSeq": 3,
             "originalTokens": 800, "targetTokens": 700, "modelId": "deepseek-chat",
             "messages": [
                 { "seq": 1, "role": "assistant", "content": unfenced, "tokens": 80 },
@@ -4351,7 +4351,7 @@ mod tests {
         let tokenizer = Tokenizer::new(&EngineConfig::default());
         let tool = "prefix fixture content line\nprefixed value 42\nmust keep\nactual error: boom\nFAIL second\n";
         let payload = serde_json::json!({
-            "kind": "compact", "ref": "seg4", "rangeStartSeq": 1, "rangeEndSeq": 2,
+            "kind": "clip", "ref": "c4", "rangeStartSeq": 1, "rangeEndSeq": 2,
             "originalTokens": 500, "targetTokens": 500, "modelId": "deepseek-chat",
             "messages": [
                 { "seq": 1, "role": "user", "content": "必须保留 src/core.ts。", "tokens": 20 },
@@ -4375,7 +4375,7 @@ mod tests {
         let long_ref = "r".repeat(5000);
         for target in [0u64, 1, 16, 24, 32] {
             let payload = serde_json::json!({
-                "kind": "compact", "ref": long_ref, "rangeStartSeq": 1, "rangeEndSeq": 2,
+                "kind": "clip", "ref": long_ref, "rangeStartSeq": 1, "rangeEndSeq": 2,
                 "originalTokens": 500, "targetTokens": target, "modelId": "deepseek-chat",
                 "messages": [
                     { "seq": 1, "role": "user", "content": "必须保留 src/core.ts；目标版本 1.2.3。", "tokens": 30 }
@@ -4400,7 +4400,7 @@ mod tests {
     fn english_and_short_constraints_are_deduped() {
         let tokenizer = Tokenizer::new(&EngineConfig::default());
         let payload = serde_json::json!({
-            "kind": "compact", "ref": "seg5", "rangeStartSeq": 1, "rangeEndSeq": 4,
+            "kind": "clip", "ref": "c5", "rangeStartSeq": 1, "rangeEndSeq": 4,
             "originalTokens": 800, "targetTokens": 800, "modelId": "deepseek-chat",
             "messages": [
                 { "seq": 1, "role": "user", "content": "不要改测试。先看 A", "tokens": 20 },
@@ -4430,7 +4430,7 @@ mod tests {
             fence, fence
         );
         let payload = serde_json::json!({
-            "kind": "compact", "ref": "seg6", "rangeStartSeq": 1, "rangeEndSeq": 1,
+            "kind": "clip", "ref": "c6", "rangeStartSeq": 1, "rangeEndSeq": 1,
             "originalTokens": 500, "targetTokens": 500, "modelId": "deepseek-chat",
             "messages": [{ "seq": 1, "role": "assistant", "content": content, "tokens": 80 }]
         });
@@ -4455,7 +4455,7 @@ mod tests {
         let text_fenced = format!("{}text\nuse std::fmt;\npub struct TextDemo {{ pub value: usize }}\npub fn text_demo(input: &str) -> usize {{\n    let secret = \"SECRET_FENCE_TEXT\";\n    input.len()\n}}\n{}", fence, fence);
         let kotlin = format!("{}kotlin\nclass KotlinDemo {{\n    fun run(): String {{\n        val secret = \"SECRET_FENCE_KOTLIN\"\n        return secret\n    }}\n}}\n{}", fence, fence);
         let payload = serde_json::json!({
-            "kind": "compact", "ref": "seg7", "rangeStartSeq": 1, "rangeEndSeq": 3,
+            "kind": "clip", "ref": "c7", "rangeStartSeq": 1, "rangeEndSeq": 3,
             "originalTokens": 1000, "targetTokens": 900, "modelId": "deepseek-chat",
             "messages": [
                 { "seq": 1, "role": "assistant", "content": java_tagged, "tokens": 100 },
@@ -4501,8 +4501,8 @@ mod tests {
     fn file_tool_results_keep_work_description_and_file_awareness_only() {
         let tokenizer = Tokenizer::new(&EngineConfig::default());
         let payload = serde_json::json!({
-            "kind": "compact",
-            "ref": "seg8",
+            "kind": "clip",
+            "ref": "c8",
             "rangeStartSeq": 1,
             "rangeEndSeq": 6,
             "originalTokens": 3000,
@@ -4564,7 +4564,7 @@ mod tests {
     fn generic_tools_get_work_descriptions_without_leaking_large_outputs() {
         let tokenizer = Tokenizer::new(&EngineConfig::default());
         let payload = serde_json::json!({
-            "kind": "compact", "ref": "seg9", "rangeStartSeq": 1, "rangeEndSeq": 5,
+            "kind": "clip", "ref": "c9", "rangeStartSeq": 1, "rangeEndSeq": 5,
             "originalTokens": 3000, "targetTokens": 2000, "modelId": "deepseek-chat",
             "messages": [
                 { "seq": 1, "role": "user", "content": "必须记录通用工具做了什么。", "tokens": 20 },

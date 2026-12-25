@@ -31,8 +31,6 @@ export function clipKindLabel(kind: ClipKind): string {
   switch (kind) {
     case "clip":
       return "日常贴页";
-    case "compact":
-      return "成批装订";
     case "rebase":
       return "整本重编";
     case "force":

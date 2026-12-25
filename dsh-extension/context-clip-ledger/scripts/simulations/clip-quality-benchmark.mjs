@@ -52,7 +52,7 @@ const javaLines = [
   "}",
 ];
 addCase(
-  "Java compact", "compact", "seg9", 9, 11,
+  "Java compact", "compact", "c9", 9, 11,
   [
     { seq: 9, role: "user", content: "必须保留 src/core.ts 1.2.3 的接口；不要改错误码 no_pending_plan。" },
     { seq: 10, role: "assistant", content: "Java 方案：保持构造器签名不变。\n" + block("java", javaLines) },
@@ -78,7 +78,7 @@ const rustLines = [
   "}",
 ];
 addCase(
-  "Rust compact", "compact", "seg4", 4, 6,
+  "Rust compact", "compact", "c4", 4, 6,
   [
     { seq: 4, role: "user", content: "必须保持零模型与 src/core.ts 的 API；目标版本 1.2.3。" },
     { seq: 5, role: "assistant", content: "Rust 方案：结构体字段与 impl 保持不变。\n" + block("rust", rustLines) },
@@ -106,7 +106,7 @@ const pyLines = [
   "        return [secret_body]",
 ];
 addCase(
-  "Python compact", "compact", "seg12", 12, 14,
+  "Python compact", "compact", "c12", 12, 14,
   [
     { seq: 12, role: "user", content: "必须保留 src/core.ts 的接口；目标版本 1.2.3；不要改错误码 no_pending_plan。" },
     { seq: 13, role: "assistant", content: "Python 方案：保留类和方法签名。\n" + block("python", pyLines) },
@@ -132,7 +132,7 @@ const jsBlock = block("javascript", [
   "}",
 ]);
 addCase(
-  "TypeScript + JavaScript compact", "compact", "seg15", 15, 17,
+  "TypeScript + JavaScript compact", "compact", "c15", 15, 17,
   [
     { seq: 15, role: "user", content: "必须保留 src/core.ts 的导入路径；版本 1.2.3。" },
     { seq: 16, role: "assistant", content: "TS/JS 方案：接口与函数签名保持不变。\n" + tsBlock + "\n" + jsBlock },
@@ -154,7 +154,7 @@ const diffLines = [
   " const unchangedThree = 5;",
 ];
 addCase(
-  "Diff review compact", "compact", "seg18", 18, 21,
+  "Diff review compact", "compact", "c18", 18, 21,
   [
     { seq: 18, role: "user", content: "必须审查 src/core.ts 的改动；不要漏掉 hunk。" },
     { seq: 19, role: "assistant", content: "补丁摘要：\n" + block("diff", diffLines) },
@@ -185,7 +185,7 @@ addCase(
   ["noise alpha beta gamma", "noise alpha beta", "first = engine"],
 );
 addCase(
-  "Bilingual constraint dedup", "compact", "seg3", 3, 8,
+  "Bilingual constraint dedup", "compact", "c3", 3, 8,
   [
     { seq: 3, role: "user", content: "必须保持零模型与字节一致；不要删除 src/core.ts；目标版本 1.2.3。\nDo not call any model for clipping." },
     { seq: 4, role: "assistant", content: "结论：采用确定性 Rust 生成器，下一步补 Java/Python 回归测试。" },

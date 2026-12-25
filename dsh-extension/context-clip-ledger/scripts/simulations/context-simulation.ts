@@ -263,7 +263,7 @@ function doCompact(ctx: Slot[], C: SimConfig): string {
   const each = Math.floor(summary / n);
 
   const cps: Slot[] = [];
-  for (let j = 0; j < n; j++) cps.push({ type: "cp", ref: `seg${j + 1}`, tokens: each, covered: Math.floor(rawTokens / n) });
+  for (let j = 0; j < n; j++) cps.push({ type: "cp", ref: `c${j + 1}`, tokens: each, covered: Math.floor(rawTokens / n) });
 
   g_stablePrefixAfterCompression = ctx.slice(0, indices[0]!).reduce((s, x) => s + x.tokens, 0);
   ctx.splice(indices[0]!, indices[indices.length - 1]! - indices[0]! + 1, ...cps);

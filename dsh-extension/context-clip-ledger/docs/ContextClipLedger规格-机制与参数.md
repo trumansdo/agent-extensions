@@ -26,10 +26,10 @@
 - `R`：剪报页链尾到保护区之间的可剪原文。
 - `T`：最近 `protection.recentRounds` 轮原文，完整保留。
 - `Total = S + C + R + T`；`Floor = S + C + T`。
-- `frontier`：有活跃剪报页链时取 `chainEnd`（紧跟最后一张剪报页，保证检查点连续）；无链时取 `baseMark`。compact/clip 只从 frontier 之后开始。
-- `baseMark`：基础区边界；`compactAt`：compact 触发线；`ceiling`：clip 目标上限与 rebase 底座阈值。
+- 压缩前沿：有活跃剪报页链时为 `chainEnd`（最后一张剪报页），下一页从 `chainEnd+1` 开始；无链时首段 `c1` 从 `baseMark` 边界节点开始（包含达到/越过 baseMark 的节点），此前头部 raw 保留。
+- `baseMark`：头部原文保护区右边界（默认窗口 20%）；`compactAt`：首批 compact 触发线；`ceiling`：clip 目标上限与 rebase 底座阈值。
 
-剪报页 ref：`seg{N}`（compact）、`c{N}`（clip）、`R{N}`（rebase）、`fc{N}`（force）。
+剪报页 ref：`c{N}`（compact / clip 统一剪报页）、`R{N}`（rebase）、`fc{N}`（force）。
 ref 会话内唯一、不可复用；已归档/作废页不可再引用。活跃剪报页永远位于 raw 之前，compact/clip 只把 raw 变成剪报页，不改写已有剪报页。
 
 ## 2. 操作语义
@@ -37,21 +37,21 @@ ref 会话内唯一、不可复用；已归档/作废页不可再引用。活跃
 ### 2.1 compact（成批装订，每册至多一次）
 
 - 触发：`Total > compactAt` 且 `compactedAtEpoch < rebaseEpoch`，存在可压缩 raw。
-- 执行：pre-step 门控判定后，插件直接对真实 surface 的 `[frontier, Total − T]` 生成确定性 `seg{N}` 剪报页，不调用模型、不注入 nudge。
-- 产物：一个 `seg{N}`；`compactedAtEpoch = rebaseEpoch`。
+- 执行：pre-step 门控判定后，插件对真实 surface 的全部可压 raw 运行统一剪报流水线（`planClipLayout`，首批不受 `maxClipRounds` 限制），按 `granularity` / `minSegmentTokens` 切成 1..N 段，逐段确定性生成 `c{N}` 页；不调用模型、不注入 nudge。
+- 产物：一个或多个 `c{N}`（`c1..cN` 连续）；首批落页后 `compactedAtEpoch = rebaseEpoch`。
 - 若无可用区间、区间太薄或确定性剪报无法缩小，本轮跳过，不消耗 epoch。
 
 ### 2.2 clip（日常补页，可反复）
 
-- 触发：`Floor < ceiling`，本 epoch 已 compact，`Total − lastClipTotal >= minGrowth`，存在可剪 raw。
-- 执行：插件按当前真实 surface 计算版面，按 `granularity` / `maxClipRounds` / `minSegmentTokens` 切格，逐格确定性生成 `c{N}` 页，不调用模型。
+- 触发：`compactedAtEpoch >= rebaseEpoch`（本 epoch 已完成首批）、`Floor < ceiling`、`Total − lastClipTotal >= minGrowth`，存在可剪 raw。
+- 执行：与 compact 共用统一剪报流水线；按当前真实 surface 的 raw 区间和 `granularity` / `maxClipRounds` / `minSegmentTokens` 切格，逐格确定性生成 `c{N}` 页，不调用模型。
 - 版面由插件确定；每格至少 `minSegmentTokens`，过薄尾格并入前格，整段过薄不排面。
 - 产物：一个或多个 `c{N}`；每格独立事务落页，全部完成后刷新基线。
 
 ### 2.3 rebase（整本重编，重置 epoch）
 
 - 触发：`Floor >= ceiling`，且存在可重编区间。
-- 默认执行：插件确定性地对 `system 头之后到保护区之前` 生成 `R{nextEpoch}`，旧页作废；`rebaseEpoch += 1`，`compactedAtEpoch = 0`。
+- 默认执行：插件确定性地对 `system 头之后到保护区之前` 生成 `R{nextEpoch}`，旧页作废；`rebaseEpoch += 1`，`compactedAtEpoch = 0`。若 `compaction.preserveBaseMarkOnRebase=true`，rebase 区间从 `baseMark` 边界开始，保留头部 raw（force 不受此开关影响）。
 - 边界模型兜底：仅当确定性 rebase 无法满足缩减（框定页 >= 原区间），且 `boundary.modelFallback=true`，并且 `floor - rebaseTokens < ceiling`（rebase 确实可能救回底座）时：
   - 记录当前 epoch 的边界兜底状态；
   - 在 enter 决策附**一次**边界重编提示（同一 epoch 不再重复）；
@@ -73,7 +73,7 @@ ref 会话内唯一、不可复用；已归档/作废页不可再引用。活跃
 4. `Total >= forceAt` → 未尝试过则 force，否则 reject。
 5. `Floor >= ceiling` → 有可重编区间则自动 rebase，否则 pass。
 6. `Total > compactAt` 且 `compactedAtEpoch < rebaseEpoch` → 有可压缩 raw 则自动 compact，否则 pass。
-7. `Floor < ceiling` 且 `Total − lastClipTotal >= minGrowth` → 有可剪 raw 且能排出版面则自动 clip，否则 pass。
+7. `compactedAtEpoch >= rebaseEpoch` 且 `Floor < ceiling` 且 `Total − lastClipTotal >= minGrowth` → 有可剪 raw 且能排出版面则自动 clip，否则 pass。
 8. 其余 pass。
 
 > 门控枚举在代码里保留 `nudge_*` 名称作为历史标识；实际动作已由插件在 pre-step 自动执行，只有边界模型兜底才会向模型发提示。
@@ -90,8 +90,8 @@ ref 会话内唯一、不可复用；已归档/作废页不可再引用。活跃
 | I7 | 串行：压缩操作不并行；DSH 工具未声明 concurrency-safe，由宿主串行调度 |
 | I8 | 内容归属：常规 compact/clip/rebase 的剪报内容由确定性生成器生成；边界模型兜底时模型只填受控内容；ref、区间、边界、覆盖始终由插件确定 |
 | I9 | 权威：DSH append-only session log + `sessionData` 状态 `clip-ledger`；Rust/TS 生成器只持可重建派生数据 |
-| I10 | 基础区与连续性：无活跃剪报页链时 compact/clip 不触碰 baseMark 之前；有活跃链时链尾优先于 baseMark，必须紧跟链尾，不得在检查点之间留下 raw 断点；rebase 可覆盖基础区 |
-| I11 | 单次 clip 覆盖当前版面范围（受 `maxClipRounds` 限制）；compact 覆盖全部可压 raw |
+| I10 | 头部保护与连续性：baseMark 之前的头部 raw 保留；无活跃链时首段 `c1` 从 baseMark 边界节点开始；有活跃链后必须紧跟链尾追加，`c1→cN` 连续、检查点之间不得留下 raw 断点；rebase 默认可覆盖 baseMark，`preserveBaseMarkOnRebase=true` 时从 baseMark 开始 |
+| I11 | 单次 clip 覆盖当前版面规划范围（受 `maxClipRounds` 限制）；compact 首批覆盖全部可压 raw（不受 `maxClipRounds` 限制，按 `granularity` 拆成多段 `c{N}`） |
 | I12 | 安全：panic 不扩散；派生缓存有硬上限；截断不发生在原文上 |
 | I13 | 收益：每页框定后必须严格小于该页影子原文；确定性生成器失败不得落页 |
 | I14 | 确定性：同一输入区间、配置、分词器与生成器版本必须产出字节一致的剪报内容；禁止时间戳、随机数与不稳定集合顺序 |
@@ -101,7 +101,7 @@ ref 会话内唯一、不可复用；已归档/作废页不可再引用。活跃
 
 - 阈值：`compact 40%`、`clip/ceiling 70%`、`force 85%`、`reject 95%`（同时有绝对上限，取先触及者）。
 - 保护区：`recentRounds=3`、`visibleOutputFloor=1000`、`reasoningReserve=4096`、`recallDefaultTokens=2000`。
-- 压缩：`baseMark=0.2`、`minGrowth=30000`、`granularity=50000`、`maxClipRounds=13`、`minSegmentTokens=256`。
+- 压缩：`baseMark=0.2`、`minGrowth=30000`、`granularity=50000`、`maxClipRounds=13`、`minSegmentTokens=256`、`preserveBaseMarkOnRebase=false`。
 - 力度比：`compact=3`、`clip=6`、`rebase=16`、`force=4`；作为确定性生成器的目标压缩比（原区间 token / 目标页 token）。
 - 边界：`boundary.modelFallback=true`；可用环境变量 `CLIP_LEDGER_BOUNDARY_MODEL_FALLBACK=0/1` 开关。
 - 分词：`tokenizer.version=5.9.0`。
@@ -128,7 +128,7 @@ ref 会话内唯一、不可复用；已归档/作废页不可再引用。活跃
 成功落页必须是紧邻四事件：
 
 1. `compaction/start`：自动/范围压缩 `turn` 为当前 open turn（无 open turn 时预步使用 `null`）；独立 `/compact` 为 `null`。
-2. `compaction/summary`：unmarked（`rawOutput`，无 `llmStreamCall`），含 `shadowedRange`、`shadowedSeqs`、`shadowedTokenCount`、`provider`、`model`；确定性页面 `provider=context-clip-ledger`、`model=clip-rules-v1`。
+2. `compaction/summary`：unmarked（`rawOutput`，无 `llmStreamCall`），含 `shadowedRange`、`shadowedSeqs`、`shadowedTokenCount`、`provider`、`model`；确定性页面 `provider=context-clip-ledger`、`model=clip-rules-v13-rust`（以原生生成器版本为准）。
 3. `user/message`：`surfaceOp.replace(startSeq,endSeq)`，`source` 为 `compactCheckpointSource(compactionId, sourceCommandId)`，`sourceEventSeqs` 包含 `[startSeq, summarySeq, ...全部被影子节点]`。
 4. `compaction/end`。
 

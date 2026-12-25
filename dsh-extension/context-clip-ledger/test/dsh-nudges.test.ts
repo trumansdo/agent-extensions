@@ -230,6 +230,6 @@ describe("pre-step 自动剪报（零模型 + 边界模型兜底）", () => {
       },
     });
     expect(modelRun.result.messages).toHaveLength(1);
-    expect(modelRun.checkpoints.some((cp) => cp.kind === "compact")).toBe(true);
+    expect(modelRun.checkpoints.some((cp) => cp.kind === "clip")).toBe(true);
   });
 });

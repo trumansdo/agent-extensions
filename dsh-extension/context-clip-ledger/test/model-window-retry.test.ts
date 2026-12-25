@@ -69,7 +69,7 @@ describe("模型窗口解析临时失败不得永久禁用门控", () => {
     const second = await runPreStep();
     expect(second.messages).toHaveLength(1);
     state = session.readonlyView().getState("clip-ledger")?.value as typeof state;
-    expect(state.checkpoints).toHaveLength(1);
-    expect(state.checkpoints[0]!.kind).toBe("compact");
+    expect(state.checkpoints.length).toBeGreaterThan(0);
+    expect(state.checkpoints.every((cp) => cp.kind === "clip")).toBe(true);
   });
 });

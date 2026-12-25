@@ -39,7 +39,7 @@ describe("工具结果文件感知摘要（真实事件形状）", () => {
     expect(code.toolArgs).toContain("跑冒烟测试");
     expect(code.toolArgs).not.toContain("SECRET_ARG_BODY");
     const raw = engine.generateClip!(JSON.stringify({
-      kind: "compact", ref: "seg1", rangeStartSeq: 1, rangeEndSeq: 9,
+      kind: "clip", ref: "c1", rangeStartSeq: 1, rangeEndSeq: 9,
       originalTokens: 2000, targetTokens: 1800, modelId: "deepseek-chat", messages,
     }));
     const text = (JSON.parse(raw) as { text: string }).text;

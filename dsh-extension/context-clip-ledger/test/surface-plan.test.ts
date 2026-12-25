@@ -122,6 +122,22 @@ describe("保护区与可剪区间", () => {
       selectRawRange(snapshot(nodes), { protectedRounds: 1, baseMarkTokens: 500 }),
     ).toEqual({ startIdx: 2, endIdx: 3 });
   });
+  it("无活跃链时 c1 从 baseMark 边界节点开始，头部 raw 保留", () => {
+    const nodes = [
+      node(0, 0, "system", 500),
+      node(1, 1, "user", 100),
+      node(2, 2, "assistant", 100),
+      node(3, 3, "user", 100),
+      node(4, 4, "assistant", 100),
+      node(5, 5, "user", 100),
+      node(6, 6, "assistant", 100),
+    ];
+    // 从 head=1 累计：pos1=100，pos2=200 >= baseMark 150 → c1 从 pos2 开始（含边界节点）。
+    expect(
+      selectRawRange(snapshot(nodes), { protectedRounds: 1, baseMarkTokens: 150 }),
+    ).toEqual({ startIdx: 2, endIdx: 4 });
+  });
+
   it("selectRebaseRange 包含旧剪报页，但不含 system 头和保护区", () => {
     const nodes = [
       node(0, 0, "system"),
@@ -131,6 +147,22 @@ describe("保护区与可剪区间", () => {
       node(4, 4, "assistant"),
     ];
     expect(selectRebaseRange(snapshot(nodes), 1)).toEqual({ startIdx: 1, endIdx: 2 });
+  });
+
+  it("rebase 默认覆盖 baseMark；开启保留时从 baseMark 边界开始", () => {
+    const nodes = [
+      node(0, 0, "system", 500),
+      node(1, 1, "user", 20),
+      node(2, 2, "user", 100),
+      node(3, 3, "user", 100),
+      node(4, 4, "user", 100),
+      node(5, 5, "user", 100),
+      node(6, 6, "user", 100),
+    ];
+    const snap = snapshot(nodes);
+    expect(selectRebaseRange(snap, 1)).toEqual({ startIdx: 1, endIdx: 5 });
+    // 150 边界落在 pos3；保留 baseMark 时从 pos3 开始
+    expect(selectRebaseRange(snap, 1, 150)).toEqual({ startIdx: 3, endIdx: 5 });
   });
 
   it("边界不平衡时向内吸附，绝不切开工具配对", () => {
@@ -225,7 +257,7 @@ describe("clip 版面与覆盖校验", () => {
         { startSeq: 1, endSeq: 2, summary: "前半" },
         { startSeq: 3, endSeq: 4, summary: "后半" },
       ],
-      "compact",
+      "force",
     );
     expect(valid.map((s) => [s.startIdx, s.endIdx])).toEqual([[1, 2], [3, 4]]);
 
@@ -237,7 +269,7 @@ describe("clip 版面与覆盖校验", () => {
           { startSeq: 1, endSeq: 1, summary: "a" },
           { startSeq: 3, endSeq: 4, summary: "b" },
         ],
-        "compact",
+        "force",
       ),
     ).toThrow(/invalid_range/);
     expect(() =>
@@ -248,7 +280,7 @@ describe("clip 版面与覆盖校验", () => {
           { startSeq: 1, endSeq: 2, summary: "a" },
           { startSeq: 2, endSeq: 4, summary: "b" },
         ],
-        "compact",
+        "force",
       ),
     ).toThrow(/invalid_range/);
     expect(() =>
@@ -259,7 +291,7 @@ describe("clip 版面与覆盖校验", () => {
           { startSeq: 1, endSeq: 2, summary: "a" },
           { startSeq: 3, endSeq: 3, summary: "b" },
         ],
-        "compact",
+        "force",
       ),
     ).toThrow(/invalid_range/);
     expect(() =>
@@ -267,7 +299,7 @@ describe("clip 版面与覆盖校验", () => {
         snap,
         range,
         [{ startSeq: 999, endSeq: 4, summary: "a" }],
-        "compact",
+        "force",
       ),
     ).toThrow(/archived_ref/);
 
@@ -285,7 +317,7 @@ describe("clip 版面与覆盖校验", () => {
         cpSnap,
         { startIdx: 1, endIdx: 4 },
         [{ startSeq: 1, endSeq: 4, summary: "a" }],
-        "compact",
+        "force",
       ),
     ).toThrow(/archived_ref/);
     // rebase 允许把旧剪报页一起换掉
@@ -303,12 +335,12 @@ describe("clip 版面与覆盖校验", () => {
 describe("剪报 ref 解析", () => {
   it("只从 <ctx ref> 读回 ref，并按前缀分类", () => {
     expect(parseCheckpointRefFromText("下面这页……\n<ctx ref=\"R2-3\" />")).toBe("R2-3");
-    expect(parseCheckpointRefFromText("<ctx ref=\"seg30\" />")).toBe("seg30");
+    expect(parseCheckpointRefFromText("<ctx ref=\"c30\" />")).toBe("c30");
     expect(parseCheckpointRefFromText("[剪报 R2-3] 只有旧页首标记")).toBeNull();
     expect(parseCheckpointRefFromText("没有 ctx 标签")).toBeNull();
     expect(classifyCheckpointRef("R2-3")).toEqual({ kind: "rebase", epoch: 2 });
     expect(classifyCheckpointRef("R2")).toEqual({ kind: "rebase", epoch: 2 });
-    expect(classifyCheckpointRef("seg30")).toEqual({ kind: "compact", epoch: null });
+    expect(classifyCheckpointRef("c30")).toEqual({ kind: "clip", epoch: null });
     expect(classifyCheckpointRef("fc9")).toEqual({ kind: "force", epoch: null });
     expect(classifyCheckpointRef("c17")).toEqual({ kind: "clip", epoch: null });
   });
