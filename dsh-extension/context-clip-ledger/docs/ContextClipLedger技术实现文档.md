@@ -96,8 +96,9 @@
 - `planClipLayout`：compact 首批与 clip 补页共用，按 granularity / minSegmentTokens /（clip 的）maxClipRounds 切成 1..N 段，全部落 `c{N}`；compact 首批传入 `maxClipRounds=0` 覆盖全部可压 raw，clip 补页受 `maxClipRounds` 限制；过薄尾格并入前格，整段过薄返回 null。
 - `selectRebaseRange(snapshot, protectedRounds, baseMarkTokens)`：默认 `baseMarkTokens=0`（从 system 之后覆盖 baseMark）；当 `compaction.preserveBaseMarkOnRebase=true` 时从 baseMark 边界开始保留头部 raw。force 始终使用完整收桌范围，不受该开关影响。
 - `generateDeterministicClip`：切分句子/长行、按角色与约束/路径/数字线索打分、去重、每消息限 3 个保留片段、工具结果抽取工作描述与文件感知摘要（read/grep/glob/edit/write/apply_patch/通用工具参数；完整或大段输出不进入剪报），极紧预算下工具摘要优先于普通正文、旧剪报保留指针与高价值片段、按 token 预算裁剪、固定顺序渲染；同输入字节一致。
+- 工具结果摘要：`pwsh/powershell/bash/sh/zsh/shell/exec/terminal/cmd` 优先用 `description` + 结果高信号行（状态/错误/计数/容量/`key=value`）而非原始命令；`web_fetch` 输出 URL/HTTP 状态/页面标题；`web_search` 输出查询词、来源数与来源标题；`cua_run_code` 输出代码首行 + 结果摘要；`skill` 工具结果不摘要、不截断，原文以内嵌〔技能原文〕块强制保留，旧剪报重剪时同样原样保留；短结果直接保留状态，错误优先摘要并去重。- 剪报素材分栏：`clipSourceMessagesForSeqs` 保留完整 `content` 供档案馆/测试使用，同时生成 `clipContent`（去除 reasoning、工具调用压成单行摘要）与独立 `reasoning`、`contextLabel`。候选优先级：直接用户消息硬保护 > 助手最终 text > 工具结果摘要 > 其它上下文 > 推理思考 > 代码片段；极小预算保底一条内容行，不再产出纯指针页。`reasoning` 行输出为 `（推理思考）`，非用户上下文输出为 `（其它上下文 · <类型>）`，避免把思考误标成代码。
 - 同一页至少带整页指针与恢复指引；`ctx_recall` 可按页 ref 或请求层规范 `m{N}` 调回原始事件。剪报页正文、边界提示、`ctx_status` 与 `ctx_recall` 统一使用请求层规范 m 编号，内部事件 seq 只用于日志定位。
-- 请求层只给已有 text block 的非 assistant 消息（用户/工具/开发者）分配规范 m 编号并在块开头注入标签；assistant 不分配、不登记、不占用 m 编号，也不注入请求正文，只在派生请求中清洗历史误输出的 ctx 标签（空标签块移除并同步过滤 `replayState.blocks`，改文本时清 pi-ai `textSignature`）。没有 text block 的消息不补合成块、不分配 m 编号、不改 `replayState.blocks`。压缩范围是连续 seq 区间：首段从最后一个检查点开始，后续分段首尾相接不中断；区间内无标签消息照常进入剪报。剪报源与档案馆使用统一块渲染覆盖 text / reasoning / tool-call / 图片占位；可视化在剪报 user 消息旁展示范围端点 ref 与 seq 区间；顶部色条按 surface 顺序、每节点一块，按 heuristic token 占比绘制 system / raw / 检查点 / 保护区四色，悬浮显示对应 ref / seq / token。
+- 请求层只给已有 text block 的非 assistant 消息（用户/工具/开发者）分配规范 m 编号并在块开头注入标签；assistant 不分配、不登记、不占用 m 编号，也不注入请求正文，只在派生请求中清洗历史误输出的 ctx 标签（空标签块移除并同步过滤 `replayState.blocks`，改文本时清 pi-ai `textSignature`）。没有 text block 的消息不补合成块、不分配 m 编号、不改 `replayState.blocks`。压缩范围是连续 seq 区间：首段从最后一个检查点开始，后续分段首尾相接不中断；区间内无标签消息照常进入剪报。编号不依赖 plugin record 写入成功：`ts-dsh/text-ref-numbering.ts` 是唯一编号规则源，请求层与宿主 `clipLedgerSurface` 投影共用；最终 HTTP 请求由 `session.deriveMessages()` 直接产出给 `llm.stream`，因此抓包里的 `<ctx ref="mN" />` 与可视化 `ctxRefs` 同源同号。跨模块导致 `appendPluginRecord` 失败时，兜底通过 `Session.commit` + 宿主 `ctx.emit("session/event")` 写入同形 ignorable 记录，保证重启后已注入过的消息仍能重放原标签。恢复/接管时已存在的 baseline 消息：请求正文不回填，投影也不预分配/展示编号（只展示已持久化记录或原始 m 标签），保护已有会话前缀缓存且可视化不会出现假回填；新消息在请求派生时分配 m 编号并落 text-ref 记录，最终 HTTP 正文与可视化同号。剪报源与档案馆使用统一块渲染覆盖 text / reasoning / tool-call / 图片占位；可视化在剪报 user 消息旁展示范围端点 ref 与 seq 区间；顶部色条按 surface 顺序、每节点一块，按 heuristic token 占比绘制 system / raw / 检查点 / 保护区四色，悬浮显示对应 ref / seq / token。
 
 ### 5.3 工具与错误
 
@@ -126,7 +127,7 @@ cargo test --lib
 node scripts/build-native.mjs
 ```
 
-- 当前自动化：**30 files / 146 tests**；Rust `cargo test --lib` 72 passed。
+- 当前自动化：**31 files / 151 tests**；Rust `cargo test --lib` 72 passed。
 - `test/helpers/dsh-harness.ts` 使用真实 DSH `SessionStore` / `ArraySessionData` / `TokenMeter` / `SystemPrompt` / `ToolsService` / `NativeToolRegistry` / `sessionData` 状态机；仅 `llm.resolveModelInfo` 与最小 Agent 字段是边界替身。没有 mock 压缩引擎、token 计量、surface 校验或 sessionData fold。
 - 自动化覆盖：确定性生成器字节一致/片段/指针/调阅指引/预算裁剪；pre-step 自动 compact/clip/rebase（无 nudge、不调用模型）；claimed 消息不被误剪；四事件事务、锁、失败 close、真实 token 下降、sessionData fold、`validateSessionLog` 回放；I4 reject、request-error 重试；真实 ToolsService 调度 `ctx_status` 与 render；真实 systemPrompt 装配；边界模型兜底（`ctx_rebase` 无提示拒绝、提示一次、模型重编成功、关闭兜底保持零模型）；按模型配置在 engine 生效；legacy `compaction-basic` 页迁移与递归召回。
 - `test/dsh-pruner-archive.test.ts` 是按真实 DSH pruner 事件形状复刻的 replace 链测试，不是直接运行 `ToolResultPruner` 类。

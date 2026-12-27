@@ -28,6 +28,7 @@ function node(
     isCheckpoint: false,
     checkpoint: null,
     isNudge: false,
+    isSkill: false,
     tokens,
     heuristicTokens: tokens,
     balancedBefore: true,
@@ -350,3 +351,20 @@ describe("剪报 ref 解析", () => {
 
 
 
+
+describe("技能原文不参与压缩布局", () => {
+  it("纯 skill 段不落页；skill 与普通节点同段时才可压缩", () => {
+    const onlySkill = node(1, 0, "tool", 1000, { isSkill: true });
+    expect(planClipLayout(snapshot([onlySkill]), { startIdx: 0, endIdx: 0 }, 100)).toBeNull();
+    const user = node(2, 0, "user", 50);
+    const skill = node(3, 1, "tool", 1000, { isSkill: true });
+    const assistant = node(4, 2, "assistant", 50);
+    const plan = planClipLayout(
+      snapshot([user, skill, assistant]),
+      { startIdx: 0, endIdx: 2 },
+      100,
+    )!;
+    expect(plan.segments).toHaveLength(1);
+    expect(plan.segments[0]).toMatchObject({ startIdx: 0, endIdx: 2 });
+  });
+});

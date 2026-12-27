@@ -24,7 +24,7 @@ open_delay_ms = 200
 
 [lsp.jdtls]
 disabled = true
-data_dir = "D:/code_space/jdtls-ws"
+data_dir = "E:/dev_data/code_space/jdtls-ws"
 command = [
     "${java}",
     "-Xmx2G",
@@ -70,5 +70,5 @@ command = [
 
 [lsp.javac-lsp.vars]
 java = "D:\\dev_program\\Java\\jdk-25.0.4\\bin\\java.exe"
-classpath = "D:\\code_space\\idea\\java-language-server\\dist\\classpath\\gson-2.8.9.jar;D:\\code_space\\idea\\java-language-server\\dist\\classpath\\protobuf-java-3.25.5.jar;D:\\code_space\\idea\\java-language-server\\dist\\classpath\\java-language-server.jar"
+classpath = "E:\\dev_data\\code_space\\idea\\java-language-server\\dist\\classpath\\gson-2.8.9.jar;E:\\dev_data\\code_space\\idea\\java-language-server\\dist\\classpath\\protobuf-java-3.25.5.jar;E:\\dev_data\\code_space\\idea\\java-language-server\\dist\\classpath\\java-language-server.jar"
 project_classpath = ""

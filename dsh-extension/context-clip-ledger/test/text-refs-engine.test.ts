@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createUserMessage, type ContentBlock } from "@deepseek-ai/dsh-llm";
 import { appendPluginRecord, foldSurface, validateSessionLog, type SessionStore } from "@deepseek-ai/dsh-session-store";
-import { TEXT_REF_EVENT_TYPE, TEXT_REF_MAP_EVENT_TYPE, textRefsForSessionSeq } from "../ts-dsh/text-refs.ts";
+import { appendTextRefRecordDirect, TEXT_REF_EVENT_TYPE, TEXT_REF_MAP_EVENT_TYPE, textRefsForSessionSeq } from "../ts-dsh/text-refs.ts";
 import { createDshHarness } from "./helpers/dsh-harness.ts";
 
 function textOf(content: readonly ContentBlock[]): string {
@@ -81,5 +81,38 @@ describe("真实 DSH 请求链路：文本块自动编号", () => {
     )).not.toThrow();
     const folded = foldSurface(events, harness.ctx.sessions.messageProjections);
     expect(folded.projectedMessages.has(appended.seq)).toBe(false);
+  });
+  it("跨模块持久化兜底：直接 commit ignorable 记录并广播 session/event，日志可校验且能重放投影", async () => {
+    const harness = await createDshHarness({});
+    const session = await harness.createSession("text-ref-direct-record");
+    harness.appendSystemHead(session);
+    harness.addRound(session, 1, "第一轮用户", "第一轮助手");
+    session.deriveMessages();
+
+    const second = createUserMessage({ content: [{ type: "text", text: "第二轮用户" }], source: { kind: "user" } });
+    const appended = session.append("user/message", second as never, { surfaceOp: "append" });
+    const emitted: unknown[] = [];
+    harness.ctx.on("session/event", (_session: unknown, event: unknown) => { emitted.push(event); });
+    const ok = appendTextRefRecordDirect(
+      session,
+      TEXT_REF_EVENT_TYPE,
+      { targets: [{ seq: Number(appended.seq), refs: ["m3"] }] },
+      (eventName, ...args) => {
+        (harness.ctx.emit as unknown as (name: string, ...args: unknown[]) => void)(eventName, ...args);
+      },
+    );
+    expect(ok).toBe(true);
+    const events = await session.readEvents();
+    expect(events.at(-1)).toMatchObject({ type: TEXT_REF_EVENT_TYPE, ignorable: true });
+    expect(emitted.some((event) => (event as { type?: string }).type === TEXT_REF_EVENT_TYPE)).toBe(true);
+    expect(() => validateSessionLog(
+      session.header,
+      events,
+      session.inheritedEventCount,
+      undefined,
+      (harness.ctx.sessions as SessionStore).messageProjections,
+    )).not.toThrow();
+    const folded = foldSurface(events, harness.ctx.sessions.messageProjections);
+    expect(textOf(folded.projectedMessages.get(appended.seq)!.content)).toContain('<ctx ref="m3" />');
   });
 });

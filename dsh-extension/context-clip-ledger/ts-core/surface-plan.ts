@@ -31,6 +31,8 @@ export interface SurfaceNodeInfo {
   readonly isCheckpoint: boolean;
   readonly checkpoint: CheckpointInfo | null;
   readonly isNudge: boolean;
+  /** skill 工具结果/技能原文：不参与压缩。 */
+  readonly isSkill: boolean;
   /** 宿主 tokenMeter 的 route-priced token。 */
   readonly tokens: number;
   /** 宿主 tokenMeter 的固定启发式 token（compaction shadow price 协议）。 */
@@ -277,16 +279,19 @@ export function planClipLayout(
   const segments: ClipPlanSegment[] = [];
   let segStart = range.startIdx;
   let segTokens = 0;
+  let segHasCompressible = false;
 
   for (let i = range.startIdx; i <= effectiveEnd; i += 1) {
     const node = nodes[i];
     if (!node) continue;
     segTokens += Math.max(0, node.tokens);
+    if (!node.isSkill) segHasCompressible = true;
     const last = i === effectiveEnd;
-    const canClose = last || (segTokens >= granularity && node.balancedAfter);
+    // 纯技能原文段不可压缩：继续并入后续非技能节点；若整段只有技能原文则不落页。
+    const canClose = last || (segTokens >= granularity && node.balancedAfter && segHasCompressible && !node.isSkill);
     if (!canClose) continue;
     const first = nodes[segStart];
-    if (first) {
+    if (first && segHasCompressible) {
       segments.push({
         startSeq: first.seq,
         endSeq: node.seq,
@@ -297,6 +302,7 @@ export function planClipLayout(
     }
     segStart = i + 1;
     segTokens = 0;
+    segHasCompressible = false;
   }
 
   if (segments.length === 0) return null;
@@ -433,6 +439,7 @@ export interface IncomingNodeProjection {
   readonly role: string;
   readonly sourceKind: string;
   readonly isNudge: boolean;
+  readonly isSkill?: boolean;
   readonly tokens: number;
   readonly heuristicTokens: number;
 }
@@ -462,6 +469,7 @@ export function appendProjectedNodes(
       isCheckpoint: false,
       checkpoint: null,
       isNudge: item.isNudge,
+      isSkill: item.isSkill === true,
       tokens: item.tokens,
       heuristicTokens: item.heuristicTokens,
       balancedBefore: true,

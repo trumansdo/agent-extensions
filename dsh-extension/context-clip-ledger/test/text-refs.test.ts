@@ -90,7 +90,7 @@ describe("API 请求层文本编号（前缀 m + 会话内自增）", () => {
     expect((b.session.deriveMessages()[1]!.content[0] as { text: string }).text).toContain("<ctx ref=\"m1\" />");
   });
 
-  it("恢复会话不回填旧消息；前缀独立计数：c17 不推高 m，m 从 m1 开始", () => {
+  it("恢复会话不回填请求正文，也不预分配旧消息编号；新消息从 m1 开始", () => {
     const oldUser = msg("old-u", "user", [text("恢复前的旧消息")]);
     const oldPage = msg("old-page", "user", [text("旧剪报页\n<ctx ref=\"c17\" />")]);
     const { session, state } = fakeSession([oldUser, oldPage]);
@@ -109,13 +109,14 @@ describe("API 请求层文本编号（前缀 m + 会话内自增）", () => {
     expect((bare.session.deriveMessages()[1]!.content[0] as { text: string }).text).toContain("<ctx ref=\"m1\" />");
   });
 
-  it("已有标签会被替换为请求层新标签，渲染文本剥离标签", () => {
+  it("恢复旧消息保持原样；新消息注入请求标签并剥离旧页前缀；渲染文本可剥离标签", () => {
     const oldPage = msg("old-page", "user", [text("页面正文\n<ctx ref=\"c9\" />")]);
     const { session, state } = fakeSession([oldPage]);
     ensureSessionTextRefs(session);
     const newPage = msg("new-page", "user", [text("新正文\n<ctx ref=\"c10\" />")]);
     state.messages = [oldPage, newPage];
     const derived = session.deriveMessages();
+    expect(derived[0]!.content[0]).toEqual({ type: "text", text: "页面正文\n<ctx ref=\"c9\" />" });
     expect(derived[1]!.content[0]).toEqual({ type: "text", text: "<ctx ref=\"m1\" />\n新正文" });
     expect(stripTextRefTags("新正文\n<ctx ref=\"m1\" />")).toBe("新正文");
     expect(stripTextRefTags("<ctx ref=\"m1\" />\n新正文")).toBe("新正文");
@@ -134,7 +135,7 @@ describe("API 请求层文本编号（前缀 m + 会话内自增）", () => {
     state.messages = [system, oldUser, oldAssistant, oldClip, msg("u-new-r", "user", [text("恢复后的新消息")])];
     const derived = session.deriveMessages();
     expect((derived[1]!.content[0] as { text: string }).text).toBe("恢复用户\n<ctx ref=\"m4\" />");
-    expect((derived[2]!.content[0] as { text: string }).text).toBe("恢复助手");
+    expect((derived[2]!.content[0] as { text: string }).text).toBe("恢复助手\n<ctx ref=\"m5\" />");
     expect((derived[3]!.content[0] as { text: string }).text).toBe("旧剪报页\n<ctx ref=\"c17\" />");
     expect((derived[4]!.content[0] as { text: string }).text).toBe("<ctx ref=\"m5\" />\n恢复后的新消息");
   });
@@ -156,15 +157,15 @@ describe("API 请求层文本编号（前缀 m + 会话内自增）", () => {
     const { session, state } = fakeSession([system, assistant, user]);
     ensureSessionTextRefs(session);
     const derived = session.deriveMessages();
-    expect((derived[1]!.content[0] as { text: string }).text).toBe("助手");
+    expect((derived[1]!.content[0] as { text: string }).text).toBe("助手\n<ctx ref=\"m13\" />");
     expect((derived[2]!.content[0] as { text: string }).text).toBe("用户\n<ctx ref=\"m13\" />");
 
     state.messages = [system, assistant, user, msg("u-next", "user", [text("下一条")])];
     const next = session.deriveMessages();
-    expect((next[2]!.content[0] as { text: string }).text).toBe("<ctx ref=\"m13\" />\n用户");
+    expect((next[2]!.content[0] as { text: string }).text).toBe("用户\n<ctx ref=\"m13\" />");
     expect((next[3]!.content[0] as { text: string }).text).toBe("<ctx ref=\"m14\" />\n下一条");
   });
-  it("恢复前旧消息按需分配规范编号时只登记映射，绝不回填到请求正文", () => {
+  it("恢复前旧消息不回填请求正文，但仍保留内部编号；新消息从下一号继续", () => {
     const system = msg("sys-base", "system", [text("sys")]);
     const oldUser = msg("old-base", "user", [text("恢复前旧消息")]);
     const { session, state } = richFakeSession([system, oldUser]);
@@ -178,6 +179,50 @@ describe("API 请求层文本编号（前缀 m + 会话内自增）", () => {
     expect((derived[1]!.content[0] as { text: string }).text).toBe("恢复前旧消息");
     expect((derived[2]!.content[0] as { text: string }).text).toContain('<ctx ref="m2" />');
   });
+  it("日志顺序旧消息不回填也不预分配；assistant 不占号，新消息从 m1 开始", () => {
+    const system = msg("sys-log", "system", [text("sys")]);
+    const user1 = msg("u-log-1", "user", [text("第一问")]);
+    const assistant = msg("a-log-1", "assistant", [text("第一答")]);
+    const user2 = msg("u-log-2", "user", [text("第二问上"), text("第二问下")]);
+    const tool = msg("t-log-1", "tool", [text("工具结果")]);
+    const events: Array<{ seq: number; type: string; data: unknown }> = [
+      { seq: 0, type: "system/message", data: { message: system } },
+      { seq: 1, type: "user/message", data: user1 },
+      { seq: 2, type: "assistant/message", data: { message: assistant } },
+      { seq: 3, type: "user/message", data: user2 },
+      { seq: 4, type: "tool/result", data: { message: tool } },
+    ];
+    const messages = [system, user1, assistant, user2, tool];
+    const nodes = [0, 1, 2, 3, 4];
+    const session = {
+      id: "canonical-log-session",
+      seq: events.length,
+      surface: { nodes },
+      deriveMessages: () => messages,
+      eventAt: (seq: number) => events[seq],
+      deriveEventMessage: (event: { type: string; data: unknown }) =>
+        event.type === "user/message" ? event.data : (event.data as { message: Message }).message,
+    } as unknown as Session;
+    ensureSessionTextRefs(session);
+    const derived = session.deriveMessages();
+    expect(JSON.stringify(derived[0])).not.toContain("<ctx ref=");
+    expect((derived[1]!.content[0] as { text: string }).text).toBe("第一问");
+    expect(JSON.stringify(derived[2])).not.toContain("<ctx ref=");
+    expect((derived[3]!.content[0] as { text: string }).text).toBe("第二问上");
+    expect((derived[3]!.content[1] as { text: string }).text).toBe("第二问下");
+    expect((derived[4]!.content[0] as { text: string }).text).toBe("工具结果");
+
+    const newUser = msg("u-log-new", "user", [text("新问题")]);
+    const newEvent = { seq: 5, type: "user/message", data: newUser };
+    messages.push(newUser);
+    nodes.push(5);
+    events.push(newEvent);
+    const sessionMutable = session as unknown as { seq: number };
+    sessionMutable.seq = events.length;
+    const next = session.deriveMessages();
+    expect((next[5]!.content[0] as { text: string }).text).toBe('<ctx ref="m1" />\n新问题');
+  });
+
   it("无 text 的助手工具调用消息不插入 ctx 标签块、不分配 m 编号，tool-call 保持在末尾", () => {
     const system = msg("sys-tools", "system", [text("sys")]);
     const { session, state } = fakeSession([system]);

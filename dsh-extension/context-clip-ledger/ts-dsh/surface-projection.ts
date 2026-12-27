@@ -1,8 +1,12 @@
 // ts-dsh/surface-projection.ts —— surface 顺序 + 每条消息的 ctx ref 编号投影
+//
+// ctxRefs 只反映真实注入/持久化的编号（text-ref 记录或原始消息里已有的 m 标签），
+// 绝不为了可视化自动给恢复会话的 baseline 旧消息补号。
 import { z } from "zod";
 import type { ProjectionDefinition, SessionProjectionSummaryExcluded } from "@deepseek-ai/dsh-session-projection";
 import type { SessionEvent } from "@deepseek-ai/dsh-session";
 import { TEXT_REF_EVENT_TYPE } from "./text-refs.ts";
+import { extractedMRefsOfMessage, normalizeMRefsForSeq } from "./text-ref-numbering.ts";
 
 export const DEFAULT_PROTECTED_ROUNDS = 3;
 
@@ -29,33 +33,12 @@ const surfaceStateSchema = z.object({
 const MESSAGE_TYPES = new Set([
   "system/message", "developer/message", "user/message", "assistant/message", "tool/result",
 ]);
-const CTX_REF_GLOBAL = /<ctx\s+ref\s*=\s*(?:"([^"]+)"|([^\s/>]+))\s*\/?>/gu;
 function messageOfEvent(event: SessionEvent): { content?: unknown } | undefined {
   const data = (event as { data?: any }).data;
   if (data === null || typeof data !== "object") return undefined;
   if (event.type === "user/message") return data as { content?: unknown };
   const message = data.message;
   return message !== null && typeof message === "object" ? (message as { content?: unknown }) : undefined;
-}
-
-function extractMessageCtxRefs(event: SessionEvent): string[] {
-  const message = messageOfEvent(event);
-  if (message === undefined || !Array.isArray(message.content)) return [];
-  const refs: string[] = [];
-  let hasAny = false;
-  for (const block of message.content) {
-    if (block === null || typeof block !== "object" || (block as { type?: unknown }).type !== "text") continue;
-    const text = (block as { text?: unknown }).text;
-    if (typeof text !== "string") { refs.push(""); continue; }
-    let found = "";
-    for (const match of text.matchAll(CTX_REF_GLOBAL)) {
-      const ref = (match[1] ?? match[2] ?? "").trim();
-      if (ref !== "") { found = ref; break; }
-    }
-    if (found !== "") hasAny = true;
-    refs.push(found);
-  }
-  return hasAny ? refs : [];
 }
 
 function parseTargets(data: unknown): Array<{ seq: number; refs: string[] }> {
@@ -74,55 +57,16 @@ function parseTargets(data: unknown): Array<{ seq: number; refs: string[] }> {
   }
   return parsed;
 }
-function mRefNumber(ref: string): number | null {
-  const match = /^m(\d+)$/u.exec(ref.trim());
-  if (match === null) return null;
-  const value = Number(match[1]);
-  return Number.isSafeInteger(value) ? value : null;
-}
 
-function normalizeCtxRefsForSeq(
-  ctxRefs: Record<string, string[]>,
-  seqKey: string,
-  refs: readonly string[],
-): string[] {
-  if (!refs.some((ref) => mRefNumber(ref) !== null)) return [...refs];
-  let max = 0;
-  for (const list of Object.values(ctxRefs)) {
-    for (const ref of list) {
-      const value = mRefNumber(ref);
-      if (value !== null && value > max) max = value;
-    }
+function messageRole(event: SessionEvent, message: { content?: unknown; role?: unknown } | undefined): string {
+  if (typeof message?.role === "string") return message.role;
+  switch (event.type) {
+    case "system/message": return "system";
+    case "assistant/message": return "assistant";
+    case "developer/message": return "developer";
+    case "tool/result": return "tool";
+    default: return "user";
   }
-  for (const ref of refs) {
-    const value = mRefNumber(ref);
-    if (value !== null && value > max) max = value;
-  }
-  let next = max + 1;
-  const usedElsewhere = new Set<string>();
-  for (const [key, list] of Object.entries(ctxRefs)) {
-    if (key === seqKey) continue;
-    for (const ref of list) if (mRefNumber(ref) !== null) usedElsewhere.add(ref);
-  }
-  const result: string[] = [];
-  const seen = new Set<string>();
-  for (const ref of refs) {
-    if (mRefNumber(ref) === null) { result.push(ref); continue; }
-    if (!usedElsewhere.has(ref) && !seen.has(ref)) {
-      result.push(ref);
-      seen.add(ref);
-      continue;
-    }
-    let candidate = `m${next}`;
-    while (usedElsewhere.has(candidate) || seen.has(candidate)) {
-      next += 1;
-      candidate = `m${next}`;
-    }
-    result.push(candidate);
-    seen.add(candidate);
-    next += 1;
-  }
-  return result;
 }
 
 export function createClipLedgerSurfaceProjectionDefinition(
@@ -140,17 +84,27 @@ export function createClipLedgerSurfaceProjectionDefinition(
       const ctxRefs = { ...state.ctxRefs };
       for (const target of targets) {
         const seqKey = String(target.seq);
-        ctxRefs[seqKey] = normalizeCtxRefsForSeq(ctxRefs, seqKey, target.refs);
+        ctxRefs[seqKey] = normalizeMRefsForSeq(ctxRefs, seqKey, target.refs);
       }
       return { ...state, ctxRefs };
     }
     if (!MESSAGE_TYPES.has(event.type)) return state;
 
     const ctxRefs = { ...state.ctxRefs };
-    const refs = extractMessageCtxRefs(event);
     const seqKey = String(event.seq);
-    if (refs.length > 0) ctxRefs[seqKey] = normalizeCtxRefsForSeq(ctxRefs, seqKey, refs);
-    else delete ctxRefs[seqKey];
+    const message = messageOfEvent(event);
+    const role = messageRole(event, message);
+    if (message === undefined || role === "system" || role === "assistant") {
+      delete ctxRefs[seqKey];
+    } else {
+      // 只展示原始消息里已经存在的 m 标签；真实请求注入的标签由 TEXT_REF_EVENT_TYPE 记录提供。
+      const existing = extractedMRefsOfMessage(message);
+      if (existing !== null && new Set(existing).size === existing.length) {
+        ctxRefs[seqKey] = normalizeMRefsForSeq(ctxRefs, seqKey, existing);
+      } else {
+        delete ctxRefs[seqKey];
+      }
+    }
 
     const op = (event as { surfaceOp?: unknown }).surfaceOp;
     if (op === "append") return { ...state, nodes: [...state.nodes, event.seq], ctxRefs };
@@ -173,7 +127,7 @@ export function createClipLedgerSurfaceProjectionDefinition(
     view: (state: ClipLedgerSurfaceState): ClipLedgerSurfaceState => state,
     summary: false,
   },
-  stateVersion: 4,
+  stateVersion: 6,
   } satisfies ProjectionDefinition<typeof CLIP_LEDGER_SURFACE_PROJECTION_KEY, ClipLedgerSurfaceState>;
 }
 

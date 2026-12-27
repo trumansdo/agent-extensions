@@ -46,9 +46,31 @@ describe("工具结果文件感知摘要（真实事件形状）", () => {
     expect(text).toContain("查询 \"build_clip\"（src，include *.rs）：命中 2 处：src/clip.rs:10、src/clip.rs:20");
     expect(text).toContain("读取文件 src/clip.rs（第 1–1 行，共 42 行）");
     expect(text).toContain("创建文件 src/out.rs");
-    expect(text).toContain("调用 cua_run_code：任务 \"跑冒烟测试\"，代码 \"console.log('ok')\"");
+    expect(text).toContain("执行代码（跑冒烟测试）：ok");
     expect(text).not.toContain("SECRET_READ_BODY");
     expect(text).not.toContain("SECRET_WRITE_BODY");
     expect(text).not.toContain("SECRET_ARG_BODY");
+  });
+
+  it("skill 工具结果与用户消息中的 skill_content 走原文保护，不进入普通摘要", () => {
+    const skillText = '<skill_content name="demo">\nSKILL-FROM-SURFACE\n</skill_content>';
+    const events = [
+      { seq: 1, type: "user/message", time: 1001, surfaceOp: "append", data: { role: "user", id: "u1", source: { kind: "user" }, content: [{ type: "text", text: "必须使用技能。" }] } },
+      toolCall(2, "c1", "skill", { name: "demo" }),
+      toolResult(3, "c1", skillText),
+      { seq: 4, type: "user/message", time: 1004, surfaceOp: "append", data: { role: "user", id: "u2", source: { kind: "user" }, content: [{ type: "text", text: "前置说明\n<skill_content name=\"direct\">DIRECT-SKILL</skill_content>" }] } },
+      { seq: 5, type: "user/message", time: 1005, surfaceOp: "append", data: { role: "user", id: "u3", source: { kind: "runtime-context" }, content: [{ type: "text", text: "技能目录说明：会话里出现 <skill_content> 块时按技能原文处理。" }] } },
+    ];
+    const messages = clipSourceMessagesForSeqs(events as any, [1, 3, 4, 5]);
+    const skillMessage = messages.find((message) => message.seq === 3)!;
+    expect(skillMessage.skillContent).toContain("SKILL-FROM-SURFACE");
+    expect(skillMessage.clipContent).toBe("");
+    const directMessage = messages.find((message) => message.seq === 4)!;
+    expect(directMessage.skillContent).toContain("DIRECT-SKILL");
+    expect(directMessage.clipContent).not.toContain("DIRECT-SKILL");
+    expect(directMessage.clipContent).toContain("前置说明");
+    const catalogMessage = messages.find((message) => message.seq === 5)!;
+    expect(catalogMessage.skillContent).toBeUndefined();
+    expect(catalogMessage.clipContent).toContain("<skill_content>");
   });
 });

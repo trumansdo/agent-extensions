@@ -122,6 +122,7 @@ describe("computeFloorTokens", () => {
       isCheckpoint: false,
       checkpoint: null,
       isNudge: false,
+    isSkill: false,
       tokens,
       heuristicTokens: tokens,
       balancedBefore: true,

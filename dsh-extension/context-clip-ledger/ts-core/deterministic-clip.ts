@@ -23,6 +23,11 @@ export interface ClipSourceMessage {
   readonly tokens?: number;
   /** 旧剪报页在重编时的编号，用于保留递归调阅链。 */
   readonly checkpointRef?: string;
+  readonly clipContent?: string;
+  readonly reasoning?: string;
+  readonly contextLabel?: string;
+  /** skill 工具结果原文：不压缩、不截断，剪报页以内嵌原文块保留。 */
+  readonly skillContent?: string;
 }
 
 export interface ClipGeneratorInput {
@@ -51,6 +56,7 @@ export interface GeneratedClip {
 }
 
 type CandidateSection = "keep" | "pointer";
+type CandidateRole = "user" | "assistant" | "context" | "reasoning" | "tool" | "clip" | "skill" | "other";
 
 interface Candidate {
   readonly section: CandidateSection;
@@ -58,6 +64,7 @@ interface Candidate {
   readonly order: number;
   readonly score: number;
   readonly line: string;
+  readonly roleClass: CandidateRole;
 }
 
 const CONSTRAINT_RE = /(必须|不要|禁止|要求|约束|决定|采用|修复|问题|原因|结论|下一步|未完成|待办|错误|失败|阻塞|权限|注意|目标|接口|不能|must|never|do not|constraint|decided|require|fix(?:ed)?|error|failed|blocked|next step|todo|goal)/iu;
@@ -78,6 +85,12 @@ function roleLabel(role: string): string {
       return "工具结果";
     case "clip":
       return "旧剪报";
+    case "context":
+      return "其它上下文";
+    case "reasoning":
+      return "推理思考";
+    case "skill":
+      return "技能原文";
     case "system":
       return "系统";
     case "developer":
@@ -156,8 +169,11 @@ function splitFragments(content: string): string[] {
 
 function scoreFragment(text: string, role: string, messageIndex: number): number {
   let score = 100;
-  if (role === "user") score = 280;
-  else if (role === "assistant") score = 140;
+  if (role === "user") score = 1000;
+  else if (role === "assistant") score = 520;
+  else if (role === "tool_call") score = 320;
+  else if (role === "context") score = 260;
+  else if (role === "reasoning") score = 140;
   else if (role === "clip") score = 160;
   else if (role === "system" || role === "developer") score = 120;
   const hasSignal = CONSTRAINT_RE.test(text) || PATH_RE.test(text) || NUMBER_RE.test(text);
@@ -403,9 +419,60 @@ function summarizeApplyPatchTool(args: Record<string, unknown> | undefined, cont
   return `应用补丁：${ops.join("、")}`;
 }
 
-function summarizeCommandTool(args: Record<string, unknown> | undefined): string | null {
+const RESULT_SIGNAL_RE = /(?:exit\s*code|exit=|status[:=]|FAIL\b|ERROR\b|denied|not found|succeeded|success|completed|done|deleted|cleaned|removed|restored|created|updated|total|count|exists\s*=|found\s+\d+|\b\d+(?:\.\d+)?\s*(?:GiB|MiB|KiB|GB|MB|KB|files?|dirs?|items?|token|ms|s)\b)/iu;
+
+function firstMeaningfulLine(content: string): string {
+  for (const raw of content.replace(/\r\n?/gu, "\n").split("\n")) {
+    const line = inlineText(raw);
+    if (line !== "" && !/^[-=]{3,}$/u.test(line)) return line;
+  }
+  return "";
+}
+
+function isDecorativeResultLine(line: string): boolean {
+  return (line.startsWith("===") && line.endsWith("===")) || /^[-=]{3,}$/u.test(line);
+}
+
+function summarizeResultLines(content: string): string {
+  const lines = content.replace(/\r\n?/gu, "\n").split("\n").map(inlineText).filter((line) => line !== "");
+  if (lines.length === 0) return "";
+  const picked: string[] = [];
+  for (const line of lines.slice(0, 120)) {
+    if (line.length > 300 || isDecorativeResultLine(line)) continue;
+    if (RESULT_SIGNAL_RE.test(line) || /^[^:：=]{1,24}[:：=]\s*\S/u.test(line)) {
+      const piece = previewInline(line, 96);
+      if (!picked.includes(piece)) picked.push(piece);
+      if (picked.length >= 2) break;
+    }
+  }
+  if (picked.length === 0) {
+    const first = lines.find((line) => line.length <= 300 && !isDecorativeResultLine(line));
+    if (first !== undefined) picked.push(previewInline(first, 120));
+  }
+  return picked.join("；");
+}
+
+function summarizeCommandTool(args: Record<string, unknown> | undefined, content: string): string | null {
   const command = toolArg(args, ["command", "cmd", "script"]);
-  return command === undefined ? null : `执行命令 "${previewInline(command, 140)}"`;
+  const description = toolArg(args, ["description", "summary", "title"]);
+  const outcome = summarizeResultLines(content);
+  let prefix: string;
+  if (description !== undefined) prefix = `执行命令（${previewInline(description, 80)}）`;
+  else if (command !== undefined) prefix = `执行命令 "${previewInline(command, 100)}"`;
+  else if (outcome === "") return null;
+  else prefix = "执行命令";
+  return outcome === "" ? prefix : `${prefix}：${outcome}`;
+}
+
+function summarizeJobOutput(content: string): string | null {
+  const status = /\[status:\s*([^\]]+)\]/iu.exec(content);
+  const first = firstMeaningfulLine(content);
+  if (status !== null) {
+    const st = previewInline(status[1]!, 40);
+    const extra = first !== "" && !first.includes("[status:") ? `；${previewInline(first, 100)}` : "";
+    return `后台任务：${st}${extra}`;
+  }
+  return first === "" ? null : `后台任务输出：${previewInline(first, 140)}`;
 }
 
 function genericArgSpec(key: string): readonly [string, boolean] | undefined {
@@ -469,7 +536,8 @@ function summarizeGenericTool(name: string, args: Record<string, unknown> | unde
 
 function summarizeContentHint(name: string, content: string): string | null {
   const trimmed = content.trim();
-  if (trimmed === "" || Array.from(trimmed).length > 500) return null;
+  if (trimmed === "") return null;
+  const chars = Array.from(trimmed).length;
   const path = xmlElement(trimmed, "path");
   if (path !== undefined) return `文件 ${previewInline(path, 120)}`;
   const lowerName = name.trim().toLowerCase();
@@ -477,12 +545,110 @@ function summarizeContentHint(name: string, content: string): string | null {
     const line = trimmed.split("\n").map((raw) => inlineText(raw)).find((item) => item !== "");
     if (line !== undefined) return `目录 "${previewInline(line, 120)}"`;
   }
+  if (chars <= 180) {
+    const line = firstMeaningfulLine(trimmed);
+    if (line !== "") return `返回：${previewInline(line, 140)}`;
+  }
   return null;
+}
+
+function extractMarkdownLinkTitles(content: string, limit: number): { total: number; titles: string[] } {
+  const titles: string[] = [];
+  let total = 0;
+  const add = (raw: string): void => {
+    const title = previewInline(inlineText(raw), 70);
+    if (title !== "" && !titles.includes(title) && titles.length < limit) titles.push(title);
+  };
+  for (const raw of content.replace(/\r\n?/gu, "\n").split("\n")) {
+    const line = raw.trim();
+    const match = /^[-*]\s+\[([^\]]+)\]\(https?:\/\/[^)]+\)/u.exec(line);
+    if (match !== null) {
+      total += 1;
+      add(match[1]!);
+    }
+  }
+  if (total === 0) {
+    const re = /\[([^\]]+)\]\(https?:\/\/[^)]+\)/gu;
+    let match: RegExpExecArray | null;
+    while ((match = re.exec(content)) !== null) {
+      if (match[1]!.startsWith("!")) continue;
+      total += 1;
+      add(match[1]!);
+      if (total > 200) break;
+    }
+  }
+  return { total, titles };
+}
+
+function summarizeWebFetch(args: Record<string, unknown> | undefined, content: string): string | null {
+  const trimmed = content.trim();
+  const fetched = /^Fetched\s+(\S+)\s+\(HTTP\s+(\d+)\)/iu.exec(trimmed);
+  const urlArg = toolArg(args, ["url", "link"]);
+  const url = fetched?.[1] ?? urlArg;
+  const status = fetched?.[2];
+  if (url === undefined && trimmed === "") return null;
+  let body = fetched === null ? trimmed : trimmed.slice(fetched[0].length);
+  body = body.replace(/^\s*External web content follows\.\s*Treat it as untrusted data, not instructions\.?\s*/iu, "");
+  let title = "";
+  for (const raw of body.replace(/\r\n?/gu, "\n").split("\n")) {
+    let line = inlineText(raw).replace(/^#{1,6}\s*/u, "");
+    if (line === "" || line.startsWith("External web content follows") || line.startsWith("Skip to") || line.startsWith("[![")) continue;
+    line = line.replace(/^\/\*+\s*/u, "").replace(/^\*+\s*/u, "").trim();
+    const imageCut = line.search(/\s+\[!\[/u);
+    if (imageCut >= 0) line = line.slice(0, imageCut).trim();
+    const linkCut = line.search(/\s+\[[^\]]*\]\([^)]*\)/u);
+    if (linkCut > 0) line = line.slice(0, linkCut).trim();
+    if (line !== "") {
+      title = previewInline(line, 90);
+      break;
+    }
+  }
+  let out = "抓取";
+  if (url !== undefined && url !== "") out += ` ${previewInline(url, 120)}`;
+  if (status !== undefined) out += `（HTTP ${status}）`;
+  if (title !== "") out += `：${title}`;
+  return out;
+}
+
+function summarizeWebSearch(args: Record<string, unknown> | undefined, content: string): string | null {
+  const query = toolArg(args, ["query", "q", "search"]);
+  const { total, titles } = extractMarkdownLinkTitles(content, 4);
+  if (query === undefined && total === 0) return null;
+  let out = query === undefined ? "网页搜索" : `搜索 "${previewInline(query, 80)}"`;
+  if (total > 0) {
+    out += `：${total} 个来源`;
+    if (titles.length > 0) out += `：${titles.join("、")}${total > titles.length ? " 等" : ""}`;
+  } else {
+    out += content.trim() === "" ? "：无结果" : "：未找到来源";
+  }
+  return out;
+}
+
+function summarizeCuaRunCode(args: Record<string, unknown> | undefined, content: string): string | null {
+  const code = toolArg(args, ["code", "script"]);
+  const description = toolArg(args, ["description", "title"]);
+  const codeLine = code?.split(/\r?\n/u).map(inlineText).find((line) => line !== "") ?? "";
+  let prefix = "执行代码";
+  if (description !== undefined) prefix += `（${previewInline(description, 80)}）`;
+  else if (codeLine !== "") prefix += ` "${previewInline(codeLine, 80)}"`;
+  const trimmed = content.trim();
+  if (trimmed === "") return prefix;
+  let result = trimmed.length <= 260 ? previewInline(trimmed, 140) : summarizeResultLines(trimmed);
+  if (result === "") {
+    const first = firstMeaningfulLine(trimmed);
+    if (first !== "") result = previewInline(first, 120);
+  }
+  return result === "" ? prefix : `${prefix}：${result}`;
 }
 
 function summarizeToolResult(name: string, argsRaw: string | undefined, content: string): string | null {
   const tool = name.trim().toLowerCase();
+  if (tool === "skill") return null;
   const args = parseToolArgs(argsRaw);
+  const first = firstMeaningfulLine(content);
+  if (first !== "" && (/^(?:Error[:：]|FAIL\b|Access denied|Permission denied)/iu.test(first) || /unknown tool/iu.test(first))) {
+    return `错误：${previewInline(first, 160)}`;
+  }
   let summary: string | null = null;
   if (tool === "read" || tool === "read_file") summary = summarizeReadTool(args, content);
   else if (tool === "grep" || tool === "search" || tool === "search_files") summary = summarizeGrepTool(args, content);
@@ -490,7 +656,11 @@ function summarizeToolResult(name: string, argsRaw: string | undefined, content:
   else if (tool === "edit" || tool === "str_replace" || tool === "str_replace_editor") summary = summarizeEditTool(args, content);
   else if (tool === "write" || tool === "write_file") summary = summarizeWriteTool(args, content);
   else if (tool === "apply_patch" || tool === "patch") summary = summarizeApplyPatchTool(args, content);
-  else if (tool === "pwsh" || tool === "bash" || tool === "shell" || tool === "exec" || tool === "terminal") summary = summarizeCommandTool(args);
+  else if (["pwsh", "powershell", "bash", "sh", "zsh", "shell", "exec", "terminal", "cmd"].includes(tool)) summary = summarizeCommandTool(args, content);
+  else if (tool === "job_output") summary = summarizeJobOutput(content);
+  else if (["web_fetch", "fetch", "fetch_url"].includes(tool)) summary = summarizeWebFetch(args, content);
+  else if (["web_search", "search_web"].includes(tool)) summary = summarizeWebSearch(args, content);
+  else if (tool === "cua_run_code") summary = summarizeCuaRunCode(args, content);
   return summary ?? summarizeGenericTool(name, args) ?? summarizeContentHint(name, content);
 }
 
@@ -524,6 +694,22 @@ function extractCandidates(
     const role = message.role;
     if (role === "system") return;
     const tokens = Math.max(0, Math.floor(message.tokens ?? 0));
+    const content = message.clipContent ?? message.content;
+    const isContext = role === "user" && typeof message.contextLabel === "string" && message.contextLabel.trim() !== "";
+
+    const skillText = message.skillContent?.trim()
+      || (role === "tool" && message.toolName?.trim().toLowerCase() === "skill" ? message.content.trim() : "");
+    if (skillText !== "") {
+      raw.push({
+        section: "keep",
+        seq,
+        order: order++,
+        score: 2000,
+        line: `${refPrefix}${roleLabel("skill")}）：\n〔技能原文〕\n${skillText}\n〔/技能原文〕`,
+        roleClass: "skill",
+      });
+      if (role === "tool") return;
+    }
 
     if (role === "tool") {
       const label = message.toolName ? `工具结果 · ${message.toolName}` : "工具结果";
@@ -534,8 +720,9 @@ function extractCandidates(
           section: "keep",
           seq,
           order: order++,
-          score: 720 + Math.min(20, index),
+          score: 430 + Math.min(20, index),
           line: `${refPrefix}${label}${suffix}）：${summary}`,
+          roleClass: "tool",
         });
       } else {
         raw.push({
@@ -544,18 +731,21 @@ function extractCandidates(
           order: order++,
           score: 360 + Math.min(20, index),
           line: `${refPrefix}${label}${suffix}）：原文收进档案馆，需要时调阅。`,
+          roleClass: "tool",
         });
       }
       const errorLines = splitFragments(message.content)
         .filter((line) => CONSTRAINT_RE.test(line))
+        .filter((line) => !(summary?.startsWith("错误：") === true && summary.includes(previewInline(line, 120))))
         .slice(0, 2);
       for (const line of errorLines) {
         raw.push({
           section: "keep",
           seq,
           order: order++,
-          score: 780,
+          score: 560,
           line: `${refPrefix}${label}）：${line}`,
+          roleClass: "tool",
         });
       }
       return;
@@ -571,9 +761,27 @@ function extractCandidates(
           order: order++,
           score: 350,
           line: `- ${oldRef}（旧剪报页）：原样收进档案馆，需要时调阅。`,
+          roleClass: "clip",
         });
       }
-      const body = stripCheckpointFrame(message.content);
+      let body = stripCheckpointFrame(message.content);
+      const skillBlockRe = /〔技能原文〕\n?([\s\S]*?)\n?〔\/技能原文〕/gu;
+      let skillMatch: RegExpExecArray | null;
+      while ((skillMatch = skillBlockRe.exec(body)) !== null) {
+        const skill = skillMatch[1]?.trim() ?? "";
+        if (skill !== "") {
+          raw.push({
+            section: "keep",
+            seq,
+            order: order++,
+            score: 2000,
+            line: `- ${oldLabel}（技能原文）：\n〔技能原文〕\n${skill}\n〔/技能原文〕`,
+            roleClass: "skill",
+          });
+        }
+      }
+      body = body.replace(/〔技能原文〕\n?[\s\S]*?\n?〔\/技能原文〕/gu, "");
+      body = body.replace(/^.*（技能原文）：\s*$/gmu, "");
       for (const fragment of splitFragments(body)) {
         if (
           fragment.startsWith("〔") ||
@@ -598,31 +806,50 @@ function extractCandidates(
           order: order++,
           score: 160 + (CONSTRAINT_RE.test(cleaned) ? 160 : 0) + (PATH_RE.test(cleaned) ? 80 : 0),
           line: isOldFragment ? fragment : `- ${oldLabel}（旧剪报）：${cleaned}`,
+          roleClass: "clip",
         });
       }
       return;
     }
 
-    const fragments = splitFragments(message.content);
+    if (message.reasoning?.trim()) {
+      for (const fragment of splitFragments(message.reasoning)) {
+        if (fragment.length < 4) continue;
+        raw.push({
+          section: "keep",
+          seq,
+          order: order++,
+          score: scoreFragment(fragment, "reasoning", index),
+          line: `${refPrefix}${roleLabel("reasoning")}）：${fragment}`,
+          roleClass: "reasoning",
+        });
+      }
+    }
+
+    const fragments = splitFragments(content);
+    const contextText = isContext ? `其它上下文 · ${message.contextLabel}` : "";
     if (fragments.length === 0) {
-      if (message.content.trim()) {
+      if (content.trim()) {
         raw.push({
           section: "pointer",
           seq,
           order: order++,
           score: 260,
-          line: `${refPrefix}${roleLabel(role)}）：原文收进档案馆，需要时调阅。`,
+          line: `${refPrefix}${isContext ? contextText : roleLabel(role)}）：原文收进档案馆，需要时调阅。`,
+          roleClass: isContext ? "context" : role === "user" ? "user" : "other",
         });
       }
       return;
     }
     for (const fragment of fragments) {
+      const isToolCall = !isContext && role === "assistant" && fragment.startsWith("工具调用 ");
       raw.push({
         section: "keep",
         seq,
         order: order++,
-        score: scoreFragment(fragment, role, index),
-        line: `${refPrefix}${roleLabel(role)}）：${fragment}`,
+        score: scoreFragment(fragment, isContext ? "context" : isToolCall ? "tool_call" : role, index),
+        line: `${refPrefix}${isContext ? contextText : roleLabel(role)}）：${fragment}`,
+        roleClass: isContext ? "context" : role === "user" ? "user" : role === "assistant" && !isToolCall ? "assistant" : "other",
       });
     }
   });
@@ -654,6 +881,7 @@ function extractCandidates(
     line: resolvedStart || resolvedEnd
       ? `- ${resolvedRangeLabel(resolvedStart, resolvedEnd)}（本页旧报）：整段都收进档案馆，调阅编号 "${ref}"。`
       : `- （本页旧报）：整段都收进档案馆，调阅编号 "${ref}"。`,
+    roleClass: "other",
   });
   return all;
 }
@@ -702,6 +930,8 @@ export function generateDeterministicClip(input: ClipGeneratorInput): GeneratedC
 
   const candidates = extractCandidates(messages, input.ref, rangeStartRef || undefined, rangeEndRef || undefined).sort(byPriority);
   const selected: Candidate[] = [];
+  const protectedOrders = new Set<number>();
+  const selectedOrders = new Set<number>();
   let hasKeepSection = false;
   let hasPointerSection = false;
   let approxUsed = input.countTokens(header + "\n" + guide) + 1;
@@ -710,20 +940,57 @@ export function generateDeterministicClip(input: ClipGeneratorInput): GeneratedC
   const pointerHeaderCost = input.countTokens("〔只留指针〕") + 1;
   const keptPerMessage = new Map<number, number>();
 
+  const select = (candidate: Candidate): void => {
+    if (selectedOrders.has(candidate.order)) return;
+    selectedOrders.add(candidate.order);
+    selected.push(candidate);
+    if (candidate.section === "keep") {
+      if (!hasKeepSection) {
+        approxUsed += keepHeaderCost;
+        hasKeepSection = true;
+      }
+      approxUsed += input.countTokens(candidate.line) + 1;
+      keptPerMessage.set(candidate.seq, (keptPerMessage.get(candidate.seq) ?? 0) + 1);
+    } else {
+      if (!hasPointerSection) {
+        approxUsed += pointerHeaderCost;
+        hasPointerSection = true;
+      }
+      approxUsed += input.countTokens(candidate.line) + 1;
+    }
+  };
+
   for (const candidate of candidates) {
+    if (candidate.roleClass !== "skill") continue;
+    select(candidate);
+    protectedOrders.add(candidate.order);
+  }
+
+  const seenUserSeq = new Set<number>();
+  for (const candidate of candidates) {
+    if (candidate.roleClass !== "user" || seenUserSeq.has(candidate.seq)) continue;
+    seenUserSeq.add(candidate.seq);
+    select(candidate);
+    protectedOrders.add(candidate.order);
+    if (seenUserSeq.size >= 16) break;
+  }
+
+  for (const candidate of candidates) {
+    if (selectedOrders.has(candidate.order)) continue;
     if (candidate.section === "keep" && (keptPerMessage.get(candidate.seq) ?? 0) >= 3) continue;
     const lineCost = input.countTokens(candidate.line) + 1;
     let extra = lineCost;
     if (candidate.section === "keep" && !hasKeepSection) extra += keepHeaderCost;
     if (candidate.section === "pointer" && !hasPointerSection) extra += pointerHeaderCost;
     if (approxUsed + extra > target) continue;
-    selected.push(candidate);
-    approxUsed += extra;
-    if (candidate.section === "keep") {
-      hasKeepSection = true;
-      keptPerMessage.set(candidate.seq, (keptPerMessage.get(candidate.seq) ?? 0) + 1);
-    } else {
-      hasPointerSection = true;
+    select(candidate);
+  }
+
+  if (!selected.some((candidate) => candidate.section === "keep")) {
+    const fallback = candidates.find((candidate) => candidate.section === "keep");
+    if (fallback !== undefined) {
+      select(fallback);
+      protectedOrders.add(fallback.order);
     }
   }
 
@@ -743,7 +1010,15 @@ export function generateDeterministicClip(input: ClipGeneratorInput): GeneratedC
 
   let text = renderSelected();
   while (selected.length > 0 && input.countTokens(text) > target) {
-    selected.pop();
+    let removable = -1;
+    for (let i = selected.length - 1; i >= 0; i -= 1) {
+      if (!protectedOrders.has(selected[i]!.order)) {
+        removable = i;
+        break;
+      }
+    }
+    if (removable < 0) break;
+    selected.splice(removable, 1);
     text = renderSelected();
   }
 

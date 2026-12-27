@@ -366,8 +366,12 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
       });
     });
 
+    const notifyTextRefEvent = (eventName: string, ...args: unknown[]): void => {
+      (this.ctx.emit as unknown as (name: string, ...args: unknown[]) => void)(eventName, ...args);
+    };
+
     this.ctx.on("agent/pre-step", async (payload, next) => {
-      ensureSessionTextRefs(payload.agent.session);
+      ensureSessionTextRefs(payload.agent.session, notifyTextRefEvent);
       if (payload.signal.aborted) return next();
       try {
         const prepared = await this.prepareStep(payload.agent, payload);
@@ -431,10 +435,10 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
       if (status === "idle") this.overflowRetries.delete(agent.session);
     });
     this.ctx.on("session/created", (session) => {
-      ensureSessionTextRefs(session);
+      ensureSessionTextRefs(session, notifyTextRefEvent);
     });
     this.ctx.on("session/event", (session, event) => {
-      ensureSessionTextRefs(session);
+      ensureSessionTextRefs(session, notifyTextRefEvent);
       if (event.type === "assistant/message") this.overflowRetries.delete(session);
     });
 

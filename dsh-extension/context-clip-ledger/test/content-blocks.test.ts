@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ToolCallId, createToolResultMessage, createUserMessage } from "@deepseek-ai/dsh-llm";
-import { clipSourceMessagesForSeqs, renderContentBlocks } from "../ts-dsh/surface.ts";
+import { clipSourceMessagesForSeqs, renderContentBlocks, renderContentBlocksForClip } from "../ts-dsh/surface.ts";
 import { textRefForSessionSeq } from "../ts-dsh/text-refs.ts";
 import { createDshHarness } from "./helpers/dsh-harness.ts";
 
@@ -18,6 +18,24 @@ describe("全内容块进入剪报与档案馆", () => {
     expect(rendered).toContain('工具调用 read：{"file_path":"src/a.ts"}');
     expect(rendered).toContain("[图片 att-1]");
     expect(rendered).toContain("[文件 spec.md]");
+  });
+
+it("剪报渲染将推理与工具调用分开，工具调用压成单行摘要", () => {
+    const clip = renderContentBlocksForClip([
+      { type: "reasoning", text: "内部推理不进入 clipContent" },
+      {
+        type: "tool-call",
+        id: "c1",
+        name: "pwsh",
+        arguments: JSON.stringify({ description: "清理残留", command: "Remove-Item a\nRemove-Item b" }),
+      },
+      { type: "text", text: "最终答复：已清理" },
+    ]);
+    expect(clip).not.toContain("内部推理");
+    expect(clip).toContain("工具调用 pwsh：清理残留");
+    expect(clip).toContain("最终答复：已清理");
+    expect(clip.split("\n")[0]).toBe("工具调用 pwsh：清理残留");
+    expect(clip).not.toContain("Remove-Item");
   });
 
   it("无 text 的助手消息不占 m 编号，但内容随连续范围进入剪报并可按剪报页召回", async () => {
@@ -84,6 +102,10 @@ describe("全内容块进入剪报与档案馆", () => {
     expect(assistantSource!.content).toContain("思考：需要先读配置再决定");
     expect(assistantSource!.content).toContain("工具调用 read");
     expect(assistantSource!.content).toContain("src/core.ts");
+    expect(assistantSource!.clipContent ?? "").not.toContain("需要先读配置再决定");
+    expect(assistantSource!.clipContent ?? "").toContain("工具调用 read：src/core.ts");
+    expect(assistantSource!.clipContent ?? "").not.toContain('"file_path"');
+    expect(assistantSource!.reasoning ?? "").toContain("需要先读配置再决定");
     expect(sources.find((message) => message.seq === Number(prompt.seq))?.ref).toBe(promptRef);
     expect(sources.find((message) => message.seq === Number(result.seq))?.ref).toBe(resultRef);
 
@@ -98,6 +120,8 @@ describe("全内容块进入剪报与档案馆", () => {
       .join("\n");
     // 范围端点 ref 来自连续区间：起点（无旧检查点时为首条带编号消息）→ 终点。
     expect(summaryText).toContain(`${promptRef}–${resultRef}`);
+    expect(summaryText).toContain("（用户）：");
+    expect(summaryText).not.toContain("（代码 · typescript");
 
     const state = session.readonlyView().getState("clip-ledger")?.value as {
       checkpoints: Array<{ ref: string }>;

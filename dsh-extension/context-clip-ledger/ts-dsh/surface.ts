@@ -93,6 +93,84 @@ function renderContentBlock(block: unknown): string {
   }
 }
 
+const CONTEXT_KIND_LABELS: Record<string, string> = {
+  "runtime-context": "运行时",
+  "time-context": "时间",
+  "skill-catalog": "技能目录",
+  "tool-registry": "工具清单",
+  "ptc-mode": "模式",
+  "tool-jobs": "后台任务",
+  "user-approval": "审批",
+  "system-prompt": "系统提示",
+  "compact-checkpoint": "旧剪报",
+};
+
+export function contextKindLabel(kind: string): string {
+  const key = kind.trim();
+  return CONTEXT_KIND_LABELS[key] ?? (key || "注入");
+}
+
+function clipToolCallSummary(name: string, rawArgs: unknown): string {
+  const toolName = name.trim() || "未知工具";
+  let obj: Record<string, unknown> | undefined;
+  if (typeof rawArgs === "string") {
+    try {
+      const parsed: unknown = JSON.parse(rawArgs);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) obj = parsed as Record<string, unknown>;
+    } catch { /* 非 JSON 参数按首行摘要处理 */ }
+  } else if (rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs)) {
+    obj = rawArgs as Record<string, unknown>;
+  }
+  const pick = (keys: string[]): string => {
+    if (!obj) return "";
+    for (const key of keys) {
+      const value = obj[key];
+      if (typeof value === "string" && value.trim() !== "") return value;
+      if (typeof value === "number" || typeof value === "boolean") return String(value);
+    }
+    return "";
+  };
+  let summary = pick(["description", "summary", "file_path", "path", "target_file", "url", "query", "pattern", "file"]);
+  if (summary === "") {
+    const command = pick(["command", "cmd", "script"]);
+    if (command !== "") summary = command.split(/\r?\n/u)[0] ?? "";
+  }
+  if (summary === "" && obj && Array.isArray(obj.todos)) summary = `${obj.todos.length} 项待办`;
+  if (summary === "" && typeof rawArgs === "string") summary = rawArgs.split(/\r?\n/u)[0] ?? "";
+  summary = summary.replace(/\s+/gu, " ").trim();
+  if (summary.length > 140) summary = `${summary.slice(0, 140)}…`;
+  return summary === "" ? `工具调用 ${toolName}` : `工具调用 ${toolName}：${summary}`;
+}
+export function renderContentBlocksForClip(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  const parts: string[] = [];
+  for (const block of content) {
+    if (!block || typeof block !== "object" || Array.isArray(block)) continue;
+    const record = block as Record<string, unknown>;
+    if (record.type === "reasoning") continue;
+    if (record.type === "tool-call") {
+      parts.push(clipToolCallSummary(typeof record.name === "string" ? record.name : "", record.arguments));
+      continue;
+    }
+    const rendered = renderContentBlock(block);
+    if (rendered.trim() !== "") parts.push(rendered);
+  }
+  return parts.join("\n");
+}
+
+export function reasoningOfContent(content: unknown): string {
+  if (!Array.isArray(content)) return "";
+  const parts: string[] = [];
+  for (const block of content) {
+    if (!block || typeof block !== "object" || Array.isArray(block)) continue;
+    const record = block as { type?: unknown; text?: unknown };
+    if (record.type === "reasoning" && typeof record.text === "string" && record.text.trim() !== "") {
+      parts.push(record.text);
+    }
+  }
+  return parts.join("\n");
+}
 /** 把消息 content 的全部内容块渲染成文本：剪报与档案馆共用，不丢弃 reasoning / tool-call / 图片。 */
 export function renderContentBlocks(content: unknown): string {
   if (typeof content === "string") return content;
@@ -129,6 +207,20 @@ export function textOfEvent(event: SessionEvent, message?: Message | null): stri
       return renderContentBlocks(event.data.message.content);
     default:
       return message ? renderContentBlocks(message.content) : "";
+  }
+}
+
+function rawContentOfEvent(event: SessionEvent): unknown {
+  switch (event.type) {
+    case "user/message":
+      return event.data.content;
+    case "system/message":
+    case "developer/message":
+    case "assistant/message":
+    case "tool/result":
+      return event.data.message.content;
+    default:
+      return undefined;
   }
 }
 
@@ -224,7 +316,11 @@ export async function readSurfaceSnapshot(
 ): Promise<SnapshotRead> {
   const events = await session.readEvents();
   const eventBySeq = new Map<number, SessionEvent>();
-  for (const event of events) eventBySeq.set(event.seq, event);
+  const toolNames = new Map<string, string>();
+  for (const event of events) {
+    eventBySeq.set(event.seq, event);
+    if (event.type === "tool/call") toolNames.set(event.data.callId, event.data.name);
+  }
 
   const measurement = meter.measure(session);
   const surfaceSeqs = session.surface.nodes;
@@ -248,6 +344,14 @@ export async function readSurfaceSnapshot(
     const role = roleOf(event);
     const sourceKind = sourceKindOf(event);
     const checkpoint = checkpointOfNode(event, state, seq);
+    let isSkill = false;
+    if (event.type === "tool/result") {
+      const callId = event.data.message.source.callId;
+      const name = toolNames.get(callId)?.trim().toLowerCase();
+      isSkill = name === "skill" || hasSkillContentBlock(textOfEvent(event));
+    } else if (event.type === "user/message") {
+      isSkill = hasSkillContentBlock(textOfContent(event.data.content));
+    }
     nodes.push({
       seq,
       position,
@@ -257,6 +361,7 @@ export async function readSurfaceSnapshot(
       isCheckpoint: checkpoint !== null,
       checkpoint,
       isNudge: sourceKind === NUDGE_SOURCE_KIND,
+      isSkill,
       tokens: priced.tokens,
       heuristicTokens: priced.heuristicTokens,
       balancedBefore: safeBalancedBefore(session, seq),
@@ -349,6 +454,21 @@ function compactToolArgs(name: string, rawArgs: unknown): string | undefined {
   return Object.keys(kept).length === 0 ? undefined : JSON.stringify(kept);
 }
 
+const SKILL_CONTENT_BLOCK_RE = /<skill_content\b[^>]*>[\s\S]*?<\/skill_content>/giu;
+const SKILL_CONTENT_BLOCK_TEST_RE = /<skill_content\b[^>]*>[\s\S]*?<\/skill_content>/iu;
+
+function hasSkillContentBlock(text: string): boolean {
+  return SKILL_CONTENT_BLOCK_TEST_RE.test(text);
+}
+
+function extractSkillContentBlocks(text: string): string[] {
+  return text.match(SKILL_CONTENT_BLOCK_RE) ?? [];
+}
+
+function stripSkillContentBlocks(text: string): string {
+  return text.replace(SKILL_CONTENT_BLOCK_RE, "").trim();
+}
+
 export function clipSourceMessagesForSeqs(
   events: readonly SessionEvent[],
   seqs: readonly number[],
@@ -396,10 +516,20 @@ export function clipSourceMessagesForSeqs(
       ? textOfEvent(event, session.deriveEventMessage(event))
       : textOfEvent(event);
     if (!content.trim()) continue;
+    const rawContent = rawContentOfEvent(event);
+    const clipContent = renderContentBlocksForClip(rawContent);
+    const reasoning = reasoningOfContent(rawContent);
+    const contextLabel = event.type === "user/message" && event.data.source.kind !== "user"
+      ? contextKindLabel(event.data.source.kind)
+      : undefined;
     const item: ClipSourceMessage = {
       seq,
       role,
       content,
+      /** 剪报专用正文：reasoning 不混入，工具调用压成单行摘要。 */
+      clipContent,
+      ...(reasoning === "" ? {} : { reasoning }),
+      ...(contextLabel === undefined ? {} : { contextLabel }),
       ...(canonicalRef === undefined ? {} : { ref: canonicalRef }),
       ...(tokens === undefined ? {} : { tokens }),
     };
@@ -407,17 +537,30 @@ export function clipSourceMessagesForSeqs(
       const callId = event.data.message.source.callId;
       const call = toolCalls.get(callId);
       if (call) {
+        const isSkill = call.name.trim().toLowerCase() === "skill" || hasSkillContentBlock(content);
         out.push({
           ...item,
           role: "tool",
           toolName: call.name,
           ...(call.args === undefined ? {} : { toolArgs: call.args }),
+          ...(isSkill ? { skillContent: content, clipContent: "" } : {}),
         });
+      } else if (hasSkillContentBlock(content)) {
+        out.push({ ...item, role: "tool", skillContent: content, clipContent: "" });
       } else {
         out.push({ ...item, role: "tool" });
       }
     } else {
-      out.push(item);
+      const skillBlocks = extractSkillContentBlocks(content);
+      if (skillBlocks.length > 0) {
+        out.push({
+          ...item,
+          skillContent: skillBlocks.join("\n"),
+          clipContent: stripSkillContentBlocks(clipContent),
+        });
+      } else {
+        out.push(item);
+      }
     }
   }
   return out;

@@ -102,7 +102,7 @@ ref 会话内唯一、不可复用；已归档/作废页不可再引用。活跃
 - 阈值：`compact 40%`、`clip/ceiling 70%`、`force 85%`、`reject 95%`（同时有绝对上限，取先触及者）。
 - 保护区：`recentRounds=3`、`visibleOutputFloor=1000`、`reasoningReserve=4096`、`recallDefaultTokens=2000`。
 - 压缩：`baseMark=0.2`、`minGrowth=30000`、`granularity=50000`、`maxClipRounds=13`、`minSegmentTokens=256`、`preserveBaseMarkOnRebase=false`。
-- 力度比：`compact=3`、`clip=6`、`rebase=16`、`force=4`；作为确定性生成器的目标压缩比（原区间 token / 目标页 token）。
+- 力度比：`compact=3`、`clip=6`、`rebase=16`、`force=4`；作为确定性生成器的目标压缩比（原区间 token / 目标页 token）。- 剪报页表达与优先级：直接用户消息每 seq 至少保留一条（硬保护）；reasoning 单列为 `（推理思考）`，非用户 `user/message` 注入上下文标为 `（其它上下文 · <类型>）`；工具调用压成单行摘要；极小段至少保留一条内容行，允许略超正文预算（页框固定开销仍不计入 ratios 正文口径）。
 - 边界：`boundary.modelFallback=true`；可用环境变量 `CLIP_LEDGER_BOUNDARY_MODEL_FALLBACK=0/1` 开关。
 - 分词：`tokenizer.version=5.9.0`。
 - 加载顺序（高 → 低）：环境变量 `CLIP_LEDGER_*` > Cordis `models[modelId]` > Cordis 全局 profile config（可用 `configFile` 指向外部 YAML）> `config.yml` 的 `models[modelId]` > `config.yml` 共用配置。
@@ -132,7 +132,7 @@ ref 会话内唯一、不可复用；已归档/作废页不可再引用。活跃
 3. `user/message`：`surfaceOp.replace(startSeq,endSeq)`，`source` 为 `compactCheckpointSource(compactionId, sourceCommandId)`，`sourceEventSeqs` 包含 `[startSeq, summarySeq, ...全部被影子节点]`。
 4. `compaction/end`。
 
-失败时 catch 恰补一条带 `errorChain` 的 `compaction/end`，锁释放。剪报页不再写 `[剪报 ref]` 页首；原始剪报页每个 text block 末尾都带 `<ctx ref="..." />`，这是剪报页 ref 的唯一来源（不认事件 seq 兜底）。模型请求层只给已有 text block 的非 assistant 消息（用户/工具/开发者）分配会话内自增的规范 `m{N}` 并在块开头注入标签；assistant 不分配、不登记、不占用编号，也不注入请求正文，只清洗历史误输出的 ctx 标签（空标签块移除并同步过滤 `replayState.blocks`）。没有 text block 的消息不补合成块、不分配编号、不改 `replayState.blocks`。压缩区间连续且首段必须从最后一个检查点开始，分段间不中断；区间内无标签消息照常进入剪报。剪报源与档案馆通过统一块渲染覆盖 text / reasoning / tool-call / 图片占位；可视化在剪报 user 旁展示范围端点 ref 与 seq 区间；剪报页正文、边界提示、`ctx_rebase`、`ctx_status` 与 `ctx_recall` 统一使用这套规范 m 编号，内部事件 seq 只作日志定位。
+失败时 catch 恰补一条带 `errorChain` 的 `compaction/end`，锁释放。剪报页不再写 `[剪报 ref]` 页首；原始剪报页每个 text block 末尾都带 `<ctx ref="..." />`，这是剪报页 ref 的唯一来源（不认事件 seq 兜底）。模型请求层只给已有 text block 的非 assistant 消息（用户/工具/开发者）分配会话内自增的规范 `m{N}` 并在块开头注入标签；assistant 不分配、不登记、不占用编号，也不注入请求正文，只清洗历史误输出的 ctx 标签（空标签块移除并同步过滤 `replayState.blocks`）。没有 text block 的消息不补合成块、不分配编号、不改 `replayState.blocks`。压缩区间连续且首段必须从最后一个检查点开始，分段间不中断；区间内无标签消息照常进入剪报。编号规则由 `ts-dsh/text-ref-numbering.ts` 单一实现，请求层注入 `session.deriveMessages()`（最终 HTTP 请求正文）与 UI 投影 `ctxRefs` 共用同一套分配/归一化逻辑，保证抓包与可视化绝对对应；恢复/接管时已存在的 baseline 消息：请求正文不回填，投影也不预分配/展示编号（只展示持久化记录或原始 m 标签），以保护已有会话前缀缓存并避免视觉假回填；新消息在请求派生时分配并落 text-ref 记录，HTTP 与可视化同号；剪报源与档案馆通过统一块渲染覆盖 text / reasoning / tool-call / 图片占位；可视化在剪报 user 旁展示范围端点 ref 与 seq 区间；剪报页正文、边界提示、`ctx_rebase`、`ctx_status` 与 `ctx_recall` 统一使用这套规范 m 编号，内部事件 seq 只作日志定位。
 
 ## 8. 当前边界与非目标
 
