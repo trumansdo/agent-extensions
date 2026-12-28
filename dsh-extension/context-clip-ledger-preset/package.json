@@ -17,7 +17,7 @@
     }
   },
   "dependencies": {
-    "@trumansdo/context-clip-ledger": "0.3.0"
+    "@trumansdo/context-clip-ledger": ">=0.3.0"
   },
   "scripts": {
     "generate": "node scripts/generate-preset.mjs --write",
@@ -36,7 +36,7 @@
   "license": "MIT",
   "engines": {
     "node": ">=24.15.0",
-    "dsh": ">=0.3.0-rc.1 <0.4.0"
+    "dsh": ">=0.3.0-rc.1"
   },
   "main": "./index.js",
   "exports": {

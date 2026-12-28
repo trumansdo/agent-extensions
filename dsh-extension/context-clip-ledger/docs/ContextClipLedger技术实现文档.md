@@ -135,7 +135,7 @@ node scripts/build-native.mjs
 
 ## 8. 宿主版本与边界补充（2026-12-17）
 
-- 兼容范围：`engines.dsh = ">=0.3.0-rc.1 <0.4.0"`，peerDependencies 同步覆盖 rc.1 / rc.2。0.4.0 会被拒绝。
+- 兼容范围：`engines.dsh = ">=0.3.0-rc.1"`，peerDependencies 同步为 `>=0.3.0-rc.1`，不再限制 DSH 核心版本上限。
 - `cordis.yml` 是开发期 `--patch` overlay；`cordis.patch.yml` 是 bundle 安装用 patch。两者只禁根层 `compaction-basic` / `tool-result-pruner`。
 - **preset 隔离限制（未解决，需宿主侧支持）**：Desktop/TUI 的 agent preset 在各自隔离域里挂载 `compaction-basic` / `tool-result-pruner`；根层 patch 看不到 preset 内部，profile patch 也只能整份替换 preset 的 `config.plugins`。按当前产品决策（不绑定自定义 preset），真正唯一接管需要 DSH 提供 host-level compaction 覆盖点或把 compaction 移回 host plane。
 - `spill-policy` / `image-offload` 仍属宿主层：前者把超大工具输出落到 spill 文件并保留 locator；后者只在 provider 图片预算错误时替换旧图。

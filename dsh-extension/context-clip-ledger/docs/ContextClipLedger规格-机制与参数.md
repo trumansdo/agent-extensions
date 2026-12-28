@@ -136,7 +136,7 @@ ref 会话内唯一、不可复用；已归档/作废页不可再引用。活跃
 
 ## 8. 当前边界与非目标
 
-- PI 适配层 `ts-pi/` 仍是骨架，未启用；本规格的宿主契约覆盖 DSH 0.3.0-rc.1 / rc.2（`engines.dsh >=0.3.0-rc.1 <0.4.0`）。
+- PI 适配层 `ts-pi/` 仍是骨架，未启用；本规格的宿主契约覆盖 DSH 0.3.0-rc.1 及以上版本（`engines.dsh >=0.3.0-rc.1`，不限制上限）。
 - 确定性剪报规则在 `ts-core/deterministic-clip.ts`，使用宿主 `ctx.tokenMeter` 与 native `countTokens`；Rust 保留宿主无关的容量/抽取端口及测试。
 - **宿主 preset 限制**：DSH 0.3.0-rc.2 的 agent preset 在隔离域里自带 `compaction-basic` / `tool-result-pruner`；根层 patch 只能禁根层 id。要在 Desktop/TUI 预设会话中实现唯一 backend，需要 DSH host-level 覆盖点或 preset-level 集成；本插件不提供自定义 preset 绑定。
 - 原文永不截断、永不删除；压缩只生成新剪报页并通过 `surfaceOp.replace` 遮蔽旧节点，原事件保留供 `ctx_recall` 调阅；索引与召回递归展开 replace 链（剪报页 / tool-result-pruner / image-offload）回到原始事件。
