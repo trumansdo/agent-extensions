@@ -1,4 +1,4 @@
-/** Pure client-side fold of one current Session's raw event log into a newspaper-style context model. */
+/** 将当前会话的原始事件日志在客户端纯函数折叠为报纸风格的上下文模型。 */
 
 export interface RawEvent {
   type: string;
@@ -379,7 +379,7 @@ function categoryOf(event: RawEvent, plainText: string, toolNames: Map<string, s
   return 'other';
 }
 
-/** Whether a surface node derives to an actual wire message (mirrors DSH deriveEventMessage). */
+/** surface 节点是否派生出实际接口消息（对齐 DSH deriveEventMessage）。 */
 function producesWireMessage(event: RawEvent): boolean {
   if (event.type === 'user/message') return true;
   if (event.type === 'tool/result') return event.data?.message != null;
@@ -488,9 +488,9 @@ function buildSurface(events: RawEvent[]): { nodes: number[]; replacements: Surf
         replacements.push({ seq: event.seq, startSeq: op.startSeq, endSeq: op.endSeq, shadowedSeqs: shadowed, declaredShadowedSeqs: declared, mode: 'exact', event });
         continue;
       }
-      // Partial history window: endpoints are outside the loaded range. Use compaction
-      // shadow metadata (or sourceEventSeqs) to remove shadowed loaded nodes, then place
-      // the replacement at the boundary of the replaced surface range.
+      // 历史窗口不完整：端点落在已加载范围之外。使用压缩 shadow 元数据
+      // （或 sourceEventSeqs）移除已加载但被遮蔽的节点，再把替换节点放到
+      // 被替换 surface 区间的边界位置。
       const shadowSet = new Set<number>(declared ?? []);
       if (shadowSet.size === 0 && Array.isArray(event.sourceEventSeqs)) {
         for (const sourceSeq of event.sourceEventSeqs) {
@@ -1017,7 +1017,7 @@ export class ClipContextModel {
   getSnapshot = (): ClipContextSnapshot => this.store.getSnapshot();
   subscribe = (listener: () => void): (() => void) => this.store.subscribe(listener);
 
-  /** Subscribe to this Session only. No raw history paging happens until projection-guided catch-up or a manual click. */
+  /** 只订阅当前会话；在投影引导的补齐或手动点击之前，不翻原始历史。 */
   mount(): void {
     if (this.mounted) return;
     this.mounted = true;
@@ -1056,7 +1056,7 @@ export class ClipContextModel {
     this.unsubscribeProjection = undefined;
   }
 
-  /** Load exactly one older history page for this Session, only on explicit user request. */
+  /** 仅在用户明确请求时，为当前会话加载恰好一页更早历史。 */
   async loadOlderOnce(): Promise<boolean> {
     return this.loadOlderOnceInternal('manual');
   }

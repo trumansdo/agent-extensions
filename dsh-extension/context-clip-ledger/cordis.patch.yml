@@ -1,4 +1,4 @@
-# context-clip-ledger bundle patch
+# context-clip-ledger bundle 补丁
 #
 # 安装为 DSH bundle 时，由 profile launcher 叠加在 dsh-base 与 mode bundle 之后。
 # 必须禁用 compaction-basic，否则两个后台会抢同一个 ctx.compaction。

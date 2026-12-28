@@ -1,7 +1,8 @@
 # 本文件由脚本生成，请勿手工修改。
 # 在本包内运行 `npm run generate`，从已安装的 DSH standard 预设重新生成。
-# 源文件：@deepseek-ai/dsh-web-app@0.3.0-rc.2 presets/standard.patch.yml
-# 源文件 SHA-256：c218f397bd59dc25064388c06e0940d21d6bf303bb8e2575c23eda283fbb6a2a
+# 源文件：@deepseek-ai/dsh-web-app 随附的 presets/standard.patch.yml
+# 生成时版本：0.4.0-rc.1
+# 源文件 SHA-256：9319099c4137596bee93ce923f8b87ccb5144d99ebdd8c72748cd8b70c834358
 # 变换：预设 id 改为 standard-clip；仅将 compaction group 的内置 compactor/pruner 替换为 context-clip-ledger + command-compact；另插入 viewer Host 行以挂载本包的 ./client 界面。
 # 其余提示词、工具、skills、planning、delegation 条目均逐字复制自随附 standard 预设。
 - insert:
@@ -12,13 +13,15 @@
       config:
         id: standard-clip
         name: 'Standard · 剪报'
-        description: 'Standard coding agent with ContextClipLedger deterministic compaction'
+        description: '标准编码智能体，使用 ContextClipLedger 做确定性上下文压缩'
         order: 0
         plugins:
           - id: persona
             name: '@deepseek-ai/dsh-persona'
             config:
               prefix: You are a coding agent powered by the {{model}} model.
+          - id: progress-updates
+            name: '@deepseek-ai/dsh-progress-updates'
           - id: agent-instructions
             name: '@deepseek-ai/dsh-agent-instructions'
             config:
@@ -83,34 +86,22 @@
                 name: '@trumansdo/context-clip-ledger'
               - id: command-compact
                 name: '@deepseek-ai/dsh-command-compact'
-          - id: delegation
-            name: cordis:group
-            group: true
-            isolate:
-              workflowEngine: true
+          - id: tool-subagent-control
+            name: '@deepseek-ai/dsh-tool-subagent-control'
             config:
-              - id: tool-subagent-control
-                name: '@deepseek-ai/dsh-tool-subagent-control'
-                config:
-                  interrupt: false
-              - id: tool-subagent
-                name: '@deepseek-ai/dsh-tool-subagent'
-                config:
-                  provider: spawn
-                  toolName: subagent
-                  modelSelection: true
-                  modelDiscovery: true
-              - id: tool-subagent-fork
-                name: '@deepseek-ai/dsh-tool-subagent'
-                config:
-                  provider: fork
-                  toolName: subagent_fork
-              - id: workflow-ptc
-                name: '@deepseek-ai/dsh-workflow-ptc'
-                config:
-                  provider: spawn
-              - id: tool-workflow
-                name: '@deepseek-ai/dsh-tool-workflow'
+              interrupt: false
+          - id: tool-subagent
+            name: '@deepseek-ai/dsh-tool-subagent'
+            config:
+              provider: spawn
+              toolName: subagent
+              modelSelection: true
+              modelDiscovery: true
+          - id: tool-subagent-fork
+            name: '@deepseek-ai/dsh-tool-subagent'
+            config:
+              provider: fork
+              toolName: subagent_fork
           - id: tool-ask-user
             name: '@deepseek-ai/dsh-tool-ask-user'
           - id: tool-todo

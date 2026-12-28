@@ -115,7 +115,7 @@ DSH 热路径使用：
 - 校验：先过 zod schema，再过 `assertConfigInvariants()`；缺文件、未知字段、格式错误、关系冲突直接拒绝启动。
 - `boundary.modelFallback`（默认 `true`）：控制确定性 rebase 到上限后是否允许一次边界模型重编；可用环境变量 `CLIP_LEDGER_BOUNDARY_MODEL_FALLBACK=0/1` 覆盖。
 - `compaction.preserveBaseMarkOnRebase`（默认 `false`）：rebase 时是否保留 baseMark 头部 raw；默认 false（rebase 覆盖基础区），设为 true 时 rebase 从 baseMark 边界开始。
-- 构建：`node scripts/build-native.mjs`（cargo release + 复制 `.node`）。
+- 构建：`node scripts/build-native.mjs`（cargo release + 输出 `dist/clip_ledger.<platform>.node`）。
 - 包入口：`index.ts`；bundle patch：`cordis.patch.yml`；peerDependencies 由 DSH 宿主提供。
 
 ## 7. 测试与验证

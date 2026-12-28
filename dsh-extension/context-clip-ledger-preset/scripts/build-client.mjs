@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Build the browser half into DSH's lazy-CJS factory bundle format.
+// 将浏览器半侧构建为 DSH 的懒加载 CJS 工厂 bundle 格式。
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";

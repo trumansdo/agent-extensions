@@ -373,7 +373,7 @@ function sequenceLocations(session: Session): SeqLocations {
       if (typeof id === "string" && id !== "") byId.set(id, Number(seqBrand));
     }
   } catch {
-    // ignore detached session
+    // 忽略已脱离的会话
   }
   return { byId, ordered };
 }
@@ -649,7 +649,7 @@ export function textRefsForSessionSeq(session: Session, seq: number): readonly s
     const event = session.eventAt(SessionSeq(seq));
     if (event !== undefined) raw = rawMessageOfEvent(event);
   } catch {
-    // detached/fake session
+    // 已脱离/伪造会话
   }
   if (raw === undefined || raw.role === "system" || raw.role === "assistant") return [];
   const textCount = textBlocksOf(raw).length;

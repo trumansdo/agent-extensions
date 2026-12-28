@@ -1,4 +1,4 @@
-// Shared resolver for the shipped DSH web-app package used to copy its standard preset.
+// 解析随附 DSH web-app 包的共享逻辑，用于复制其 standard 预设。
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -22,7 +22,7 @@ export function resolveDshWebAppPackage({ packageRoot, mainPluginRoot }) {
     try {
       return createRequire(base).resolve("@deepseek-ai/dsh-web-app/package.json");
     } catch {
-      // try the next resolution base
+      // 尝试下一个解析基准路径
     }
   }
   throw new Error(

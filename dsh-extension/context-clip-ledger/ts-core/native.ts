@@ -33,7 +33,9 @@ function candidateNames(): string[] {
  * 失败原因、尝试过的路径、下一步该做什么（构建命令）。
  */
 export function loadNativeEngine(configJson: string): ClipLedgerEngine {
-  const roots = [join(here, ".."), process.cwd()];
+  const pluginRoot = join(here, "..");
+  // 标准构建产物在 dist/；根目录仅兼容旧本地构建。
+  const roots = [join(pluginRoot, "dist"), join(process.cwd(), "dist"), pluginRoot, process.cwd()];
   const tried: string[] = [];
   let reason = "no_candidate_file";
 

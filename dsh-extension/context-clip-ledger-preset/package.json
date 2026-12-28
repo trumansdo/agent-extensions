@@ -1,7 +1,7 @@
 {
   "name": "@trumansdo/context-clip-ledger-preset",
   "version": "0.1.0",
-  "description": "DSH 智能体预设：复制随附 standard preset，仅将 compaction group 替换为 ContextClipLedger。",
+  "description": "DSH 智能体预设：复制随附的 standard 预设，仅将 compaction 分组替换为 ContextClipLedger。",
   "type": "module",
   "dsh": {
     "manifestVersion": 1,

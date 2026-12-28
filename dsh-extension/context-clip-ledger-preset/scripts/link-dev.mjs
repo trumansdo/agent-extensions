@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// Local link-dev helper: make @trumansdo/context-clip-ledger resolvable from this
-// companion package without publishing to npm. pnpm does not install dependencies
-// declared by a `link:` package, so the preset loader needs this local link.
+// 本地 link-dev 辅助脚本：让 @trumansdo/context-clip-ledger 无需发布到 npm
+// 就能从 companion 包中解析到。pnpm 不会为 `link:` 包安装其声明的依赖，
+// 因此预设加载器需要这个本地软链。
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";

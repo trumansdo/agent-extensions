@@ -2,12 +2,12 @@ import type { ClipLedgerEngine } from "../../ts-core/engine.ts";
 // test/closure/gate-oracle.test.ts —— native.gateCheck 端口契约（真实 Rust NAPI；DSH 生产闸门由 ts-core/gate.ts 覆盖）
 //
 // 目标契约（来自规格/仿真）：
-//   total = S+C+R+T, floor = S+C+T
+//   total = S+C+R+T，floor = S+C+T
 //   1) total + maxTokens + reserve > W → force_soft / emergency_clear / reject
 //   2) floor >= ceiling → nudge_rebase
-//   3) total > compactAt && compactedAtEpoch < rebaseEpoch → nudge_compact
-//   4) total >= clipFloor && floor < ceiling && growth → nudge_clip
-//   5) else → none
+//   3) total > compactAt 且 compactedAtEpoch < rebaseEpoch → nudge_compact
+//   4) total >= clipFloor 且 floor < ceiling 且有增长 → nudge_clip
+//   5) 其它情况 → none
 //
 
 import { describe, it, expect } from "vitest";
@@ -165,6 +165,3 @@ describe("native gateCheck 端口契约（宿主无关；DSH 生产闸门见 gat
     ).toBe("none");
   });
 });
-
-
-

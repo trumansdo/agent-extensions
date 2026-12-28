@@ -42,13 +42,13 @@ DSH 0.3.0-rc.2 的 agent preset（dsh-web-app/presets/*.patch.yml）在各自隔
 - Desktop / TUI / Web 预设会话：安装 companion preset bundle，在新会话里选择 `Standard · 剪报`；内置 `standard` 等 preset 保持不动，可随时切回。
 - 不要同时把主插件和 companion 都作为同一 profile 的根 bundle 安装；预设场景只需要 companion（它声明主插件为依赖）。
 - DSH 升级后，在仓库 clone 的 companion 包内执行 `npm run generate && npm test` 同步随附 `standard` preset 的变化（复制的是完整插件列表，不自动继承上游更新）。该命令需要 `@deepseek-ai/dsh-web-app` 可在主插件、companion 或 cwd 中解析，或通过 `DSH_WEB_APP_PACKAGE` 指定其 package.json；发布包不携带生成脚本。
-- companion 的 `engines.dsh` 与主插件一致，不兼容的 DSH 大版本会被跳过；主插件依赖匹配平台的 `clip_ledger.<platform>.node`，当前本机只构建了 win32-x64-msvc，跨平台发布前需补齐目标二进制。
+- companion 的 `engines.dsh` 与主插件一致，不兼容的 DSH 大版本会被跳过；主插件依赖匹配平台的 `dist/clip_ledger.<platform>.node`，当前本机只构建了 win32-x64-msvc，跨平台发布前需补齐目标二进制。
 
 ## 安装
 
 面向普通用户，不需要手工改 ~/.dsh 的 profile patch；cordis.yml 只用于开发调试。
 
-注意：仓库 `.gitignore` 忽略 `*.node` 与 `target/`，`CLIP_QUALITY_REPORT.md` 与 `target/clip-quality-*.txt` 中提到的原生模块和 `target/` 报告是本机构建产物，不随 git 仓库分发；全新克隆后需先按构建说明生成 `clip_ledger.win32-x64-msvc.node`（如果上传了预构建 `.node`，放进 `dsh-extension/context-clip-ledger/` 即可）。
+注意：仓库 `.gitignore` 忽略 `*.node` 与 `target/`，`CLIP_QUALITY_REPORT.md` 与 `target/clip-quality-*.txt` 中提到的原生模块和 `target/` 报告是本机构建产物，不随 git 仓库分发；全新克隆后需先按构建说明生成 `dist/clip_ledger.win32-x64-msvc.node`（如果上传了预构建 `.node`，放进 `dsh-extension/context-clip-ledger/dist/` 即可）。
 
 ### 主插件：headless / 自组根层 composition
 
@@ -59,11 +59,11 @@ DSH 0.3.0-rc.2 的 agent preset（dsh-web-app/presets/*.patch.yml）在各自隔
 
     dsh plugin --profile headless add @trumansdo/context-clip-ledger
 
-### Companion preset：Desktop / TUI / Web
+### 配套预设：Desktop / TUI / Web
 
 使用自定义 preset `Standard · 剪报`（见上一节），安装 companion 包即可；它会声明主插件为依赖，不要再把主插件同时加入同一 profile 的 bundles。
 
-本地 clone 使用 `link:` 时，先确保主插件依赖已安装且已构建匹配平台的 `.node`，再建立本地依赖链接（pnpm 不会为 linked package 安装依赖）：
+本地 clone 使用 `link:` 时，先确保主插件依赖已安装且已构建匹配平台的 `dist/*.node`，再建立本地依赖链接（pnpm 不会为 linked package 安装依赖）：
 
     cd dsh-extension/context-clip-ledger
     npm install
@@ -155,7 +155,7 @@ ratios.compact/clip/rebase/force 现在作为确定性生成器的目标压缩�
 
 ## 构建与验证
 
-    node scripts/build-native.mjs   # cargo build --release + 复制 .node
+    node scripts/build-native.mjs   # cargo build --release + 输出 dist/*.node
     npx tsc --noEmit
     npx vitest run
     cargo test --lib
@@ -164,4 +164,4 @@ ratios.compact/clip/rebase/force 现在作为确定性生成器的目标压缩�
 
 原生依赖锁定矩阵见 `Cargo.toml`（全部 `=` 精确版本）：tiktoken 5.9.2、text-splitter 0.33.6、chunk 0.10.2、jieba-rs 0.11.0（+tfidf）、opencc-jieba-rs 0.9.1、tree-sitter 0.27.3（含 Java 0.23.5 等 grammar）、regex 1.13.2、strsim 0.11.1、txtfp 0.3.2、petgraph 0.8.3、tantivy 0.27.0、cang-jie 0.22.0。注意 tantivy-jieba 0.20/0.21 依赖 tantivy ^0.26，不能与 tantivy 0.27 混用，因此用 cang-jie 替代。
 
-构建注意：本项目 `.cargo/config.toml` 把 dev/test 的 `debug` 设为 0，避免 MSVC `cl.exe /Z7` 在长命令/路径下触发 D8050；`Cargo.lock` 需要 `cc >= 1.14.0`（1.13.0 在 MSVC 分批归档时可能出现 LNK1104）。如果 DSH 正在运行，正式 `clip_ledger.win32-x64-msvc.node` 会被进程锁住；先关闭 DSH 再执行 `node scripts/build-native.mjs`，或临时用 `CLIP_LEDGER_NATIVE_PATH` 指向新产品做验证。
+构建注意：本项目 `.cargo/config.toml` 把 dev/test 的 `debug` 设为 0，避免 MSVC `cl.exe /Z7` 在长命令/路径下触发 D8050；`Cargo.lock` 需要 `cc >= 1.14.0`（1.13.0 在 MSVC 分批归档时可能出现 LNK1104）。如果 DSH 正在运行，正式 `dist/clip_ledger.win32-x64-msvc.node` 会被进程锁住；先关闭 DSH 再执行 `node scripts/build-native.mjs`，或临时用 `CLIP_LEDGER_NATIVE_PATH` 指向新产品做验证。

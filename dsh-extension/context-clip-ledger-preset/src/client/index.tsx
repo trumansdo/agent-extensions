@@ -1,4 +1,4 @@
-/** Browser half: a main conversation view tab alongside Chat and Trajectory. */
+/** 浏览器半侧：位于「对话」与「轨迹」旁边的主对话视图标签页。 */
 import { ClipLedgerView } from './view.tsx';
 import { ClipContextModel } from './model.ts';
 

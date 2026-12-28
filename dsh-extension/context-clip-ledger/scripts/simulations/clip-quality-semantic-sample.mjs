@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const req = createRequire(path.join(root, "package.json"));
-const native = req(path.join(root, "clip_ledger.win32-x64-msvc.node"));
+const native = req(path.join(root, "dist", "clip_ledger.win32-x64-msvc.node"));
 const engine = new native.ClipLedger(JSON.stringify({}));
 const fixture = path.join(root, "fixtures", "semantic-workspace");
 const snapshotRoot = path.join(root, "fixtures");

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Pure fold tests for the browser half's raw-session model. No browser or network needed.
+// 浏览器半侧原始会话模型的纯函数折叠测试，不需要浏览器或网络。
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -106,7 +106,7 @@ assert.equal(snap.archiveGroups[0].items.length, 2);
 assert.equal(snap.request?.contextWindow, undefined);
 assert.equal(snap.request?.latestUsage, undefined);
 
-// Live append while mounted must re-fold without a page reload.
+// 挂载期间实时追加事件时必须重新折叠，无需刷新页面。
 model.mount();
 windowSnap = { entries: [...windowSnap.entries, { type: "event", event: ev(11, "user/message", { role: "user", id: "u4", source: { kind: "user" }, content: [{ type: "text", text: "live addition" }] }, { surfaceOp: "append" }) }], hasMore: false, revision: 2 };
 for (const listener of eventListeners) listener();
@@ -116,7 +116,7 @@ assert.deepEqual(live.surface.map((view) => view.seq), [1, 6, 9, 10, 11]);
 assert.equal(live.surface.at(-1).plainText, "live addition");
 model.unmount();
 
-// Opening a partial window must auto-load older pages until the current Session is complete.
+// 打开不完整窗口时必须自动加载更早的页，直到当前会话完整。
 const olderEvents = events.slice(0, 5);
 const newerEvents = events.slice(5);
 let oldWindow = { entries: newerEvents.map((event) => ({ type: "event", event })), hasMore: true, revision: 10 };
@@ -154,7 +154,7 @@ assert.deepEqual(complete.surface.map((view) => view.seq), [1, 6, 9, 10]);
 olderModel.unmount();
 
 
-// A replacement whose start endpoint is outside the loaded window is repaired from compaction shadowedSeqs.
+// 替换起点在已加载窗口之外时，使用压缩 shadowedSeqs 修复。
 {
   const partialEvents = [
     ev(1, "user/message", { role: "user", id: "p1", source: { kind: "user" }, content: [{ type: "text", text: "old one" }] }, { surfaceOp: "append" }),
@@ -177,7 +177,7 @@ olderModel.unmount();
   assert.equal(partialSnap.observability.repairedReplacements, 1);
 }
 
-// Host projection gives the exact surface order and drives a bounded catch-up of missing interface messages only.
+// Host 投影给出精确的 surface 顺序，只驱动缺少的接口消息做有上限补齐。
 {
   const pEvents = [
     ev(0, "user/message", { role: "user", id: "h0", source: { kind: "user" }, content: [{ type: "text", text: "first" }] }, { surfaceOp: "append" }),
@@ -228,7 +228,7 @@ olderModel.unmount();
   projectionModel.unmount();
 }
 
-// Legacy <compacted-summary> checkpoint has no <ctx ref>: never fabricate a page ref from event seq.
+// 旧版 <compacted-summary> 检查点没有 <ctx ref>：绝不从事件 seq 伪造页面 ref。
 {
   const legacyEvents = [
     ev(1, "user/message", { role: "user", id: "l1", source: { kind: "user" }, content: [{ type: "text", text: "old content" }] }, { surfaceOp: "append" }),
@@ -249,7 +249,7 @@ olderModel.unmount();
   assert.equal(legacyCheckpoint.category, "checkpoint", "source kind still displays as a checkpoint message");
   assert.equal(legacyCheckpoint.checkpointRef, undefined, "never fall back to event seq as a clip ref");
 }
-// Surface color bands: every node one block, token estimate width, protected boundary from host projection.
+// Surface 色条：每个节点一段，宽度按 token 估算，保护区边界来自 Host 投影。
 {
   const bEvents = [
     ev(1, "system/message", { message: { role: "system", content: [{ type: "text", text: "sys prompt" }] } }, { surfaceOp: "append" }),

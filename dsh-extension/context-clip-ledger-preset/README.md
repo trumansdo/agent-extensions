@@ -1,6 +1,6 @@
 # @trumansdo/context-clip-ledger-preset
 
-用于 Desktop / TUI / Web 的 DSH companion preset bundle，注册智能体预设 `standard-clip`（显示名 `Standard · 剪报`）。
+用于 Desktop / TUI / Web 的 DSH companion preset bundle，注册智能体预设 `standard-clip`（显示名 `Standard · 剪报`，说明：`标准编码智能体，使用 ContextClipLedger 做确定性上下文压缩`）。
 
 ## 它改了什么
 

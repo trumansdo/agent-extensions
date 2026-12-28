@@ -2,7 +2,7 @@
 name = "clip-ledger"
 version = "0.1.0"
 edition = "2024"
-description = "ContextClipLedger Rust engine — tokenizer, capacity, planner for context compression"
+description = "ContextClipLedger Rust 引擎 —— 分词、容量计算与上下文压缩规划器"
 license = "MIT"
 
 [lib]
@@ -12,10 +12,10 @@ crate-type = ["cdylib"]
 napi = { version = "3", features = ["full"] }
 napi-derive = "3"
 
-# Tokenizer / pricing
+# 分词与定价
 tiktoken = "=5.9.2"
 
-# Deterministic clipping stack (locked compatible matrix)
+# 确定性剪报依赖栈（锁定兼容版本矩阵）
 text-splitter = "=0.33.6"
 chunk = "=0.10.2"
 jieba-rs = { version = "=0.11.0", features = ["tfidf"] }
@@ -32,7 +32,7 @@ strsim = "=0.11.1"
 txtfp = "=0.3.2"
 petgraph = "=0.8.3"
 
-# Archive search (tantivy 0.27 + cang-jie; tantivy-jieba 0.20/0.21 require tantivy ^0.26)
+# 档案馆检索（tantivy 0.27 + cang-jie；tantivy-jieba 0.20/0.21 依赖 tantivy ^0.26）
 tantivy = "=0.27.0"
 cang-jie = "=0.22.0"
 

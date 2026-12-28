@@ -1,7 +1,6 @@
 #!/usr/bin/env node
-// Assert the generated preset preserves the shipped standard preset outside its
-// compaction group, swaps only the expected compaction entries, and matches the
-// companion package manifest.
+// 断言生成的预设除 compaction group 外完整保留随附 standard 预设，
+// 只替换预期的 compaction 条目，并与 companion 包清单保持一致。
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -39,7 +38,11 @@ const clientBundle = fs.readFileSync(clientBundlePath, "utf8");
 assert.ok(clientBundle.includes("window.__ModuleLoader__.load({id:`@trumansdo/context-clip-ledger-preset`"), "client bundle must register the package id");
 assert.ok(clientBundle.includes("conversation.view"), "client bundle must register a main conversation view tab");
 assert.ok(clientBundle.includes("id: \"clip-ledger\""), "client bundle must register the clip-ledger view id");
-assert.equal(presetPkg.dependencies?.["@trumansdo/context-clip-ledger"], mainPkg.version, "companion dependency must match the sibling plugin version");
+assert.equal(
+  presetPkg.dependencies?.["@trumansdo/context-clip-ledger"],
+  `>=${mainPkg.version}`,
+  "companion dependency must be an open-ended lower bound matching the sibling plugin version",
+);
 assert.equal(presetPkg.engines?.dsh, mainPkg.engines?.dsh, "companion engines.dsh must match the sibling plugin");
 assert.equal(presetPkg.engines?.node, mainPkg.engines?.node, "companion engines.node must match the sibling plugin");
 
@@ -72,7 +75,7 @@ assert.equal(generatedRow.id, "preset-standard-clip");
 assert.equal(generatedRow.name, "@deepseek-ai/dsh-agent-preset");
 assert.equal(generatedRow.config?.id, "standard-clip");
 assert.equal(generatedRow.config?.name, "Standard · 剪报");
-assert.equal(generatedRow.config?.description, "Standard coding agent with ContextClipLedger deterministic compaction");
+assert.equal(generatedRow.config?.description, "标准编码智能体，使用 ContextClipLedger 做确定性上下文压缩");
 assert.equal(generatedRow.config?.order, 0);
 assert.ok(Array.isArray(generatedRow.config?.plugins), "generated preset plugins must be an array");
 
@@ -101,7 +104,11 @@ for (const forbidden of ["compaction-basic", "tool-result-pruner"]) {
 }
 
 const generatedHeader = generatedText.split(/\r?\n/).slice(0, 6).join("\n");
-assert.ok(generatedHeader.includes(`@deepseek-ai/dsh-web-app@${webAppVersion}`), "generated header must record the source DSH version");
+assert.ok(
+  generatedHeader.includes("# 源文件：@deepseek-ai/dsh-web-app 随附的 presets/standard.patch.yml") &&
+    generatedHeader.includes(`# 生成时版本：${webAppVersion}`),
+  "generated header must record the source DSH standard preset and generation version",
+);
 assert.ok(generatedHeader.includes(sourceHash), "generated header must record the exact source preset hash");
 
 const contentLines = (text) => text.split(/\r?\n/).filter((line) => line.trim() !== "" && !line.trim().startsWith("#"));
@@ -146,7 +153,7 @@ assert.deepEqual(generatedLines.slice(0, generatedCompactionMarker), [
   "      config:",
   "        id: standard-clip",
   "        name: 'Standard · 剪报'",
-  "        description: 'Standard coding agent with ContextClipLedger deterministic compaction'",
+  "        description: '标准编码智能体，使用 ContextClipLedger 做确定性上下文压缩'",
   "        order: 0",
 ]);
 const rawCompaction = generatedPluginLines.block;

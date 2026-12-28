@@ -1,4 +1,4 @@
-/** Main conversation view: real API message order plus recursively expandable clipping columns. */
+/** 主对话视图：按真实接口消息顺序展示，并支持递归展开剪报列。 */
 import * as React from 'react';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { BlockView, CheckpointView, ClipContextSnapshot, ClipContextModel, EventView, PageKind, SurfaceBandKind, SurfaceBandView } from './model.ts';

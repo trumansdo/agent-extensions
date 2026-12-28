@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Generate the ContextClipLedger agent preset from the installed DSH shipped standard preset.
-// Only the preset identity and the compaction group are changed; prompts/tools stay verbatim.
+// 从已安装的 DSH 随附 standard 预设生成 ContextClipLedger 智能体预设。
+// 只改预设身份与 compaction group；其余提示词/工具保持逐字不变。
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -40,7 +40,7 @@ lines.splice(
   configId + 1,
   0,
   "        name: 'Standard · 剪报'",
-  "        description: 'Standard coding agent with ContextClipLedger deterministic compaction'",
+  "        description: '标准编码智能体，使用 ContextClipLedger 做确定性上下文压缩'",
 );
 pluginsMarker = lines.findIndex((line, index) => index > presetRow && /^        plugins:\s*$/.test(line));
 const orderIndex = lines.findIndex((line, index) => index > configId && index < pluginsMarker && /^        order:\s*\d+\s*$/.test(line));
@@ -79,7 +79,7 @@ const replacement = [
   `${indent}      name: '@deepseek-ai/dsh-command-compact'`,
 ];
 lines.splice(compactionStart, compactionEnd - compactionStart, ...replacement);
-// The companion bundle also mounts its own inert Host entry so dsh-client-modules can attach the browser UI half.
+// companion bundle 还会挂载自己的惰性 Host 入口，便于 dsh-client-modules 挂载浏览器 UI 半侧。
 lines.splice(firstContent + 1, 0,
   "    - id: context-clip-ledger-viewer",
   "      name: '@trumansdo/context-clip-ledger-preset'",
@@ -88,7 +88,8 @@ lines.splice(firstContent + 1, 0,
 const header = [
   "# 本文件由脚本生成，请勿手工修改。",
   "# 在本包内运行 `npm run generate`，从已安装的 DSH standard 预设重新生成。",
-  `# 源文件：@deepseek-ai/dsh-web-app@${webAppVersion} presets/standard.patch.yml`,
+  "# 源文件：@deepseek-ai/dsh-web-app 随附的 presets/standard.patch.yml",
+  `# 生成时版本：${webAppVersion}`,
   `# 源文件 SHA-256：${sourceHash}`,
   "# 变换：预设 id 改为 standard-clip；仅将 compaction group 的内置 compactor/pruner 替换为 context-clip-ledger + command-compact；另插入 viewer Host 行以挂载本包的 ./client 界面。",
   "# 其余提示词、工具、skills、planning、delegation 条目均逐字复制自随附 standard 预设。",

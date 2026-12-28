@@ -1,7 +1,7 @@
 {
   "name": "@trumansdo/context-clip-ledger",
   "version": "0.3.0",
-  "description": "ContextClipLedger — DSH 剪报式上下文压缩 backend（Rust NAPI + session log 投影）",
+  "description": "ContextClipLedger —— DSH 剪报式上下文压缩后端（Rust NAPI + 会话日志投影）",
   "main": "./index.ts",
   "types": "./index.ts",
   "napi": {
@@ -67,7 +67,7 @@
     "ts-dsh/**/*.ts",
     "cordis.patch.yml",
     "cordis.yml",
-    "clip_ledger.*.node",
+    "dist/clip_ledger.*.node",
     "config.yml"
   ]
 }
