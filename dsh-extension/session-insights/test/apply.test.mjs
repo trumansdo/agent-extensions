@@ -1,7 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { apply } from '../index.js'
-import { API_GIT, API_GIT_BRANCHES, API_GIT_SWITCH, API_SIZES, PROJECTION_KEY } from '../shared.js'
+import {
+  API_GIT, API_GIT_BRANCHES, API_GIT_SWITCH, API_SIZES, API_SNAPSHOT, PROJECTION_KEY,
+} from '../shared.js'
 
 test('apply registers the Session projection and all fetch routes', async () => {
   const projections = []
@@ -47,7 +49,7 @@ test('apply registers the Session projection and all fetch routes', async () => 
   assert.equal(projections[0].wire.summary, false)
   assert.deepEqual(
     routes.map((route) => route.path),
-    [API_SIZES, API_GIT, API_GIT_BRANCHES, API_GIT_SWITCH],
+    [API_SIZES, API_GIT, API_GIT_BRANCHES, API_GIT_SWITCH, API_SNAPSHOT],
   )
   assert.deepEqual(routes.find((route) => route.path === API_GIT_SWITCH).methods, ['POST'])
   assert.equal(disposedProjection, false)

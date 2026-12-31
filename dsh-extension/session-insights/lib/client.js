@@ -44,6 +44,7 @@ var API_SIZES = "/api/session-insights/sizes";
 var API_GIT = "/api/session-insights/git";
 var API_GIT_BRANCHES = "/api/session-insights/git/branches";
 var API_GIT_SWITCH = "/api/session-insights/git/switch";
+var API_SNAPSHOT = "/api/session-insights/snapshot";
 
 // src/client/format.js
 var BYTE_UNITS = ["KB", "MB", "GB", "TB", "PB"];
@@ -353,6 +354,9 @@ function insightCounts(insight) {
     total: items.length
   };
 }
+function insightHasData(value) {
+  return value !== void 0 && (value.tools?.length ?? 0) + (value.skills?.length ?? 0) + (value.mcp?.length ?? 0) > 0;
+}
 function SessionInsightPanel({
   sessionId,
   useProjection,
@@ -360,22 +364,63 @@ function SessionInsightPanel({
   useChatPresence,
   t
 }) {
-  const insight = useProjection(PROJECTION_KEY);
+  const projection = useProjection(PROJECTION_KEY);
   const Portal = useDocumentPortal();
   const chatActive = useChatPresence((state) => (state.bySession[sessionId] ?? 0) > 0);
   const [collapsed, setCollapsed] = (0, import_react.useState)(readCollapsed);
   const [geometry, setGeometry] = (0, import_react.useState)(readGeometry);
   const [active, setActive] = (0, import_react.useState)(false);
   const [timedOut, setTimedOut] = (0, import_react.useState)(false);
+  const [fallback, setFallback] = (0, import_react.useState)({ status: "idle", value: null });
   const geometryRef = (0, import_react.useRef)(geometry);
   const floatingRef = (0, import_react.useRef)(null);
   const gestureRef = (0, import_react.useRef)(null);
+  const projectionHasData = insightHasData(projection);
+  const insight = projectionHasData ? projection : fallback.status === "ready" ? fallback.value ?? void 0 : void 0;
   const hasInsight = insight !== void 0;
   const positioned = geometry !== null;
   const applyGeometry = (next) => {
     geometryRef.current = next;
     setGeometry(next);
   };
+  (0, import_react.useEffect)(() => {
+    if (!chatActive || projectionHasData) {
+      setFallback({ status: "idle", value: null });
+      return void 0;
+    }
+    let cancelled = false;
+    const controller = new AbortController();
+    let loaded = false;
+    const load = () => {
+      if (!loaded) {
+        loaded = true;
+        setFallback({ status: "loading", value: null });
+      }
+      const query = `?sessionId=${encodeURIComponent(sessionId)}`;
+      void fetch(`${API_SNAPSHOT}${query}`, {
+        method: "GET",
+        credentials: "same-origin",
+        cache: "no-store",
+        signal: controller.signal,
+        headers: { accept: "application/json" }
+      }).then(async (response) => {
+        const data = await response.json().catch(() => null);
+        if (cancelled) return;
+        if (data?.available === true) setFallback({ status: "ready", value: data.state ?? null });
+        else setFallback({ status: "error", value: null });
+      }).catch(() => {
+        if (!cancelled) setFallback({ status: "error", value: null });
+      });
+    };
+    const timer = window.setTimeout(load, 800);
+    const refresh = window.setInterval(load, 15e3);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      window.clearInterval(refresh);
+      controller.abort();
+    };
+  }, [chatActive, projectionHasData, sessionId]);
   (0, import_react.useEffect)(() => {
     if (!chatActive || hasInsight) {
       setTimedOut(false);

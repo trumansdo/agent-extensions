@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
-import { API_GIT, API_GIT_BRANCHES, API_GIT_SWITCH, API_SIZES } from '../shared.js'
+import { API_GIT, API_GIT_BRANCHES, API_GIT_SWITCH, API_SIZES, API_SNAPSHOT } from '../shared.js'
 import {
   createSessionInsightsHandlers,
   isSafeBranchName,
@@ -63,10 +63,10 @@ test('routes register on the shared API channel', async () => {
   const dispose = registerSessionInsightsRoutes(scope)
   assert.deepEqual(
     registered.map((route) => route.path),
-    [API_SIZES, API_GIT, API_GIT_BRANCHES, API_GIT_SWITCH],
+    [API_SIZES, API_GIT, API_GIT_BRANCHES, API_GIT_SWITCH, API_SNAPSHOT],
   )
   assert.deepEqual(registered.find((route) => route.path === API_GIT_SWITCH).methods, ['POST'])
-  assert.ok(registered.slice(0, 3).every((route) => route.methods.includes('GET')))
+  assert.ok(registered.filter((route) => route.path !== API_GIT_SWITCH).every((route) => route.methods.includes('GET')))
   await dispose()
 })
 
@@ -192,4 +192,48 @@ test('branch validation and switch failure reasons cover the common Git refusals
     switchFailureReason({ stderr: "fatal: invalid reference: missing" }),
     'branch-not-found',
   )
+})
+
+test('snapshot handler folds committed events when a projection baseline is missing', async () => {
+  const events = [
+    { seq: 0, type: 'request/header', data: { header: { tools: [{ name: 'read' }, { name: 'mcp__github__search' }] } } },
+    { seq: 1, type: 'user/message', data: { source: { kind: 'skill-catalog', entries: [{ name: 'dsh-doc' }] } } },
+    { seq: 2, type: 'tool/call', data: { name: 'read', arguments: '{}' } },
+  ]
+  const scope = {
+    get(key) {
+      if (key === 'sessionQuery') {
+        return {
+          observeSession: async () => ({
+            events,
+            [Symbol.dispose]() {},
+          }),
+        }
+      }
+      return undefined
+    },
+  }
+  const response = await createSessionInsightsHandlers(scope)
+    .snapshot(new Request(`http://127.0.0.1${API_SNAPSHOT}?sessionId=s1`))
+  assert.equal(response.status, 200)
+  const body = await response.json()
+  assert.equal(body.available, true)
+  assert.deepEqual(body.state.activeTools, ['read', 'mcp__github__search'])
+  assert.equal(body.state.tools.find((item) => item.name === 'read').used, true)
+  assert.equal(body.state.mcp[0].name, 'mcp__github__search')
+  assert.deepEqual(body.state.activeSkills, ['dsh-doc'])
+})
+
+test('snapshot handler reads a live Session without touching projections', async () => {
+  const live = {
+    snapshotEvents: () => [
+      { seq: 0, type: 'request/header', data: { header: { tools: [{ name: 'bash' }] } } },
+    ],
+  }
+  const scope = { get: (key) => key === 'sessions' ? { get: () => live } : undefined }
+  const response = await createSessionInsightsHandlers(scope)
+    .snapshot(new Request(`http://127.0.0.1${API_SNAPSHOT}?sessionId=s1`))
+  const body = await response.json()
+  assert.equal(body.available, true)
+  assert.deepEqual(body.state.activeTools, ['bash'])
 })

@@ -207,6 +207,13 @@ export function applySessionInsightsEvent(state, event) {
   }
 }
 
+/** Fold committed events from the start; used by the Host-side snapshot fallback. */
+export function foldSessionInsightsEvents(events) {
+  let state = emptyState()
+  for (const event of events) state = applySessionInsightsEvent(state, event)
+  return state
+}
+
 export function createSessionInsightsProjection() {
   return {
     key: PROJECTION_KEY,

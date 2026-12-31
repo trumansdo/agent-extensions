@@ -3,7 +3,8 @@
 import { execFile } from 'node:child_process'
 import { isAbsolute } from 'node:path'
 import { promisify } from 'node:util'
-import { API_GIT, API_GIT_BRANCHES, API_GIT_SWITCH, API_SIZES } from './shared.js'
+import { foldSessionInsightsEvents } from './projection.js'
+import { API_GIT, API_GIT_BRANCHES, API_GIT_SWITCH, API_SIZES, API_SNAPSHOT } from './shared.js'
 
 const execFileAsync = promisify(execFile)
 const GIT_TIMEOUT_MS = 4000
@@ -240,6 +241,40 @@ export function createSessionInsightsHandlers(scope) {
       }
       return json({ ok: true, branch: await readGitBranch(cwd) })
     },
+
+    async snapshot(request) {
+      const sessionId = new URL(request.url).searchParams.get('sessionId') ?? ''
+      if (sessionId.length === 0 || sessionId.length > 256) {
+        return json({ available: false, reason: 'bad-session' }, 400)
+      }
+      const live = scope.get('sessions')?.get?.(sessionId)
+      if (live !== undefined) {
+        try {
+          const events = typeof live.snapshotEvents === 'function' ? live.snapshotEvents() : []
+          return json({ available: true, state: foldSessionInsightsEvents(events) })
+        } catch {
+          return json({ available: false, reason: 'snapshot-failed' })
+        }
+      }
+      const query = scope.get('sessionQuery')
+      if (typeof query?.observeSession !== 'function') {
+        return json({ available: false, reason: 'session-query-unavailable' }, 503)
+      }
+      let observation
+      try {
+        observation = await query.observeSession(sessionId, { projectionMode: 'none' })
+        const events = Array.isArray(observation?.events) ? observation.events : []
+        return json({ available: true, state: foldSessionInsightsEvents(events) })
+      } catch {
+        return json({ available: false, reason: 'session-not-found' })
+      } finally {
+        try {
+          observation?.[Symbol.dispose]?.()
+        } catch {
+          // The read lease is best-effort cleanup after the snapshot was produced.
+        }
+      }
+    },
   }
 }
 
@@ -274,6 +309,12 @@ export function registerSessionInsightsRoutes(scope) {
       methods: ['POST'],
       requestBody: 'buffered',
       fetch: async (request) => handlers.switchBranch(request),
+    }),
+    connection.fetch.register({
+      path: API_SNAPSHOT,
+      methods: ['GET'],
+      requestBody: 'buffered',
+      fetch: async (request) => handlers.snapshot(request),
     }),
   ]
   return async () => {

@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { API_GIT, API_GIT_BRANCHES, API_GIT_SWITCH, PROJECTION_KEY } from '../../shared.js'
+import {
+  API_GIT, API_GIT_BRANCHES, API_GIT_SWITCH, API_SNAPSHOT, PROJECTION_KEY,
+} from '../../shared.js'
 import { formatBytes, formatCount, sortInsightItems } from './format.js'
 import { BranchIcon, ChevronIcon, PanelIcon } from './icons.jsx'
 
@@ -303,19 +305,31 @@ function insightCounts(insight) {
   }
 }
 
+function insightHasData(value) {
+  return value !== undefined
+    && ((value.tools?.length ?? 0) + (value.skills?.length ?? 0) + (value.mcp?.length ?? 0) > 0)
+}
+
 export function SessionInsightPanel({
   sessionId, useProjection, useDocumentPortal, useChatPresence, t,
 }) {
-  const insight = useProjection(PROJECTION_KEY)
+  const projection = useProjection(PROJECTION_KEY)
   const Portal = useDocumentPortal()
   const chatActive = useChatPresence((state) => (state.bySession[sessionId] ?? 0) > 0)
   const [collapsed, setCollapsed] = useState(readCollapsed)
   const [geometry, setGeometry] = useState(readGeometry)
   const [active, setActive] = useState(false)
   const [timedOut, setTimedOut] = useState(false)
+  const [fallback, setFallback] = useState({ status: 'idle', value: null })
   const geometryRef = useRef(geometry)
   const floatingRef = useRef(null)
   const gestureRef = useRef(null)
+  const projectionHasData = insightHasData(projection)
+  const insight = projectionHasData
+    ? projection
+    : fallback.status === 'ready'
+      ? (fallback.value ?? undefined)
+      : undefined
   const hasInsight = insight !== undefined
   const positioned = geometry !== null
 
@@ -323,6 +337,47 @@ export function SessionInsightPanel({
     geometryRef.current = next
     setGeometry(next)
   }
+
+  // Some historical Sessions can lack this unit in their projection baseline.
+  // When that happens, fold the committed history on the Host instead.
+  useEffect(() => {
+    if (!chatActive || projectionHasData) {
+      setFallback({ status: 'idle', value: null })
+      return undefined
+    }
+    let cancelled = false
+    const controller = new AbortController()
+    let loaded = false
+    const load = () => {
+      if (!loaded) {
+        loaded = true
+        setFallback({ status: 'loading', value: null })
+      }
+      const query = `?sessionId=${encodeURIComponent(sessionId)}`
+      void fetch(`${API_SNAPSHOT}${query}`, {
+        method: 'GET',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        signal: controller.signal,
+        headers: { accept: 'application/json' },
+      }).then(async (response) => {
+        const data = await response.json().catch(() => null)
+        if (cancelled) return
+        if (data?.available === true) setFallback({ status: 'ready', value: data.state ?? null })
+        else setFallback({ status: 'error', value: null })
+      }).catch(() => {
+        if (!cancelled) setFallback({ status: 'error', value: null })
+      })
+    }
+    const timer = window.setTimeout(load, 800)
+    const refresh = window.setInterval(load, 15_000)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+      window.clearInterval(refresh)
+      controller.abort()
+    }
+  }, [chatActive, projectionHasData, sessionId])
 
   useEffect(() => {
     if (!chatActive || hasInsight) {
