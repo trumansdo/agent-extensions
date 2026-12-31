@@ -5,7 +5,7 @@
 | 目录 | 客户端 | 状态 |
 |---|---|---|
 | `pi-agent-extension/` | pi agent | [`wuji-pi-package`](pi-agent-extension/wuji-pi-package/README.md)（add-timestamp） |
-| `dsh-extension/` | DeepSeek Harness (DSH) | [`all-events-logger`](dsh-extension/all-events-logger/README.md) 插件 |
+| `dsh-extension/` | DeepSeek Harness (DSH) | [`all-events-logger`](dsh-extension/all-events-logger/README.md) 插件、[`session-insights`](dsh-extension/session-insights/README.md) UI 插件 |
 | `qoder-extension/` | Qoder | 预留 |
 
 ## 一键安装

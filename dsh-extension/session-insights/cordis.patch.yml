@@ -1,0 +1,3 @@
+- insert:
+    - id: session-insights
+      name: '@trumansdo/dsh-session-insights'

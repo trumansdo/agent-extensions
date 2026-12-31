@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Session insights",
+    "description": "Shows each Session's persisted log size in the session list, a compact draggable and resizable panel of the Session's skills, tools, and MCP entries beside the conversation, and the current Git branch in the composer's bottom row beside token usage, cache hit rate, and context occupancy. Hover a session row for the size detail. The panel starts as a pill, marks currently active entries in green and removed entries in gray, and folds Skills, Tools, and MCP separately. The branch can be clicked to switch local branches. Sizes need the Host Session persistence service, and the branch needs a local Git worktree."
+  }
+}

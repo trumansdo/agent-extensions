@@ -26,3 +26,5 @@ __pycache__/
 # Built browser bundle shipped by the companion preset package
 !dsh-extension/context-clip-ledger-preset/lib/
 !dsh-extension/context-clip-ledger-preset/lib/client.js
+!dsh-extension/session-insights/lib/
+!dsh-extension/session-insights/lib/client.js
