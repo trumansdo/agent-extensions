@@ -233,7 +233,19 @@ function InsightSections({ insight, unavailable, t }) {
   if (insight === undefined) {
     return (
       <div className="dsh-si-empty">
-        {unavailable ? t('panel.unavailable') : t('panel.loading')}
+        <div>{t('panel.loading')}</div>
+        {unavailable && (
+          <>
+            <div className="dsh-si-empty-hint">{t('panel.loadingHint')}</div>
+            <button
+              type="button"
+              className="dsh-si-retry"
+              onClick={() => { window.location.reload() }}
+            >
+              {t('panel.reload')}
+            </button>
+          </>
+        )}
       </div>
     )
   }
@@ -313,13 +325,13 @@ export function SessionInsightPanel({
   }
 
   useEffect(() => {
-    if (hasInsight) {
+    if (!chatActive || hasInsight) {
       setTimedOut(false)
       return undefined
     }
     const timer = window.setTimeout(() => { setTimedOut(true) }, 8000)
     return () => { window.clearTimeout(timer) }
-  }, [hasInsight])
+  }, [chatActive, hasInsight])
 
   // Keep a dragged or resized panel inside the viewport, including after a resize.
   useEffect(() => {

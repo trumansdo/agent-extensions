@@ -289,7 +289,23 @@ function InsightSections({ insight, unavailable, t }) {
     });
   };
   if (insight === void 0) {
-    return /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "dsh-si-empty", children: unavailable ? t("panel.unavailable") : t("panel.loading") });
+    return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "dsh-si-empty", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { children: t("panel.loading") }),
+      unavailable && /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(import_jsx_runtime2.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "dsh-si-empty-hint", children: t("panel.loadingHint") }),
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+          "button",
+          {
+            type: "button",
+            className: "dsh-si-retry",
+            onClick: () => {
+              window.location.reload();
+            },
+            children: t("panel.reload")
+          }
+        )
+      ] })
+    ] });
   }
   if (sections.length === 0) {
     return /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "dsh-si-empty", children: t("panel.empty") });
@@ -361,7 +377,7 @@ function SessionInsightPanel({
     setGeometry(next);
   };
   (0, import_react.useEffect)(() => {
-    if (hasInsight) {
+    if (!chatActive || hasInsight) {
       setTimedOut(false);
       return void 0;
     }
@@ -371,7 +387,7 @@ function SessionInsightPanel({
     return () => {
       window.clearTimeout(timer);
     };
-  }, [hasInsight]);
+  }, [chatActive, hasInsight]);
   (0, import_react.useEffect)(() => {
     if (!positioned || !chatActive) return void 0;
     const clamp = () => {
@@ -824,7 +840,8 @@ var zh = {
   "panel.drag": "\u62D6\u52A8\u79FB\u52A8\u9762\u677F",
   "panel.resize": "\u62D6\u52A8\u8C03\u6574\u9762\u677F\u5927\u5C0F",
   "panel.loading": "\u6B63\u5728\u8BFB\u53D6\u4F1A\u8BDD\u8D44\u6E90\u2026",
-  "panel.unavailable": "\u8D44\u6E90\u6570\u636E\u6682\u4E0D\u53EF\u7528\uFF0C\u8BF7\u786E\u8BA4 Host \u63D2\u4EF6\u5DF2\u542F\u7528\u5E76\u5237\u65B0\u9875\u9762\u3002",
+  "panel.loadingHint": "\u5982\u679C\u957F\u65F6\u95F4\u6CA1\u6709\u6570\u636E\uFF0C\u53EF\u4EE5\u91CD\u65B0\u52A0\u8F7D\u9875\u9762\u3002",
+  "panel.reload": "\u91CD\u65B0\u52A0\u8F7D\u9875\u9762",
   "panel.empty": "\u5C1A\u672A\u53D1\u73B0\u6280\u80FD\u3001\u5DE5\u5177\u6216 MCP\u3002",
   "panel.activeCount": "{count} \u9879\u5F53\u524D\u542F\u7528",
   "panel.usedCount": "\u672C\u4F1A\u8BDD\u5DF2\u7528 {count} \u9879",
@@ -879,7 +896,8 @@ var en = {
   "panel.drag": "Drag to move",
   "panel.resize": "Drag to resize",
   "panel.loading": "Reading session resources\u2026",
-  "panel.unavailable": "Resource data is unavailable. Check that the Host plugin is enabled and refresh the page.",
+  "panel.loadingHint": "If no data arrives, reload the page.",
+  "panel.reload": "Reload page",
   "panel.empty": "No skills, tools, or MCP found yet.",
   "panel.activeCount": "{count} active",
   "panel.usedCount": "Used {count}",
@@ -1381,6 +1399,31 @@ var STYLES = `
   color: var(--dsw-alias-label-secondary);
   font-size: 11.5px;
   text-align: center;
+}
+
+.dsh-si-empty-hint {
+  margin-top: 4px;
+  font-size: 10.5px;
+  line-height: 15px;
+}
+
+.dsh-si-retry {
+  margin-top: 8px;
+  padding: 4px 10px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 6px;
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.dsh-si-retry:hover { background: var(--dsw-alias-bg-base); }
+
+.dsh-si-retry:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
 }
 
 .dsh-si-legend {

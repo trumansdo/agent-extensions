@@ -299,6 +299,31 @@ export const STYLES = `
   text-align: center;
 }
 
+.dsh-si-empty-hint {
+  margin-top: 4px;
+  font-size: 10.5px;
+  line-height: 15px;
+}
+
+.dsh-si-retry {
+  margin-top: 8px;
+  padding: 4px 10px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 6px;
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.dsh-si-retry:hover { background: var(--dsw-alias-bg-base); }
+
+.dsh-si-retry:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+
 .dsh-si-legend {
   display: flex;
   align-items: center;
