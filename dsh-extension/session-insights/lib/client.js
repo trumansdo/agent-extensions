@@ -252,6 +252,15 @@ function SessionSizeHover({ sessionId, useSessionSizes, t }) {
     /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "dsh-si-hover-value", children: sizeDetail(entry, t) })
   ] });
 }
+function ChatPresenceMarker({ enterChat, leaveChat }) {
+  (0, import_react.useEffect)(() => {
+    enterChat();
+    return () => {
+      leaveChat();
+    };
+  }, [enterChat, leaveChat]);
+  return null;
+}
 function itemMeta(item, t) {
   if (item.active) {
     return item.used ? t("meta.activeUsed", { count: formatCount(item.uses) }) : null;
@@ -328,9 +337,16 @@ function insightCounts(insight) {
     total: items.length
   };
 }
-function SessionInsightPanel({ useProjection, useDocumentPortal, t }) {
+function SessionInsightPanel({
+  sessionId,
+  useProjection,
+  useDocumentPortal,
+  useChatPresence,
+  t
+}) {
   const insight = useProjection(PROJECTION_KEY);
   const Portal = useDocumentPortal();
+  const chatActive = useChatPresence((state) => (state.bySession[sessionId] ?? 0) > 0);
   const [collapsed, setCollapsed] = (0, import_react.useState)(readCollapsed);
   const [geometry, setGeometry] = (0, import_react.useState)(readGeometry);
   const [active, setActive] = (0, import_react.useState)(false);
@@ -357,7 +373,7 @@ function SessionInsightPanel({ useProjection, useDocumentPortal, t }) {
     };
   }, [hasInsight]);
   (0, import_react.useEffect)(() => {
-    if (!positioned) return void 0;
+    if (!positioned || !chatActive) return void 0;
     const clamp = () => {
       const current = geometryRef.current;
       if (current === null) return;
@@ -378,7 +394,7 @@ function SessionInsightPanel({ useProjection, useDocumentPortal, t }) {
       window.removeEventListener("resize", clamp);
       observer?.disconnect();
     };
-  }, [collapsed, positioned]);
+  }, [chatActive, collapsed, positioned]);
   const toggle = () => {
     setCollapsed((previous) => {
       const next = !previous;
@@ -469,6 +485,7 @@ function SessionInsightPanel({ useProjection, useDocumentPortal, t }) {
     onPointerUp: endGesture,
     onPointerCancel: endGesture
   };
+  if (!chatActive) return null;
   return /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Portal, { children: collapsed ? /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
     "button",
     {
@@ -902,6 +919,63 @@ var en = {
   "git.error.branch-not-found": "That branch no longer exists.",
   "git.error.switch-failed": "Could not switch branches."
 };
+
+// src/client/presence.js
+function createChatPresenceStore() {
+  const counts = /* @__PURE__ */ new Map();
+  const reporters = /* @__PURE__ */ new Map();
+  const listeners = /* @__PURE__ */ new Set();
+  let disposed = false;
+  let snapshot = { bySession: {} };
+  const notify = () => {
+    for (const listener of [...listeners]) {
+      try {
+        listener();
+      } catch (error) {
+        console.error("[session-insights] chat presence subscriber failed", error);
+      }
+    }
+  };
+  const update = (sessionId, delta) => {
+    if (disposed) return;
+    const next = (counts.get(sessionId) ?? 0) + delta;
+    if (next > 0) counts.set(sessionId, next);
+    else counts.delete(sessionId);
+    snapshot = { bySession: Object.fromEntries(counts) };
+    notify();
+  };
+  return {
+    reporter(sessionId) {
+      let reporter = reporters.get(sessionId);
+      if (reporter === void 0) {
+        reporter = {
+          enter: () => {
+            update(sessionId, 1);
+          },
+          leave: () => {
+            update(sessionId, -1);
+          }
+        };
+        reporters.set(sessionId, reporter);
+      }
+      return reporter;
+    },
+    getSnapshot: () => snapshot,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    dispose() {
+      disposed = true;
+      counts.clear();
+      reporters.clear();
+      listeners.clear();
+      snapshot = { bySession: {} };
+    }
+  };
+}
 
 // src/client/store.js
 var REFRESH_MS = 2e4;
@@ -1569,9 +1643,30 @@ function apply(ctx) {
     };
   }, "session-insights: styles");
   const sizes = createSessionSizeStore();
+  const chatPresence = createChatPresenceStore();
   ctx.effect(() => () => {
     sizes.dispose();
   }, "session-insights: size store");
+  ctx.effect(() => () => {
+    chatPresence.dispose();
+  }, "session-insights: chat presence store");
+  const chatMarker = (slot, id) => () => ctx.slots.inject(slot, () => ctx.slots.register({
+    name: slot,
+    id,
+    order: 0,
+    inject: (sessionId) => {
+      const reporter = chatPresence.reporter(sessionId);
+      return { enterChat: reporter.enter, leaveChat: reporter.leave };
+    }
+  }, ChatPresenceMarker));
+  ctx.effect(
+    chatMarker("conversation.chat.user-actions", "session-insights.chat-presence.user"),
+    "session-insights: chat presence in user actions"
+  );
+  ctx.effect(
+    chatMarker("conversation.chat.assistant-actions", "session-insights.chat-presence.assistant"),
+    "session-insights: chat presence in assistant actions"
+  );
   ctx.effect(() => ctx.slots.inject("sidebar.session.row.trailing", () => ctx.slots.register({
     name: "sidebar.session.row.trailing",
     id: "session-insights.size",
@@ -1596,7 +1691,8 @@ function apply(ctx) {
     name: "conversation.composer.dock",
     id: "session-insights.panel",
     order: 50,
-    locale: NS
+    locale: NS,
+    inject: () => ({ hooks: { chatPresence } })
   }, SessionInsightPanel)), "session-insights: floating resource panel");
 }
 

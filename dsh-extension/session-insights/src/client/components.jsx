@@ -184,6 +184,18 @@ export function SessionSizeHover({ sessionId, useSessionSizes, t }) {
   )
 }
 
+/**
+ * Renderless marker mounted by Chat-only message action slots. It owns no UI;
+ * its mount/unmount lifecycle reports whether the Chat View is on screen.
+ */
+export function ChatPresenceMarker({ enterChat, leaveChat }) {
+  useEffect(() => {
+    enterChat()
+    return () => { leaveChat() }
+  }, [enterChat, leaveChat])
+  return null
+}
+
 function itemMeta(item, t) {
   if (item.active) {
     return item.used ? t('meta.activeUsed', { count: formatCount(item.uses) }) : null
@@ -279,9 +291,12 @@ function insightCounts(insight) {
   }
 }
 
-export function SessionInsightPanel({ useProjection, useDocumentPortal, t }) {
+export function SessionInsightPanel({
+  sessionId, useProjection, useDocumentPortal, useChatPresence, t,
+}) {
   const insight = useProjection(PROJECTION_KEY)
   const Portal = useDocumentPortal()
+  const chatActive = useChatPresence((state) => (state.bySession[sessionId] ?? 0) > 0)
   const [collapsed, setCollapsed] = useState(readCollapsed)
   const [geometry, setGeometry] = useState(readGeometry)
   const [active, setActive] = useState(false)
@@ -308,7 +323,7 @@ export function SessionInsightPanel({ useProjection, useDocumentPortal, t }) {
 
   // Keep a dragged or resized panel inside the viewport, including after a resize.
   useEffect(() => {
-    if (!positioned) return undefined
+    if (!positioned || !chatActive) return undefined
     const clamp = () => {
       const current = geometryRef.current
       if (current === null) return
@@ -334,7 +349,7 @@ export function SessionInsightPanel({ useProjection, useDocumentPortal, t }) {
       window.removeEventListener('resize', clamp)
       observer?.disconnect()
     }
-  }, [collapsed, positioned])
+  }, [chatActive, collapsed, positioned])
 
   const toggle = () => {
     setCollapsed((previous) => {
@@ -440,6 +455,8 @@ export function SessionInsightPanel({ useProjection, useDocumentPortal, t }) {
     onPointerUp: endGesture,
     onPointerCancel: endGesture,
   }
+
+  if (!chatActive) return null
 
   return (
     <Portal>

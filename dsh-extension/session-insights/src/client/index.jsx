@@ -1,5 +1,8 @@
-import { GitBranch, SessionInsightPanel, SessionSizeBadge, SessionSizeHover } from './components.jsx'
+import {
+  ChatPresenceMarker, GitBranch, SessionInsightPanel, SessionSizeBadge, SessionSizeHover,
+} from './components.jsx'
 import { NS, en, zh } from './locales.js'
+import { createChatPresenceStore } from './presence.js'
 import { createSessionSizeStore } from './store.js'
 import { STYLES } from './styles.js'
 
@@ -18,7 +21,28 @@ export function apply(ctx) {
   }, 'session-insights: styles')
 
   const sizes = createSessionSizeStore()
+  const chatPresence = createChatPresenceStore()
   ctx.effect(() => () => { sizes.dispose() }, 'session-insights: size store')
+  ctx.effect(() => () => { chatPresence.dispose() }, 'session-insights: chat presence store')
+
+  const chatMarker = (slot, id) => () => ctx.slots.inject(slot, () => ctx.slots.register({
+    name: slot,
+    id,
+    order: 0,
+    inject: (sessionId) => {
+      const reporter = chatPresence.reporter(sessionId)
+      return { enterChat: reporter.enter, leaveChat: reporter.leave }
+    },
+  }, ChatPresenceMarker))
+
+  ctx.effect(
+    chatMarker('conversation.chat.user-actions', 'session-insights.chat-presence.user'),
+    'session-insights: chat presence in user actions',
+  )
+  ctx.effect(
+    chatMarker('conversation.chat.assistant-actions', 'session-insights.chat-presence.assistant'),
+    'session-insights: chat presence in assistant actions',
+  )
 
   ctx.effect(() => ctx.slots.inject('sidebar.session.row.trailing', () => ctx.slots.register({
     name: 'sidebar.session.row.trailing',
@@ -48,5 +72,6 @@ export function apply(ctx) {
     id: 'session-insights.panel',
     order: 50,
     locale: NS,
+    inject: () => ({ hooks: { chatPresence } }),
   }, SessionInsightPanel)), 'session-insights: floating resource panel')
 }
