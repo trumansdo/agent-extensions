@@ -13,9 +13,10 @@
 //
 // 模型可见文本一律剪报语言；代码/日志/事件里才保留 ledger/epoch/compaction 等词。
 
+const ACTIVE_ENGINES = new WeakMap<object, ClipLedgerCompactionEngine>();
+
 import { randomUUID } from "node:crypto";
-import { Service } from "@deepseek-ai/cordis";
-import type { Context } from "@deepseek-ai/cordis";
+import { Context, Service } from "@deepseek-ai/cordis";
 import {
   CompactionEngine,
   CompactionId,
@@ -347,7 +348,29 @@ export class ClipLedgerCompactionEngine extends CompactionEngine implements Clip
   }
 
   protected async [Service.init](): Promise<void> {
-    this.ctx.sessions.registerMessageProjection(textRefProjection);
+    const rootContext = (Reflect.get(this.ctx, Context.root) as Context | undefined) ?? this.ctx;
+    const activeOwner = ACTIVE_ENGINES.get(rootContext);
+    if (activeOwner !== undefined && activeOwner !== this) {
+      // 同一 root 同时存在两个实例（profile bundle + companion preset）：
+      // 本实例保留构造函数注册的 ctx.compaction 供隔离组内的 command-compact 使用，
+      // 不再重复注册投影、系统提示、工具和事件。
+      this.log.warn("CompactionEngine", "检测到已有剪报实例，当前实例仅提供 compaction 服务", {});
+      return;
+    }
+    ACTIVE_ENGINES.set(rootContext, this);
+    this.ctx.effect(() => () => {
+      if (ACTIVE_ENGINES.get(rootContext) === this) ACTIVE_ENGINES.delete(rootContext);
+    });
+
+    const rootSessions = (rootContext as unknown as { sessions: unknown }).sessions as {
+      messageProjections?: readonly { type?: string }[];
+      registerMessageProjection(projection: typeof textRefProjection): () => Promise<void>;
+    };
+    if (rootSessions.messageProjections?.some((projection) => projection.type === textRefProjection.type) !== true) {
+      // 投影定义挂在 root 生命周期：agent preset 的 generation 可以卸载/重建，
+      // 但会话日志里的 text-refs 事件不能因为 preset 卸载而失去解释器。
+      rootSessions.registerMessageProjection(textRefProjection);
+    }
     this.ctx.effect(() =>
       this.ctx.systemPrompt.section({
         name: CLIP_LEDGER_SECTION_NAME,
