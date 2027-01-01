@@ -28,3 +28,7 @@ __pycache__/
 !dsh-extension/context-clip-ledger-preset/lib/client.js
 !dsh-extension/session-insights/lib/
 !dsh-extension/session-insights/lib/client.js
+
+# 允许提交预构建 Windows 原生模块
+!dsh-extension/context-clip-ledger/dist/
+!dsh-extension/context-clip-ledger/dist/**
